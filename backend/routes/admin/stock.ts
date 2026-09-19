@@ -143,7 +143,7 @@ router.post("/api/admin/stock/pending/:id/approve", async (req, res) => {
   }
 });
 
-const requiresAdminApproval = (role?: string) => !(role === 'super_admin' || role === 'admin');
+const requiresAdminApproval = (role?: string) => role !== 'super_admin';
 
 async function processStockMutation(req: any, res: any, action: 'entree' | 'sortie' | 'ajustement') {
   const session = await getSession(req);
