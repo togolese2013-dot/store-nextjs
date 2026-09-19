@@ -40,7 +40,7 @@ import publicRoutes         from "./routes/public";
 import accountRoutes        from "./routes/account";
 import ordersRoutes         from "./routes/orders";
 import mobileMoneyRoutes    from "./routes/mobile-money";
-import { ensureAdminUsersCols, ensureUtilisateursCols, ensureOrderLivreurCols, ensureLivraisonCols, ensureTokenVersionCols, ensureIndexes, fixSiteOrderFinanceEntries, fixPendingMmOrders } from "@/lib/admin-db";
+import { ensureAdminUsersCols, ensureUtilisateursCols, ensureOrderLivreurCols, ensureLivraisonCols, ensureTokenVersionCols, ensureIndexes, fixSiteOrderFinanceEntries, fixPendingMmOrders, ensureStockApprovalColumns } from "@/lib/admin-db";
 import adminSecurityLogsRoutes from "./routes/admin/security-logs";
 import { ensureSecurityLogsTable } from "./lib/security-log";
 import adminRapportsRoutes  from "./routes/admin/rapports";
@@ -217,6 +217,13 @@ app.listen(PORT, async () => {
     console.log("[backend] admin_users schema OK");
   } catch (e) {
     console.error("[backend] ensureAdminUsersCols failed:", e);
+  }
+
+  try {
+    await ensureStockApprovalColumns();
+    console.log("[backend] stock approval schema OK");
+  } catch (e) {
+    console.error("[backend] ensureStockApprovalColumns failed:", e);
   }
   try {
     await ensureUtilisateursCols();

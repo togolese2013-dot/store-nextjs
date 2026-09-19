@@ -15,6 +15,7 @@ export default function GeneralSettingsForm({ settings }: Props) {
     try { return JSON.parse(settings.whatsapp_numbers ?? "[]"); } catch { return []; }
   });
   const [mainWa,   setMainWa]   = useState(settings.whatsapp_number ?? "");
+  const [stockThreshold, setStockThreshold] = useState(settings.stock_drift_alert_threshold ?? "5");
   const [loading, setLoading]   = useState(false);
   const [msg, setMsg]           = useState("");
 
@@ -28,6 +29,7 @@ export default function GeneralSettingsForm({ settings }: Props) {
         site_tagline:    tagline,
         whatsapp_number: mainWa,
         whatsapp_numbers: JSON.stringify(waNums.filter(Boolean)),
+        stock_drift_alert_threshold: String(Number(stockThreshold) || 5),
       }),
     });
     setLoading(false);
@@ -57,6 +59,22 @@ export default function GeneralSettingsForm({ settings }: Props) {
           La barre d'annonce et les slides hero se gèrent dans{" "}
           <a href="/admin/settings/hero" className="text-brand-600 underline underline-offset-2 font-medium">Hero & Bannière</a>.
         </p>
+      </div>
+
+      <div className="bg-white rounded-2xl border border-slate-100 p-6 space-y-4">
+        <h2 className="font-display font-700 text-slate-900 border-b border-slate-100 pb-3">Stock</h2>
+        <div>
+          <label className={labelCls}>Seuil d’alerte des écarts de stock</label>
+          <input
+            type="number"
+            min={0}
+            value={stockThreshold}
+            onChange={(e) => setStockThreshold(e.target.value)}
+            className={inputCls}
+            placeholder="5"
+          />
+          <p className="mt-2 text-xs text-slate-500">Les écarts égaux ou supérieurs à ce seuil sont signalés comme critiques dans le dashboard.</p>
+        </div>
       </div>
 
       <div className="bg-white rounded-2xl border border-slate-100 p-6 space-y-4">

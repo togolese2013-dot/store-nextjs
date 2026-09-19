@@ -337,6 +337,302 @@ export async function getStockMovements(opts: {
   return { items: rows as StockMouvement[], total: Number(cnt[0]?.cnt ?? 0) };
 }
 
+export async function ensureStockApprovalColumns() {
+  const [cols] = await db.execute<mysql.RowDataPacket[]>("SHOW COLUMNS FROM stock_mouvements");
+  const names = new Set((cols as mysql.RowDataPacket[]).map((c) => String(c.Field).toLowerCase()));
+
+  const addCol = async (sql: string, col: string) => {
+    if (names.has(col)) return;
+    try {
+      await db.execute(sql);
+      names.add(col);
+    } catch (e: unknown) {
+      const err = e as { code?: string; message?: string };
+      if (err?.code !== "ER_DUP_FIELDNAME" && !String(err?.message).includes("Duplicate column")) throw e;
+      names.add(col);
+    }
+  };
+
+  await addCol("ALTER TABLE stock_mouvements ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'approved' AFTER created_at", "status");
+  await addCol("ALTER TABLE stock_mouvements ADD COLUMN requested_by INT NULL AFTER user_id", "requested_by");
+  await addCol("ALTER TABLE stock_mouvements ADD COLUMN approved_by INT NULL AFTER requested_by", "approved_by");
+  await addCol("ALTER TABLE stock_mouvements ADD COLUMN approved_at TIMESTAMP NULL AFTER approved_by", "approved_at");
+  await addCol("ALTER TABLE stock_mouvements ADD COLUMN variant_id INT NULL AFTER produit_id", "variant_id");
+
+  await db.execute("UPDATE stock_mouvements SET status = 'approved' WHERE status IS NULL OR status = ''");
+}
+
+export async function createPendingStockMovement(data: {
+  produit_id: number;
+  quantite: number;
+  type: "entree" | "retrait" | "ajustement";
+  reference?: string;
+  note?: string;
+  user_id?: number;
+  variant_id?: number;
+}) {
+  const [result] = await db.execute<mysql.ResultSetHeader>(
+    `INSERT INTO stock_mouvements (
+      produit_id, variant_id, type, quantite, stock_apres, reference, note, user_id,
+      requested_by, approved_by, approved_at, status, created_at
+    ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, NULL, NULL, 'pending', NOW())`,
+    [
+      data.produit_id,
+      data.variant_id ?? null,
+      data.type,
+      data.quantite,
+      data.reference ?? null,
+      data.note ?? null,
+      data.user_id ?? null,
+      data.user_id ?? null,
+    ]
+  );
+  return result.insertId;
+}
+
+export async function listPendingStockMovements(): Promise<Array<{
+  id: number;
+  produit_id: number;
+  variant_id: number | null;
+  type: "entree" | "retrait" | "ajustement";
+  quantite: number;
+  reference: string | null;
+  note: string | null;
+  user_id: number | null;
+  requested_by: number | null;
+  created_at: string;
+  nom_produit: string | null;
+}>> {
+  const [rows] = await db.query<mysql.RowDataPacket[]>(
+    `SELECT sm.*, p.nom AS nom_produit
+     FROM stock_mouvements sm
+     LEFT JOIN produits p ON p.id = sm.produit_id
+     WHERE sm.status = 'pending'
+     ORDER BY sm.created_at DESC`
+  );
+  return rows as any[];
+}
+
+export async function getStockApprovalHistory(limit = 50): Promise<Array<{
+  id: number;
+  produit_id: number;
+  type: string;
+  quantite: number;
+  status: string;
+  reference: string | null;
+  note: string | null;
+  created_at: string;
+  approved_at: string | null;
+  nom_produit: string | null;
+  action_by: string | null;
+  requested_by: string | null;
+}>> {
+  const [rows] = await db.query<mysql.RowDataPacket[]>(
+    `SELECT sm.id,
+            sm.produit_id,
+            sm.type,
+            sm.quantite,
+            sm.status,
+            sm.reference,
+            sm.note,
+            sm.created_at,
+            sm.approved_at,
+            p.nom AS nom_produit,
+            au.nom AS action_by,
+            req.nom AS requested_by
+     FROM stock_mouvements sm
+     LEFT JOIN produits p ON p.id = sm.produit_id
+     LEFT JOIN admin_users au ON au.id = sm.approved_by
+     LEFT JOIN admin_users req ON req.id = sm.requested_by
+     WHERE sm.status IN ('approved', 'rejected')
+     ORDER BY COALESCE(sm.approved_at, sm.created_at) DESC
+     LIMIT ?`,
+    [limit]
+  );
+
+  return (rows as mysql.RowDataPacket[]).map((row) => ({
+    id: Number(row.id),
+    produit_id: Number(row.produit_id),
+    type: String(row.type ?? ""),
+    quantite: Number(row.quantite ?? 0),
+    status: String(row.status ?? ""),
+    reference: row.reference ?? null,
+    note: row.note ?? null,
+    created_at: String(row.created_at ?? ""),
+    approved_at: row.approved_at ? String(row.approved_at) : null,
+    nom_produit: row.nom_produit ?? null,
+    action_by: row.action_by ?? null,
+    requested_by: row.requested_by ?? null,
+  }));
+}
+
+export async function getStockDriftItems(): Promise<Array<{
+  produit_id: number;
+  nom_produit: string;
+  reference: string | null;
+  stock_actuel: number;
+  stock_derniere_valeur: number;
+  ecart: number;
+  last_movement_type: string | null;
+  last_movement_at: string | null;
+}>> {
+  const [rows] = await db.query<mysql.RowDataPacket[]>(
+    `WITH latest AS (
+      SELECT sm.produit_id,
+             sm.type AS last_movement_type,
+             sm.stock_apres AS stock_derniere_valeur,
+             sm.created_at AS last_movement_at,
+             ROW_NUMBER() OVER (PARTITION BY sm.produit_id ORDER BY sm.created_at DESC) AS rn
+      FROM stock_mouvements sm
+      WHERE sm.status IN ('approved', 'pending', 'rejected') OR sm.status IS NULL
+    )
+    SELECT p.id AS produit_id,
+           p.nom AS nom_produit,
+           p.reference,
+           COALESCE(p.stock_magasin, 0) AS stock_actuel,
+           COALESCE(l.stock_derniere_valeur, 0) AS stock_derniere_valeur,
+           COALESCE(p.stock_magasin, 0) - COALESCE(l.stock_derniere_valeur, 0) AS ecart,
+           l.last_movement_type,
+           l.last_movement_at
+    FROM produits p
+    LEFT JOIN latest l ON l.produit_id = p.id AND l.rn = 1
+    WHERE p.actif = 1
+    ORDER BY ABS(COALESCE(p.stock_magasin, 0) - COALESCE(l.stock_derniere_valeur, 0)) DESC, p.nom ASC
+    LIMIT 50`
+  );
+
+  return (rows as mysql.RowDataPacket[]).map((row) => ({
+    produit_id: Number(row.produit_id),
+    nom_produit: String(row.nom_produit ?? "Produit"),
+    reference: row.reference ?? null,
+    stock_actuel: Number(row.stock_actuel ?? 0),
+    stock_derniere_valeur: Number(row.stock_derniere_valeur ?? 0),
+    ecart: Number(row.ecart ?? 0),
+    last_movement_type: row.last_movement_type ?? null,
+    last_movement_at: row.last_movement_at ?? null,
+  }));
+}
+
+export async function approveStockMovement(id: number, adminId: number, decision: "approve" | "reject") {
+  const [[row]] = await db.execute<mysql.RowDataPacket[]>(
+    `SELECT * FROM stock_mouvements WHERE id = ? LIMIT 1`,
+    [id]
+  );
+  if (!row) throw new Error("Mouvement introuvable.");
+  if (String(row.status).toLowerCase() !== "pending") {
+    throw new Error("Ce mouvement n'est plus en attente d'approbation.");
+  }
+
+  const produitId = Number(row.produit_id);
+  const quantite = Number(row.quantite);
+  const variantId = row.variant_id ? Number(row.variant_id) : null;
+  const type = String(row.type);
+
+  if (decision === "reject") {
+    await db.execute(
+      `UPDATE stock_mouvements SET status = 'rejected', approved_by = ?, approved_at = NOW() WHERE id = ?`,
+      [adminId, id]
+    );
+    return { ok: true, approved: false };
+  }
+
+  const conn = await db.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    let stockApres = 0;
+    if (type === "entree") {
+      if (variantId) {
+        await conn.execute(
+          `UPDATE product_variants SET stock = stock + ? WHERE id = ? AND produit_id = ?`,
+          [quantite, variantId, produitId]
+        );
+        const [[vRow]] = await conn.execute<mysql.RowDataPacket[]>(
+          `SELECT stock FROM product_variants WHERE id = ?`, [variantId]
+        );
+        stockApres = Number((vRow as mysql.RowDataPacket)?.stock ?? 0);
+      } else {
+        await conn.execute(
+          `UPDATE produits SET stock_magasin = COALESCE(stock_magasin, 0) + ? WHERE id = ?`,
+          [quantite, produitId]
+        );
+        const [[stockRow]] = await conn.execute<mysql.RowDataPacket[]>(
+          `SELECT COALESCE(stock_magasin, 0) AS stock FROM produits WHERE id = ?`,
+          [produitId]
+        );
+        stockApres = Number((stockRow as mysql.RowDataPacket)?.stock ?? 0);
+      }
+    } else if (type === "retrait") {
+      if (variantId) {
+        const [[vRow]] = await conn.execute<mysql.RowDataPacket[]>(
+          `SELECT stock FROM product_variants WHERE id = ? AND produit_id = ?`,
+          [variantId, produitId]
+        );
+        const available = Number((vRow as mysql.RowDataPacket)?.stock ?? 0);
+        if (available < quantite) {
+          throw new Error(`Stock insuffisant : ${available} disponible(s), ${quantite} demandé(s)`);
+        }
+        await conn.execute(
+          `UPDATE product_variants SET stock = stock - ? WHERE id = ?`,
+          [quantite, variantId]
+        );
+        stockApres = available - quantite;
+      } else {
+        const [[pRow]] = await conn.execute<mysql.RowDataPacket[]>(
+          `SELECT COALESCE(stock_magasin, 0) AS stock FROM produits WHERE id = ?`,
+          [produitId]
+        );
+        const available = Number((pRow as mysql.RowDataPacket)?.stock ?? 0);
+        if (available < quantite) {
+          throw new Error(`Stock insuffisant : ${available} disponible(s), ${quantite} demandé(s)`);
+        }
+        await conn.execute(
+          `UPDATE produits SET stock_magasin = GREATEST(0, COALESCE(stock_magasin, 0) - ?) WHERE id = ?`,
+          [quantite, produitId]
+        );
+        stockApres = available - quantite;
+      }
+    } else if (type === "ajustement") {
+      const delta = Number(row.quantite);
+      if (variantId) {
+        await conn.execute(
+          `UPDATE product_variants SET stock = GREATEST(0, stock + ?) WHERE id = ? AND produit_id = ?`,
+          [delta, variantId, produitId]
+        );
+        const [[vRow]] = await conn.execute<mysql.RowDataPacket[]>(
+          `SELECT stock FROM product_variants WHERE id = ?`, [variantId]
+        );
+        stockApres = Number((vRow as mysql.RowDataPacket)?.stock ?? 0);
+      } else {
+        await conn.execute(
+          `UPDATE produits SET stock_magasin = GREATEST(0, COALESCE(stock_magasin, 0) + ?) WHERE id = ?`,
+          [delta, produitId]
+        );
+        const [[stockRow]] = await conn.execute<mysql.RowDataPacket[]>(
+          `SELECT COALESCE(stock_magasin, 0) AS stock FROM produits WHERE id = ?`,
+          [produitId]
+        );
+        stockApres = Number((stockRow as mysql.RowDataPacket)?.stock ?? 0);
+      }
+    }
+
+    await conn.execute(
+      `UPDATE stock_mouvements
+       SET stock_apres = ?, status = 'approved', approved_by = ?, approved_at = NOW()
+       WHERE id = ?`,
+      [stockApres, adminId, id]
+    );
+
+    await conn.commit();
+    return { ok: true, approved: true };
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
 /* ─── Admin Users ─── */
 export interface AdminUser {
   id:                   number;

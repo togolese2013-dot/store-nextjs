@@ -9,7 +9,7 @@ import {
   FolderOpen, Image, ShoppingCart,
   TrendingUp, Archive, FilePlus, DollarSign,
   Truck, Building2, PieChart, FileText, BarChart2,
-  Gift, Mail, UserCheck, ShieldCheck, Activity, Share2, Megaphone, Warehouse, PackageSearch, Ticket,
+  Gift, Mail, UserCheck, ShieldCheck, Activity, Share2, Megaphone, Warehouse, PackageSearch, Ticket, CheckCircle2,
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import type { AdminPermissions, ModuleKey } from "@/lib/admin-permissions";
@@ -31,6 +31,9 @@ const MODULES: Record<string, {
     dot:    "bg-brand-400",
     items: [
       { label: "Tous les produits", href: "/admin/products",     icon: Package },
+      { label: "Suivi de stock",    href: "/admin/stock",        icon: Warehouse },
+      { label: "Approbations",      href: "/admin/stock/pending", icon: CheckCircle2 },
+      { label: "Écarts de stock",   href: "/admin/stock/ecarts",   icon: Activity },
       { label: "Catégories",        href: "/admin/categories",   icon: FolderOpen },
       { label: "Fournisseurs",      href: "/admin/fournisseurs", icon: Building2 },
       { label: "Produits externes",  href: "/admin/entrepots",    icon: PackageSearch },
@@ -109,6 +112,9 @@ const MODULES: Record<string, {
 
 const ROUTE_TO_MODULE: [string, string][] = [
   ["/admin/products",              "magasin"],
+  ["/admin/stock",                 "magasin"],
+  ["/admin/stock/pending",         "magasin"],
+  ["/admin/stock/ecarts",          "magasin"],
   ["/admin/categories",            "magasin"],
   ["/admin/fournisseurs",          "magasin"],
   ["/admin/entrepots",             "magasin"],
