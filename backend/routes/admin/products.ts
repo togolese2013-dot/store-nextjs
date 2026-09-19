@@ -171,11 +171,20 @@ router.post("/api/admin/products", async (req, res) => {
 
     if (stockMagasin > 0) {
       try {
-        await (db as import("mysql2/promise").Pool).execute(
-          `INSERT INTO stock_mouvements (produit_id, type, quantite, stock_apres, note)
-           VALUES (?, 'entree', ?, ?, 'Stock initial à la création du produit')`,
-          [newId, stockMagasin, stockMagasin]
-        );
+        const isAdmin = session && ["super_admin", "admin"].includes(String(session.role));
+        if (isAdmin && session?.id) {
+          await (db as import("mysql2/promise").Pool).execute(
+            `INSERT INTO stock_mouvements (produit_id, type, quantite, stock_apres, note, user_id, requested_by, approved_by, approved_at, status)
+             VALUES (?, 'entree', ?, ?, 'Stock initial à la création du produit', ?, ?, ?, NOW(), 'approved')`,
+            [newId, stockMagasin, stockMagasin, session.id, session.id, session.id]
+          );
+        } else {
+          await (db as import("mysql2/promise").Pool).execute(
+            `INSERT INTO stock_mouvements (produit_id, type, quantite, stock_apres, note, user_id, requested_by, approved_by, approved_at, status)
+             VALUES (?, 'entree', ?, ?, 'Stock initial à la création du produit', ?, ?, NULL, NULL, 'pending')`,
+            [newId, stockMagasin, stockMagasin, session?.id ?? null, session?.id ?? null]
+          );
+        }
       } catch { /* non-fatal */ }
     }
 

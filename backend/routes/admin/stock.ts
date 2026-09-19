@@ -176,9 +176,15 @@ async function processStockMutation(req: any, res: any, action: 'entree' | 'sort
     }
 
     if (action === 'entree') {
-      await createStockEntree(baseData);
+      await createStockEntree({
+        ...baseData,
+        approved_by: session.id,
+      });
     } else if (action === 'sortie') {
-      await createStockSortie(baseData);
+      await createStockSortie({
+        ...baseData,
+        approved_by: session.id,
+      });
     } else {
       if (!motif?.trim()) {
         return res.status(400).json({ error: "Un motif est requis pour un ajustement." });
@@ -188,6 +194,7 @@ async function processStockMutation(req: any, res: any, action: 'entree' | 'sort
         quantite: Number(quantite),
         motif,
         user_id: session.id,
+        approved_by: session.id,
         ...(variant_id ? { variant_id: Number(variant_id) } : {}),
       });
     }

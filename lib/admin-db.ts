@@ -76,8 +76,13 @@ export async function createStockEntree(data: {
   reference?:  string;
   note?:       string;
   user_id?:    number;
+  approved_by?: number;
   variant_id?: number;
 }) {
+  if (!data.approved_by) {
+    throw new Error("Écriture de stock interdite sans approbation admin.");
+  }
+
   const conn = await db.getConnection();
   try {
     await conn.beginTransaction();
@@ -111,9 +116,18 @@ export async function createStockEntree(data: {
       ? null
       : data.note ?? null;
     await conn.execute(
-      `INSERT INTO stock_mouvements (produit_id, type, quantite, stock_apres, reference, note, user_id)
-       VALUES (?, 'entree', ?, ?, ?, ?, ?)`,
-      [data.produit_id, data.quantite, stockApres, data.reference ?? null, noteWithVariant, data.user_id ?? null]
+      `INSERT INTO stock_mouvements (produit_id, type, quantite, stock_apres, reference, note, user_id, requested_by, approved_by, approved_at, status)
+       VALUES (?, 'entree', ?, ?, ?, ?, ?, ?, ?, NOW(), 'approved')`,
+      [
+        data.produit_id,
+        data.quantite,
+        stockApres,
+        data.reference ?? null,
+        noteWithVariant,
+        data.user_id ?? null,
+        data.user_id ?? null,
+        data.approved_by,
+      ]
     );
 
     await conn.commit();
@@ -132,8 +146,13 @@ export async function createStockSortie(data: {
   reference?:  string;
   note?:       string;
   user_id?:    number;
+  approved_by?: number;
   variant_id?: number;
 }) {
+  if (!data.approved_by) {
+    throw new Error("Écriture de stock interdite sans approbation admin.");
+  }
+
   const conn = await db.getConnection();
   try {
     await conn.beginTransaction();
@@ -198,9 +217,18 @@ export async function createStockSortie(data: {
     }
 
     await conn.execute(
-      `INSERT INTO stock_mouvements (produit_id, type, quantite, stock_apres, reference, note, user_id)
-       VALUES (?, 'retrait', ?, ?, ?, ?, ?)`,
-      [data.produit_id, data.quantite, stockApres, data.reference ?? null, data.note ?? null, data.user_id ?? null]
+      `INSERT INTO stock_mouvements (produit_id, type, quantite, stock_apres, reference, note, user_id, requested_by, approved_by, approved_at, status)
+       VALUES (?, 'retrait', ?, ?, ?, ?, ?, ?, ?, NOW(), 'approved')`,
+      [
+        data.produit_id,
+        data.quantite,
+        stockApres,
+        data.reference ?? null,
+        data.note ?? null,
+        data.user_id ?? null,
+        data.user_id ?? null,
+        data.approved_by,
+      ]
     );
 
     await conn.commit();
@@ -218,8 +246,13 @@ export async function createStockAjustement(data: {
   quantite:    number; // positif = ajout, négatif = retrait
   motif:       string;
   user_id?:    number;
+  approved_by?: number;
   variant_id?: number;
 }) {
+  if (!data.approved_by) {
+    throw new Error("Écriture de stock interdite sans approbation admin.");
+  }
+
   const conn = await db.getConnection();
   try {
     await conn.beginTransaction();
@@ -252,9 +285,9 @@ export async function createStockAjustement(data: {
     }
 
     await conn.execute(
-      `INSERT INTO stock_mouvements (produit_id, type, quantite, stock_apres, note, user_id)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [data.produit_id, type, abs, stockApres, data.motif, data.user_id ?? null]
+      `INSERT INTO stock_mouvements (produit_id, type, quantite, stock_apres, note, user_id, requested_by, approved_by, approved_at, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(), 'approved')`,
+      [data.produit_id, type, abs, stockApres, data.motif, data.user_id ?? null, data.user_id ?? null, data.approved_by]
     );
 
     await conn.commit();
