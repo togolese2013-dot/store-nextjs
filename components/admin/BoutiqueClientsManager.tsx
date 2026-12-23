@@ -34,7 +34,8 @@ function FormModal({ client, onClose, onSaved }: FormModalProps) {
     email:        client?.email ?? "",
     localisation: client?.localisation ?? "",
     type_client:  client?.type_client ?? "particulier",
-    solde:        client?.solde ?? 0,
+    // Edit the manual balance only; the displayed solde also includes unpaid invoices.
+    solde:        client?.solde_manuel ?? 0,
     notes:        client?.notes ?? "",
   });
   const [saving, setSaving] = useState(false);
@@ -100,7 +101,7 @@ function FormModal({ client, onClose, onSaved }: FormModalProps) {
               <input className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:border-amber-400" type="number" step="1"
                 value={form.solde} onChange={e => setForm(f => ({ ...f, solde: Number(e.target.value) }))}
                 placeholder="0 = neutre, positif = en avance, négatif = débiteur" />
-              <p className="text-xs text-slate-400 mt-1">Positif = en avance · Négatif = débiteur</p>
+              <p className="text-xs text-slate-400 mt-1">Ajustement manuel (positif = en avance · négatif = débiteur). Les factures impayées sont déduites automatiquement.</p>
             </div>
             <div className="col-span-2">
               <label className="block text-xs font-semibold text-slate-500 mb-1">Notes</label>

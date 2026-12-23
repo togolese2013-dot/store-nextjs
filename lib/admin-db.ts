@@ -3998,10 +3998,76 @@ export interface BoutiqueClient {
   email:        string | null;
   localisation: string | null;
   type_client:  "particulier" | "professionnel";
-  solde:        number;
+  solde:        number;  // effective balance: solde_manuel - unpaid invoices
+  solde_manuel: number;  // manually entered advance (+) / debt (-)
   notes:        string | null;
   created_at:   string;
   updated_at:   string;
+}
+
+// Last 8 digits of a phone number, so "+228 90 22 64 91", "22890226491" and "90226491" match.
+const BC_PHONE_SQL = "RIGHT(REGEXP_REPLACE(COALESCE(bc.telephone, ''), '[^0-9]', ''), 8)";
+const F_PHONE_SQL  = "RIGHT(REGEXP_REPLACE(COALESCE(f.client_tel, ''), '[^0-9]', ''), 8)";
+
+// Per boutique client: total purchases and amount still due on non-cancelled invoices.
+// Each invoice is attributed to exactly one client so duplicates never double-count:
+// phone match first (lowest id when several cards share the number), otherwise a name
+// match only when that name is unique. Ambiguous invoices are left unattributed.
+const CLIENT_FACTURES_SQL = `
+  SELECT a.client_id, SUM(a.total) AS total_achats, SUM(a.reste) AS reste_du
+  FROM (
+    SELECT f.total,
+      GREATEST(0, f.total - CASE
+        WHEN f.statut_paiement IN ('paye_total', 'paye') OR f.statut = 'paye' THEN f.total
+        ELSE COALESCE(
+          NULLIF(fp.paye, 0),
+          CASE WHEN f.statut_paiement = 'acompte' THEN COALESCE(f.montant_acompte, 0) ELSE 0 END
+        )
+      END) AS reste,
+      COALESCE(
+        (SELECT MIN(bc.id) FROM boutique_clients bc
+          WHERE LENGTH(${F_PHONE_SQL}) = 8 AND ${BC_PHONE_SQL} = ${F_PHONE_SQL}),
+        (SELECT MIN(bc.id) FROM boutique_clients bc
+          WHERE UPPER(TRIM(bc.nom)) = UPPER(TRIM(f.client_nom))
+          HAVING COUNT(*) = 1)
+      ) AS client_id
+    FROM factures f
+    LEFT JOIN (
+      SELECT facture_id, SUM(montant) AS paye FROM facture_paiements GROUP BY facture_id
+    ) fp ON fp.facture_id = f.id
+    WHERE f.statut <> 'annule'
+  ) a
+  WHERE a.client_id IS NOT NULL
+  GROUP BY a.client_id`;
+
+const CLIENT_SOLDE_SQL = "(bc.solde - COALESCE(cf.reste_du, 0))";
+
+const CLIENTS_WITH_SOLDE_FROM = `
+  FROM boutique_clients bc
+  LEFT JOIN (${CLIENT_FACTURES_SQL}) cf ON cf.client_id = bc.id`;
+
+const CLIENT_COLUMNS_SQL = `bc.id, bc.nom, bc.telephone, bc.email, bc.localisation, bc.type_client,
+  bc.notes, bc.created_at, bc.updated_at,
+  bc.solde AS solde_manuel, ROUND(${CLIENT_SOLDE_SQL}, 2) AS solde`;
+
+function toBoutiqueClient(row: mysql.RowDataPacket): BoutiqueClient {
+  return {
+    ...(row as BoutiqueClient),
+    solde:        Number(row.solde ?? 0),
+    solde_manuel: Number(row.solde_manuel ?? 0),
+  };
+}
+
+function boutiqueClientConditions(search: string, filtre: "tous" | "debiteurs" | "dettes") {
+  const conditions: string[] = [];
+  const params: string[] = [];
+  if (search) {
+    conditions.push("(bc.nom LIKE ? OR bc.telephone LIKE ?)");
+    params.push(`%${search}%`, `%${search}%`);
+  }
+  if (filtre === "debiteurs") conditions.push(`${CLIENT_SOLDE_SQL} < 0`);
+  else if (filtre === "dettes") conditions.push(`${CLIENT_SOLDE_SQL} > 0`);
+  return { where: conditions.length ? `WHERE ${conditions.join(" AND ")}` : "", params };
 }
 
 export interface BoutiqueClientStats {
@@ -4055,57 +4121,37 @@ export async function listBoutiqueClients(
   filtre: "tous" | "debiteurs" | "dettes"
 ): Promise<BoutiqueClient[]> {
   await ensureBoutiqueClientsTable();
-  const conditions: string[] = [];
-  const params: (string | number | boolean | null | Buffer)[] = [];
-
-  if (search) {
-    conditions.push("(nom LIKE ? OR telephone LIKE ?)");
-    params.push(`%${search}%`, `%${search}%`);
-  }
-  if (filtre === "debiteurs") {
-    conditions.push("solde < 0");
-  } else if (filtre === "dettes") {
-    conditions.push("solde > 0");
-  }
-
-  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  await ensureFacturePaiementsTable();
+  const { where, params } = boutiqueClientConditions(search, filtre);
   const [rows] = await db.query<mysql.RowDataPacket[]>(
-    `SELECT * FROM boutique_clients ${where} ORDER BY nom ASC LIMIT ? OFFSET ?`,
+    `SELECT ${CLIENT_COLUMNS_SQL} ${CLIENTS_WITH_SOLDE_FROM} ${where}
+     ORDER BY bc.nom ASC LIMIT ? OFFSET ?`,
     [...params, limit, offset]
   );
-  return rows as BoutiqueClient[];
+  return rows.map(toBoutiqueClient);
 }
 
 export async function countBoutiqueClients(
   search: string,
   filtre: "tous" | "debiteurs" | "dettes"
 ): Promise<number> {
-  const conditions: string[] = [];
-  const params: (string | number | boolean | null | Buffer)[] = [];
-
-  if (search) {
-    conditions.push("(nom LIKE ? OR telephone LIKE ?)");
-    params.push(`%${search}%`, `%${search}%`);
-  }
-  if (filtre === "debiteurs") {
-    conditions.push("solde < 0");
-  } else if (filtre === "dettes") {
-    conditions.push("solde > 0");
-  }
-
-  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  await ensureFacturePaiementsTable();
+  const { where, params } = boutiqueClientConditions(search, filtre);
+  // The invoice join is only needed when filtering on the computed balance.
+  const from = filtre === "tous" ? "FROM boutique_clients bc" : CLIENTS_WITH_SOLDE_FROM;
   const [rows] = await db.query<mysql.RowDataPacket[]>(
-    `SELECT COUNT(*) AS cnt FROM boutique_clients ${where}`,
+    `SELECT COUNT(*) AS cnt ${from} ${where}`,
     params
   );
-  return (rows[0] as mysql.RowDataPacket).cnt as number;
+  return Number((rows[0] as mysql.RowDataPacket).cnt ?? 0);
 }
 
 export async function getBoutiqueClientById(id: number): Promise<BoutiqueClient | null> {
-  const [rows] = await db.execute<mysql.RowDataPacket[]>(
-    "SELECT * FROM boutique_clients WHERE id = ?", [id]
+  await ensureFacturePaiementsTable();
+  const [rows] = await db.query<mysql.RowDataPacket[]>(
+    `SELECT ${CLIENT_COLUMNS_SQL} ${CLIENTS_WITH_SOLDE_FROM} WHERE bc.id = ?`, [id]
   );
-  return (rows[0] as BoutiqueClient) ?? null;
+  return rows[0] ? toBoutiqueClient(rows[0]) : null;
 }
 
 export async function createBoutiqueClient(data: Partial<BoutiqueClient>): Promise<number> {
@@ -4153,8 +4199,8 @@ export async function getBoutiqueClientsStats(): Promise<BoutiqueClientStats> {
   const [[kpis], [segments], [acquisitions], [topDebiteurs], [topDepensiers], [derniers]] =
     await Promise.all([
       db.query<mysql.RowDataPacket[]>(`SELECT COUNT(*) AS total,
-        SUM(solde > 0) AS en_avance, SUM(solde < 0) AS debiteurs,
-        ROUND(AVG(solde), 2) AS solde_moyen FROM boutique_clients`),
+        SUM(${CLIENT_SOLDE_SQL} > 0) AS en_avance, SUM(${CLIENT_SOLDE_SQL} < 0) AS debiteurs,
+        ROUND(AVG(${CLIENT_SOLDE_SQL}), 2) AS solde_moyen ${CLIENTS_WITH_SOLDE_FROM}`),
       db.query<mysql.RowDataPacket[]>(`SELECT type_client, COUNT(*) AS count
         FROM boutique_clients GROUP BY type_client`),
       db.query<mysql.RowDataPacket[]>(`SELECT DATE_FORMAT(created_at, '%b') AS mois,
@@ -4162,49 +4208,17 @@ export async function getBoutiqueClientsStats(): Promise<BoutiqueClientStats> {
         WHERE created_at >= DATE_SUB(NOW(), INTERVAL 6 MONTH)
         GROUP BY YEAR(created_at), MONTH(created_at), mois
         ORDER BY YEAR(created_at), MONTH(created_at)`),
-      db.query<mysql.RowDataPacket[]>(`
-        SELECT bc.id, bc.nom, bc.telephone, bc.type_client,
-          -ROUND(GREATEST(0, COALESCE(bc.solde, 0) * -1) + COALESCE(SUM(GREATEST(0,
-            f.total - CASE
-              WHEN f.statut_paiement IN ('paye_total', 'paye') OR f.statut = 'paye' THEN f.total
-              ELSE COALESCE(
-                NULLIF((SELECT SUM(fp.montant) FROM facture_paiements fp WHERE fp.facture_id = f.id), 0),
-                CASE WHEN f.statut_paiement = 'acompte' THEN COALESCE(f.montant_acompte, 0) ELSE 0 END
-              )
-            END
-          )), 0), 2) AS solde
+      db.query<mysql.RowDataPacket[]>(`SELECT ${CLIENT_COLUMNS_SQL} ${CLIENTS_WITH_SOLDE_FROM}
+        WHERE ${CLIENT_SOLDE_SQL} < 0
+        ORDER BY ${CLIENT_SOLDE_SQL} ASC LIMIT 5`),
+      db.query<mysql.RowDataPacket[]>(`SELECT bc.id, bc.nom, bc.telephone, bc.type_client,
+          ROUND(cf.total_achats, 2) AS total_achats
         FROM boutique_clients bc
-        LEFT JOIN factures f ON (
-          f.statut <> 'annule'
-          AND ((bc.telephone IS NOT NULL AND bc.telephone <> '' AND f.client_tel = bc.telephone)
-            OR UPPER(TRIM(f.client_nom)) = UPPER(TRIM(bc.nom)))
-        )
-        GROUP BY bc.id, bc.nom, bc.telephone, bc.type_client, bc.solde
-        HAVING GREATEST(0, COALESCE(bc.solde, 0) * -1) + COALESCE(SUM(GREATEST(0,
-          f.total - CASE
-            WHEN f.statut_paiement IN ('paye_total', 'paye') OR f.statut = 'paye' THEN f.total
-            ELSE COALESCE(
-              NULLIF((SELECT SUM(fp.montant) FROM facture_paiements fp WHERE fp.facture_id = f.id), 0),
-              CASE WHEN f.statut_paiement = 'acompte' THEN COALESCE(f.montant_acompte, 0) ELSE 0 END
-            )
-          END
-        )), 0) > 0
-        ORDER BY solde ASC LIMIT 5
-      `),
-      db.query<mysql.RowDataPacket[]>(`
-        SELECT bc.id, bc.nom, bc.telephone, bc.type_client,
-          ROUND(SUM(f.total), 2) AS total_achats
-        FROM boutique_clients bc
-        JOIN factures f ON (
-          (bc.telephone IS NOT NULL AND bc.telephone <> '' AND f.client_tel = bc.telephone)
-          OR UPPER(TRIM(f.client_nom)) = UPPER(TRIM(bc.nom))
-        )
-        WHERE f.statut <> 'annule'
-        GROUP BY bc.id, bc.nom, bc.telephone, bc.type_client
-        HAVING SUM(f.total) > 0
-        ORDER BY total_achats DESC LIMIT 5
-      `),
-      db.query<mysql.RowDataPacket[]>(`SELECT * FROM boutique_clients ORDER BY created_at DESC LIMIT 8`),
+        JOIN (${CLIENT_FACTURES_SQL}) cf ON cf.client_id = bc.id
+        WHERE cf.total_achats > 0
+        ORDER BY cf.total_achats DESC LIMIT 5`),
+      db.query<mysql.RowDataPacket[]>(`SELECT ${CLIENT_COLUMNS_SQL} ${CLIENTS_WITH_SOLDE_FROM}
+        ORDER BY bc.created_at DESC LIMIT 8`),
     ]);
 
   const kpi = kpis[0] as mysql.RowDataPacket;
@@ -4215,9 +4229,12 @@ export async function getBoutiqueClientsStats(): Promise<BoutiqueClientStats> {
     solde_moyen: Number(kpi?.solde_moyen ?? 0),
     segments: segments as { type_client: string; count: number }[],
     acquisitions: acquisitions as { mois: string; count: number }[],
-    top_debiteurs: topDebiteurs as BoutiqueClient[],
-    top_depensiers: topDepensiers as { id: number; nom: string; telephone: string | null; type_client: string; total_achats: number }[],
-    derniers: derniers as BoutiqueClient[],
+    top_debiteurs: topDebiteurs.map(toBoutiqueClient),
+    top_depensiers: topDepensiers.map(r => ({
+      id: r.id as number, nom: r.nom as string, telephone: r.telephone as string | null,
+      type_client: r.type_client as string, total_achats: Number(r.total_achats ?? 0),
+    })),
+    derniers: derniers.map(toBoutiqueClient),
   };
 }
 

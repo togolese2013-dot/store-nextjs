@@ -4186,6 +4186,24 @@ async function getLivraisonsForLivreur(livreurId) {
   );
   return rows.map((r) => ({ ...r, livreur: r.livreur_nom ?? r.livreur }));
 }
+function toBoutiqueClient(row) {
+  return {
+    ...row,
+    solde: Number(row.solde ?? 0),
+    solde_manuel: Number(row.solde_manuel ?? 0)
+  };
+}
+function boutiqueClientConditions(search, filtre) {
+  const conditions = [];
+  const params = [];
+  if (search) {
+    conditions.push("(bc.nom LIKE ? OR bc.telephone LIKE ?)");
+    params.push(`%${search}%`, `%${search}%`);
+  }
+  if (filtre === "debiteurs") conditions.push(`${CLIENT_SOLDE_SQL} < 0`);
+  else if (filtre === "dettes") conditions.push(`${CLIENT_SOLDE_SQL} > 0`);
+  return { where: conditions.length ? `WHERE ${conditions.join(" AND ")}` : "", params };
+}
 async function ensureBoutiqueClientsTable() {
   return runOnce("boutique_clients", async () => {
     await db.execute(`
@@ -4220,49 +4238,32 @@ async function ensureBoutiqueClientsTable() {
 }
 async function listBoutiqueClients(limit, offset, search, filtre) {
   await ensureBoutiqueClientsTable();
-  const conditions = [];
-  const params = [];
-  if (search) {
-    conditions.push("(nom LIKE ? OR telephone LIKE ?)");
-    params.push(`%${search}%`, `%${search}%`);
-  }
-  if (filtre === "debiteurs") {
-    conditions.push("solde < 0");
-  } else if (filtre === "dettes") {
-    conditions.push("solde > 0");
-  }
-  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  await ensureFacturePaiementsTable();
+  const { where, params } = boutiqueClientConditions(search, filtre);
   const [rows] = await db.query(
-    `SELECT * FROM boutique_clients ${where} ORDER BY nom ASC LIMIT ? OFFSET ?`,
+    `SELECT ${CLIENT_COLUMNS_SQL} ${CLIENTS_WITH_SOLDE_FROM} ${where}
+     ORDER BY bc.nom ASC LIMIT ? OFFSET ?`,
     [...params, limit, offset]
   );
-  return rows;
+  return rows.map(toBoutiqueClient);
 }
 async function countBoutiqueClients(search, filtre) {
-  const conditions = [];
-  const params = [];
-  if (search) {
-    conditions.push("(nom LIKE ? OR telephone LIKE ?)");
-    params.push(`%${search}%`, `%${search}%`);
-  }
-  if (filtre === "debiteurs") {
-    conditions.push("solde < 0");
-  } else if (filtre === "dettes") {
-    conditions.push("solde > 0");
-  }
-  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  await ensureFacturePaiementsTable();
+  const { where, params } = boutiqueClientConditions(search, filtre);
+  const from = filtre === "tous" ? "FROM boutique_clients bc" : CLIENTS_WITH_SOLDE_FROM;
   const [rows] = await db.query(
-    `SELECT COUNT(*) AS cnt FROM boutique_clients ${where}`,
+    `SELECT COUNT(*) AS cnt ${from} ${where}`,
     params
   );
-  return rows[0].cnt;
+  return Number(rows[0].cnt ?? 0);
 }
 async function getBoutiqueClientById(id) {
-  const [rows] = await db.execute(
-    "SELECT * FROM boutique_clients WHERE id = ?",
+  await ensureFacturePaiementsTable();
+  const [rows] = await db.query(
+    `SELECT ${CLIENT_COLUMNS_SQL} ${CLIENTS_WITH_SOLDE_FROM} WHERE bc.id = ?`,
     [id]
   );
-  return rows[0] ?? null;
+  return rows[0] ? toBoutiqueClient(rows[0]) : null;
 }
 async function createBoutiqueClient(data) {
   const [result] = await db.execute(
@@ -4323,8 +4324,8 @@ async function getBoutiqueClientsStats() {
   await ensureFacturePaiementsTable();
   const [[kpis], [segments], [acquisitions], [topDebiteurs], [topDepensiers], [derniers]] = await Promise.all([
     db.query(`SELECT COUNT(*) AS total,
-        SUM(solde > 0) AS en_avance, SUM(solde < 0) AS debiteurs,
-        ROUND(AVG(solde), 2) AS solde_moyen FROM boutique_clients`),
+        SUM(${CLIENT_SOLDE_SQL} > 0) AS en_avance, SUM(${CLIENT_SOLDE_SQL} < 0) AS debiteurs,
+        ROUND(AVG(${CLIENT_SOLDE_SQL}), 2) AS solde_moyen ${CLIENTS_WITH_SOLDE_FROM}`),
     db.query(`SELECT type_client, COUNT(*) AS count
         FROM boutique_clients GROUP BY type_client`),
     db.query(`SELECT DATE_FORMAT(created_at, '%b') AS mois,
@@ -4332,49 +4333,17 @@ async function getBoutiqueClientsStats() {
         WHERE created_at >= DATE_SUB(NOW(), INTERVAL 6 MONTH)
         GROUP BY YEAR(created_at), MONTH(created_at), mois
         ORDER BY YEAR(created_at), MONTH(created_at)`),
-    db.query(`
-        SELECT bc.id, bc.nom, bc.telephone, bc.type_client,
-          -ROUND(GREATEST(0, COALESCE(bc.solde, 0) * -1) + COALESCE(SUM(GREATEST(0,
-            f.total - CASE
-              WHEN f.statut_paiement IN ('paye_total', 'paye') OR f.statut = 'paye' THEN f.total
-              ELSE COALESCE(
-                NULLIF((SELECT SUM(fp.montant) FROM facture_paiements fp WHERE fp.facture_id = f.id), 0),
-                CASE WHEN f.statut_paiement = 'acompte' THEN COALESCE(f.montant_acompte, 0) ELSE 0 END
-              )
-            END
-          )), 0), 2) AS solde
+    db.query(`SELECT ${CLIENT_COLUMNS_SQL} ${CLIENTS_WITH_SOLDE_FROM}
+        WHERE ${CLIENT_SOLDE_SQL} < 0
+        ORDER BY ${CLIENT_SOLDE_SQL} ASC LIMIT 5`),
+    db.query(`SELECT bc.id, bc.nom, bc.telephone, bc.type_client,
+          ROUND(cf.total_achats, 2) AS total_achats
         FROM boutique_clients bc
-        LEFT JOIN factures f ON (
-          f.statut <> 'annule'
-          AND ((bc.telephone IS NOT NULL AND bc.telephone <> '' AND f.client_tel = bc.telephone)
-            OR UPPER(TRIM(f.client_nom)) = UPPER(TRIM(bc.nom)))
-        )
-        GROUP BY bc.id, bc.nom, bc.telephone, bc.type_client, bc.solde
-        HAVING GREATEST(0, COALESCE(bc.solde, 0) * -1) + COALESCE(SUM(GREATEST(0,
-          f.total - CASE
-            WHEN f.statut_paiement IN ('paye_total', 'paye') OR f.statut = 'paye' THEN f.total
-            ELSE COALESCE(
-              NULLIF((SELECT SUM(fp.montant) FROM facture_paiements fp WHERE fp.facture_id = f.id), 0),
-              CASE WHEN f.statut_paiement = 'acompte' THEN COALESCE(f.montant_acompte, 0) ELSE 0 END
-            )
-          END
-        )), 0) > 0
-        ORDER BY solde ASC LIMIT 5
-      `),
-    db.query(`
-        SELECT bc.id, bc.nom, bc.telephone, bc.type_client,
-          ROUND(SUM(f.total), 2) AS total_achats
-        FROM boutique_clients bc
-        JOIN factures f ON (
-          (bc.telephone IS NOT NULL AND bc.telephone <> '' AND f.client_tel = bc.telephone)
-          OR UPPER(TRIM(f.client_nom)) = UPPER(TRIM(bc.nom))
-        )
-        WHERE f.statut <> 'annule'
-        GROUP BY bc.id, bc.nom, bc.telephone, bc.type_client
-        HAVING SUM(f.total) > 0
-        ORDER BY total_achats DESC LIMIT 5
-      `),
-    db.query(`SELECT * FROM boutique_clients ORDER BY created_at DESC LIMIT 8`)
+        JOIN (${CLIENT_FACTURES_SQL}) cf ON cf.client_id = bc.id
+        WHERE cf.total_achats > 0
+        ORDER BY cf.total_achats DESC LIMIT 5`),
+    db.query(`SELECT ${CLIENT_COLUMNS_SQL} ${CLIENTS_WITH_SOLDE_FROM}
+        ORDER BY bc.created_at DESC LIMIT 8`)
   ]);
   const kpi = kpis[0];
   return {
@@ -4384,9 +4353,15 @@ async function getBoutiqueClientsStats() {
     solde_moyen: Number(kpi?.solde_moyen ?? 0),
     segments,
     acquisitions,
-    top_debiteurs: topDebiteurs,
-    top_depensiers: topDepensiers,
-    derniers
+    top_debiteurs: topDebiteurs.map(toBoutiqueClient),
+    top_depensiers: topDepensiers.map((r) => ({
+      id: r.id,
+      nom: r.nom,
+      telephone: r.telephone,
+      type_client: r.type_client,
+      total_achats: Number(r.total_achats ?? 0)
+    })),
+    derniers: derniers.map(toBoutiqueClient)
   };
 }
 async function listLoyaltyClients() {
@@ -4805,7 +4780,7 @@ async function backfillEntrepotBoutiqueFinance() {
   }
   return { updated, skipped };
 }
-var _ensurePromises, _settingsCache, _finCols, _ventesStatsCache;
+var _ensurePromises, _settingsCache, _finCols, _ventesStatsCache, BC_PHONE_SQL, F_PHONE_SQL, CLIENT_FACTURES_SQL, CLIENT_SOLDE_SQL, CLIENTS_WITH_SOLDE_FROM, CLIENT_COLUMNS_SQL;
 var init_admin_db = __esm({
   "../lib/admin-db.ts"() {
     "use strict";
@@ -4814,6 +4789,41 @@ var init_admin_db = __esm({
     _settingsCache = null;
     _finCols = null;
     _ventesStatsCache = null;
+    BC_PHONE_SQL = "RIGHT(REGEXP_REPLACE(COALESCE(bc.telephone, ''), '[^0-9]', ''), 8)";
+    F_PHONE_SQL = "RIGHT(REGEXP_REPLACE(COALESCE(f.client_tel, ''), '[^0-9]', ''), 8)";
+    CLIENT_FACTURES_SQL = `
+  SELECT a.client_id, SUM(a.total) AS total_achats, SUM(a.reste) AS reste_du
+  FROM (
+    SELECT f.total,
+      GREATEST(0, f.total - CASE
+        WHEN f.statut_paiement IN ('paye_total', 'paye') OR f.statut = 'paye' THEN f.total
+        ELSE COALESCE(
+          NULLIF(fp.paye, 0),
+          CASE WHEN f.statut_paiement = 'acompte' THEN COALESCE(f.montant_acompte, 0) ELSE 0 END
+        )
+      END) AS reste,
+      COALESCE(
+        (SELECT MIN(bc.id) FROM boutique_clients bc
+          WHERE LENGTH(${F_PHONE_SQL}) = 8 AND ${BC_PHONE_SQL} = ${F_PHONE_SQL}),
+        (SELECT MIN(bc.id) FROM boutique_clients bc
+          WHERE UPPER(TRIM(bc.nom)) = UPPER(TRIM(f.client_nom))
+          HAVING COUNT(*) = 1)
+      ) AS client_id
+    FROM factures f
+    LEFT JOIN (
+      SELECT facture_id, SUM(montant) AS paye FROM facture_paiements GROUP BY facture_id
+    ) fp ON fp.facture_id = f.id
+    WHERE f.statut <> 'annule'
+  ) a
+  WHERE a.client_id IS NOT NULL
+  GROUP BY a.client_id`;
+    CLIENT_SOLDE_SQL = "(bc.solde - COALESCE(cf.reste_du, 0))";
+    CLIENTS_WITH_SOLDE_FROM = `
+  FROM boutique_clients bc
+  LEFT JOIN (${CLIENT_FACTURES_SQL}) cf ON cf.client_id = bc.id`;
+    CLIENT_COLUMNS_SQL = `bc.id, bc.nom, bc.telephone, bc.email, bc.localisation, bc.type_client,
+  bc.notes, bc.created_at, bc.updated_at,
+  bc.solde AS solde_manuel, ROUND(${CLIENT_SOLDE_SQL}, 2) AS solde`;
   }
 });
 
