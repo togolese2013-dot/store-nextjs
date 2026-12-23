@@ -5,13 +5,8 @@ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
-var __esm = (fn, res, err) => function __init() {
-  if (err) throw err[0];
-  try {
-    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
-  } catch (e) {
-    throw err = [e], e;
-  }
+var __esm = (fn, res) => function __init() {
+  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
 };
 var __export = (target, all) => {
   for (var name in all)
@@ -682,6 +677,7 @@ __export(admin_db_exports, {
   applyOrderDeliveredEffects: () => applyOrderDeliveredEffects,
   applyOrderPaidEffects: () => applyOrderPaidEffects,
   approveReview: () => approveReview,
+  approveStockMovement: () => approveStockMovement,
   backfillEntrepotBoutiqueFinance: () => backfillEntrepotBoutiqueFinance,
   cancelPaymentPlan: () => cancelPaymentPlan,
   countAchats: () => countAchats,
@@ -703,6 +699,7 @@ __export(admin_db_exports, {
   createMarque: () => createMarque,
   createOrder: () => createOrder,
   createPaymentPlan: () => createPaymentPlan,
+  createPendingStockMovement: () => createPendingStockMovement,
   createReview: () => createReview,
   createStockAjustement: () => createStockAjustement,
   createStockEntree: () => createStockEntree,
@@ -737,6 +734,7 @@ __export(admin_db_exports, {
   ensureLivreurInscriptionsTable: () => ensureLivreurInscriptionsTable,
   ensureOrderLivreurCols: () => ensureOrderLivreurCols,
   ensureOrderVente: () => ensureOrderVente,
+  ensureStockApprovalColumns: () => ensureStockApprovalColumns,
   ensureTokenVersionCols: () => ensureTokenVersionCols,
   ensureTombolaTable: () => ensureTombolaTable,
   ensureUtilisateursCols: () => ensureUtilisateursCols,
@@ -775,8 +773,10 @@ __export(admin_db_exports, {
   getRecentBoutiqueMovements: () => getRecentBoutiqueMovements,
   getSetting: () => getSetting,
   getSettings: () => getSettings,
+  getStockApprovalHistory: () => getStockApprovalHistory,
   getStockBoutiqueList: () => getStockBoutiqueList,
   getStockBoutiqueStats: () => getStockBoutiqueStats,
+  getStockDriftItems: () => getStockDriftItems,
   getStockMovementCounts: () => getStockMovementCounts,
   getStockMovements: () => getStockMovements,
   getStockStats: () => getStockStats,
@@ -810,6 +810,7 @@ __export(admin_db_exports, {
   listNewsletterSubscribers: () => listNewsletterSubscribers,
   listOrders: () => listOrders,
   listPaymentPlans: () => listPaymentPlans,
+  listPendingStockMovements: () => listPendingStockMovements,
   listPermissions: () => listPermissions,
   listReferrals: () => listReferrals,
   listReviews: () => listReviews,
@@ -907,6 +908,9 @@ async function getProduitsWithStock() {
   return rows;
 }
 async function createStockEntree(data) {
+  if (!data.approved_by) {
+    throw new Error("\xC9criture de stock interdite sans approbation admin.");
+  }
   const conn = await db.getConnection();
   try {
     await conn.beginTransaction();
@@ -934,9 +938,18 @@ async function createStockEntree(data) {
     }
     const noteWithVariant = data.variant_id && !data.note ? null : data.note ?? null;
     await conn.execute(
-      `INSERT INTO stock_mouvements (produit_id, type, quantite, stock_apres, reference, note, user_id)
-       VALUES (?, 'entree', ?, ?, ?, ?, ?)`,
-      [data.produit_id, data.quantite, stockApres, data.reference ?? null, noteWithVariant, data.user_id ?? null]
+      `INSERT INTO stock_mouvements (produit_id, type, quantite, stock_apres, reference, note, user_id, requested_by, approved_by, approved_at, status)
+       VALUES (?, 'entree', ?, ?, ?, ?, ?, ?, ?, NOW(), 'approved')`,
+      [
+        data.produit_id,
+        data.quantite,
+        stockApres,
+        data.reference ?? null,
+        noteWithVariant,
+        data.user_id ?? null,
+        data.user_id ?? null,
+        data.approved_by
+      ]
     );
     await conn.commit();
   } catch (err) {
@@ -947,6 +960,9 @@ async function createStockEntree(data) {
   }
 }
 async function createStockSortie(data) {
+  if (!data.approved_by) {
+    throw new Error("\xC9criture de stock interdite sans approbation admin.");
+  }
   const conn = await db.getConnection();
   try {
     await conn.beginTransaction();
@@ -1002,9 +1018,18 @@ async function createStockSortie(data) {
       );
     }
     await conn.execute(
-      `INSERT INTO stock_mouvements (produit_id, type, quantite, stock_apres, reference, note, user_id)
-       VALUES (?, 'retrait', ?, ?, ?, ?, ?)`,
-      [data.produit_id, data.quantite, stockApres, data.reference ?? null, data.note ?? null, data.user_id ?? null]
+      `INSERT INTO stock_mouvements (produit_id, type, quantite, stock_apres, reference, note, user_id, requested_by, approved_by, approved_at, status)
+       VALUES (?, 'retrait', ?, ?, ?, ?, ?, ?, ?, NOW(), 'approved')`,
+      [
+        data.produit_id,
+        data.quantite,
+        stockApres,
+        data.reference ?? null,
+        data.note ?? null,
+        data.user_id ?? null,
+        data.user_id ?? null,
+        data.approved_by
+      ]
     );
     await conn.commit();
   } catch (err) {
@@ -1015,6 +1040,9 @@ async function createStockSortie(data) {
   }
 }
 async function createStockAjustement(data) {
+  if (!data.approved_by) {
+    throw new Error("\xC9criture de stock interdite sans approbation admin.");
+  }
   const conn = await db.getConnection();
   try {
     await conn.beginTransaction();
@@ -1045,9 +1073,9 @@ async function createStockAjustement(data) {
       stockApres = Number(stockRow?.stock ?? 0);
     }
     await conn.execute(
-      `INSERT INTO stock_mouvements (produit_id, type, quantite, stock_apres, note, user_id)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [data.produit_id, type, abs, stockApres, data.motif, data.user_id ?? null]
+      `INSERT INTO stock_mouvements (produit_id, type, quantite, stock_apres, note, user_id, requested_by, approved_by, approved_at, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(), 'approved')`,
+      [data.produit_id, type, abs, stockApres, data.motif, data.user_id ?? null, data.user_id ?? null, data.approved_by]
     );
     await conn.commit();
   } catch (err) {
@@ -1105,6 +1133,245 @@ async function getStockMovements(opts = {}) {
     params
   );
   return { items: rows, total: Number(cnt[0]?.cnt ?? 0) };
+}
+async function ensureStockApprovalColumns() {
+  const [cols] = await db.execute("SHOW COLUMNS FROM stock_mouvements");
+  const names = new Set(cols.map((c) => String(c.Field).toLowerCase()));
+  const addCol = async (sql, col) => {
+    if (names.has(col)) return;
+    try {
+      await db.execute(sql);
+      names.add(col);
+    } catch (e) {
+      const err = e;
+      if (err?.code !== "ER_DUP_FIELDNAME" && !String(err?.message).includes("Duplicate column")) throw e;
+      names.add(col);
+    }
+  };
+  await addCol("ALTER TABLE stock_mouvements ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'approved' AFTER created_at", "status");
+  await addCol("ALTER TABLE stock_mouvements ADD COLUMN requested_by INT NULL AFTER user_id", "requested_by");
+  await addCol("ALTER TABLE stock_mouvements ADD COLUMN approved_by INT NULL AFTER requested_by", "approved_by");
+  await addCol("ALTER TABLE stock_mouvements ADD COLUMN approved_at TIMESTAMP NULL AFTER approved_by", "approved_at");
+  await addCol("ALTER TABLE stock_mouvements ADD COLUMN variant_id INT NULL AFTER produit_id", "variant_id");
+  await db.execute("UPDATE stock_mouvements SET status = 'approved' WHERE status IS NULL OR status = ''");
+}
+async function createPendingStockMovement(data) {
+  const [result] = await db.execute(
+    `INSERT INTO stock_mouvements (
+      produit_id, variant_id, type, quantite, stock_apres, reference, note, user_id,
+      requested_by, approved_by, approved_at, status, created_at
+    ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, NULL, NULL, 'pending', NOW())`,
+    [
+      data.produit_id,
+      data.variant_id ?? null,
+      data.type,
+      data.quantite,
+      data.reference ?? null,
+      data.note ?? null,
+      data.user_id ?? null,
+      data.user_id ?? null
+    ]
+  );
+  return result.insertId;
+}
+async function listPendingStockMovements() {
+  const [rows] = await db.query(
+    `SELECT sm.*, p.nom AS nom_produit
+     FROM stock_mouvements sm
+     LEFT JOIN produits p ON p.id = sm.produit_id
+     WHERE sm.status = 'pending'
+     ORDER BY sm.created_at DESC`
+  );
+  return rows;
+}
+async function getStockApprovalHistory(limit = 50) {
+  const [rows] = await db.query(
+    `SELECT sm.id,
+            sm.produit_id,
+            sm.type,
+            sm.quantite,
+            sm.status,
+            sm.reference,
+            sm.note,
+            sm.created_at,
+            sm.approved_at,
+            p.nom AS nom_produit,
+            au.nom AS action_by,
+            req.nom AS requested_by
+     FROM stock_mouvements sm
+     LEFT JOIN produits p ON p.id = sm.produit_id
+     LEFT JOIN admin_users au ON au.id = sm.approved_by
+     LEFT JOIN admin_users req ON req.id = sm.requested_by
+     WHERE sm.status IN ('approved', 'rejected')
+     ORDER BY COALESCE(sm.approved_at, sm.created_at) DESC
+     LIMIT ?`,
+    [limit]
+  );
+  return rows.map((row) => ({
+    id: Number(row.id),
+    produit_id: Number(row.produit_id),
+    type: String(row.type ?? ""),
+    quantite: Number(row.quantite ?? 0),
+    status: String(row.status ?? ""),
+    reference: row.reference ?? null,
+    note: row.note ?? null,
+    created_at: String(row.created_at ?? ""),
+    approved_at: row.approved_at ? String(row.approved_at) : null,
+    nom_produit: row.nom_produit ?? null,
+    action_by: row.action_by ?? null,
+    requested_by: row.requested_by ?? null
+  }));
+}
+async function getStockDriftItems() {
+  const [rows] = await db.query(
+    `WITH latest AS (
+      SELECT sm.produit_id,
+             sm.type AS last_movement_type,
+             sm.stock_apres AS stock_derniere_valeur,
+             sm.created_at AS last_movement_at,
+             ROW_NUMBER() OVER (PARTITION BY sm.produit_id ORDER BY sm.created_at DESC) AS rn
+      FROM stock_mouvements sm
+      WHERE sm.status IN ('approved', 'pending', 'rejected') OR sm.status IS NULL
+    )
+    SELECT p.id AS produit_id,
+           p.nom AS nom_produit,
+           p.reference,
+           COALESCE(p.stock_magasin, 0) AS stock_actuel,
+           COALESCE(l.stock_derniere_valeur, 0) AS stock_derniere_valeur,
+           COALESCE(p.stock_magasin, 0) - COALESCE(l.stock_derniere_valeur, 0) AS ecart,
+           l.last_movement_type,
+           l.last_movement_at
+    FROM produits p
+    LEFT JOIN latest l ON l.produit_id = p.id AND l.rn = 1
+    WHERE p.actif = 1
+    ORDER BY ABS(COALESCE(p.stock_magasin, 0) - COALESCE(l.stock_derniere_valeur, 0)) DESC, p.nom ASC
+    LIMIT 50`
+  );
+  return rows.map((row) => ({
+    produit_id: Number(row.produit_id),
+    nom_produit: String(row.nom_produit ?? "Produit"),
+    reference: row.reference ?? null,
+    stock_actuel: Number(row.stock_actuel ?? 0),
+    stock_derniere_valeur: Number(row.stock_derniere_valeur ?? 0),
+    ecart: Number(row.ecart ?? 0),
+    last_movement_type: row.last_movement_type ?? null,
+    last_movement_at: row.last_movement_at ?? null
+  }));
+}
+async function approveStockMovement(id, adminId, decision) {
+  const [[row]] = await db.execute(
+    `SELECT * FROM stock_mouvements WHERE id = ? LIMIT 1`,
+    [id]
+  );
+  if (!row) throw new Error("Mouvement introuvable.");
+  if (String(row.status).toLowerCase() !== "pending") {
+    throw new Error("Ce mouvement n'est plus en attente d'approbation.");
+  }
+  const produitId = Number(row.produit_id);
+  const quantite = Number(row.quantite);
+  const variantId = row.variant_id ? Number(row.variant_id) : null;
+  const type = String(row.type);
+  if (decision === "reject") {
+    await db.execute(
+      `UPDATE stock_mouvements SET status = 'rejected', approved_by = ?, approved_at = NOW() WHERE id = ?`,
+      [adminId, id]
+    );
+    return { ok: true, approved: false };
+  }
+  const conn = await db.getConnection();
+  try {
+    await conn.beginTransaction();
+    let stockApres = 0;
+    if (type === "entree") {
+      if (variantId) {
+        await conn.execute(
+          `UPDATE product_variants SET stock = stock + ? WHERE id = ? AND produit_id = ?`,
+          [quantite, variantId, produitId]
+        );
+        const [[vRow]] = await conn.execute(
+          `SELECT stock FROM product_variants WHERE id = ?`,
+          [variantId]
+        );
+        stockApres = Number(vRow?.stock ?? 0);
+      } else {
+        await conn.execute(
+          `UPDATE produits SET stock_magasin = COALESCE(stock_magasin, 0) + ? WHERE id = ?`,
+          [quantite, produitId]
+        );
+        const [[stockRow]] = await conn.execute(
+          `SELECT COALESCE(stock_magasin, 0) AS stock FROM produits WHERE id = ?`,
+          [produitId]
+        );
+        stockApres = Number(stockRow?.stock ?? 0);
+      }
+    } else if (type === "retrait") {
+      if (variantId) {
+        const [[vRow]] = await conn.execute(
+          `SELECT stock FROM product_variants WHERE id = ? AND produit_id = ?`,
+          [variantId, produitId]
+        );
+        const available = Number(vRow?.stock ?? 0);
+        if (available < quantite) {
+          throw new Error(`Stock insuffisant : ${available} disponible(s), ${quantite} demand\xE9(s)`);
+        }
+        await conn.execute(
+          `UPDATE product_variants SET stock = stock - ? WHERE id = ?`,
+          [quantite, variantId]
+        );
+        stockApres = available - quantite;
+      } else {
+        const [[pRow]] = await conn.execute(
+          `SELECT COALESCE(stock_magasin, 0) AS stock FROM produits WHERE id = ?`,
+          [produitId]
+        );
+        const available = Number(pRow?.stock ?? 0);
+        if (available < quantite) {
+          throw new Error(`Stock insuffisant : ${available} disponible(s), ${quantite} demand\xE9(s)`);
+        }
+        await conn.execute(
+          `UPDATE produits SET stock_magasin = GREATEST(0, COALESCE(stock_magasin, 0) - ?) WHERE id = ?`,
+          [quantite, produitId]
+        );
+        stockApres = available - quantite;
+      }
+    } else if (type === "ajustement") {
+      const delta = Number(row.quantite);
+      if (variantId) {
+        await conn.execute(
+          `UPDATE product_variants SET stock = GREATEST(0, stock + ?) WHERE id = ? AND produit_id = ?`,
+          [delta, variantId, produitId]
+        );
+        const [[vRow]] = await conn.execute(
+          `SELECT stock FROM product_variants WHERE id = ?`,
+          [variantId]
+        );
+        stockApres = Number(vRow?.stock ?? 0);
+      } else {
+        await conn.execute(
+          `UPDATE produits SET stock_magasin = GREATEST(0, COALESCE(stock_magasin, 0) + ?) WHERE id = ?`,
+          [delta, produitId]
+        );
+        const [[stockRow]] = await conn.execute(
+          `SELECT COALESCE(stock_magasin, 0) AS stock FROM produits WHERE id = ?`,
+          [produitId]
+        );
+        stockApres = Number(stockRow?.stock ?? 0);
+      }
+    }
+    await conn.execute(
+      `UPDATE stock_mouvements
+       SET stock_apres = ?, status = 'approved', approved_by = ?, approved_at = NOW()
+       WHERE id = ?`,
+      [stockApres, adminId, id]
+    );
+    await conn.commit();
+    return { ok: true, approved: true };
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
 }
 async function ensureAdminUsersCols() {
   const [cols] = await db.execute("SHOW COLUMNS FROM admin_users");
@@ -4053,51 +4320,62 @@ async function deleteBoutiqueClient(id) {
   await db.execute("DELETE FROM boutique_clients WHERE id = ?", [id]);
 }
 async function getBoutiqueClientsStats() {
+  await ensureBoutiqueClientsTable();
+  await ensureFacturePaiementsTable();
   const [[kpis], [segments], [acquisitions], [topDebiteurs], [topDepensiers], [derniers]] = await Promise.all([
-    // KPIs
-    db.query(
-      `SELECT
-           COUNT(*) AS total,
-           SUM(solde > 0) AS en_avance,
-           SUM(solde < 0) AS debiteurs,
-           ROUND(AVG(solde), 2) AS solde_moyen
-         FROM boutique_clients`
-    ),
-    // Segment distribution
-    db.query(
-      `SELECT type_client, COUNT(*) AS count
-         FROM boutique_clients
-         GROUP BY type_client`
-    ),
-    // New acquisitions last 6 months
-    db.query(
-      `SELECT DATE_FORMAT(created_at, '%b') AS mois,
-                COUNT(*) AS count
-         FROM boutique_clients
-         WHERE created_at >= DATE_SUB(NOW(), INTERVAL 6 MONTH)
-         GROUP BY YEAR(created_at), MONTH(created_at), mois
-         ORDER BY YEAR(created_at), MONTH(created_at)`
-    ),
-    // Top debiteurs (solde le plus négatif)
-    db.query(
-      `SELECT id, nom, telephone, type_client, solde
-         FROM boutique_clients
-         WHERE solde < 0
-         ORDER BY solde ASC
-         LIMIT 5`
-    ),
-    // Top dépensiers (solde le plus positif = en avance = ont payé le plus)
-    db.query(
-      `SELECT id, nom, telephone, type_client, solde AS total_achats
-         FROM boutique_clients
-         WHERE solde > 0
-         ORDER BY solde DESC
-         LIMIT 5`
-    ),
-    // Derniers clients ajoutés
-    db.query(
-      `SELECT * FROM boutique_clients ORDER BY created_at DESC LIMIT 8`
-    )
+    db.query(`SELECT COUNT(*) AS total,
+        SUM(solde > 0) AS en_avance, SUM(solde < 0) AS debiteurs,
+        ROUND(AVG(solde), 2) AS solde_moyen FROM boutique_clients`),
+    db.query(`SELECT type_client, COUNT(*) AS count
+        FROM boutique_clients GROUP BY type_client`),
+    db.query(`SELECT DATE_FORMAT(created_at, '%b') AS mois,
+        COUNT(*) AS count FROM boutique_clients
+        WHERE created_at >= DATE_SUB(NOW(), INTERVAL 6 MONTH)
+        GROUP BY YEAR(created_at), MONTH(created_at), mois
+        ORDER BY YEAR(created_at), MONTH(created_at)`),
+    db.query(`
+        SELECT bc.id, bc.nom, bc.telephone, bc.type_client,
+          -ROUND(GREATEST(0, COALESCE(bc.solde, 0) * -1) + COALESCE(SUM(GREATEST(0,
+            f.total - CASE
+              WHEN f.statut_paiement IN ('paye_total', 'paye') OR f.statut = 'paye' THEN f.total
+              ELSE COALESCE(
+                NULLIF((SELECT SUM(fp.montant) FROM facture_paiements fp WHERE fp.facture_id = f.id), 0),
+                CASE WHEN f.statut_paiement = 'acompte' THEN COALESCE(f.montant_acompte, 0) ELSE 0 END
+              )
+            END
+          )), 0), 2) AS solde
+        FROM boutique_clients bc
+        LEFT JOIN factures f ON (
+          f.statut <> 'annule'
+          AND ((bc.telephone IS NOT NULL AND bc.telephone <> '' AND f.client_tel = bc.telephone)
+            OR UPPER(TRIM(f.client_nom)) = UPPER(TRIM(bc.nom)))
+        )
+        GROUP BY bc.id, bc.nom, bc.telephone, bc.type_client, bc.solde
+        HAVING GREATEST(0, COALESCE(bc.solde, 0) * -1) + COALESCE(SUM(GREATEST(0,
+          f.total - CASE
+            WHEN f.statut_paiement IN ('paye_total', 'paye') OR f.statut = 'paye' THEN f.total
+            ELSE COALESCE(
+              NULLIF((SELECT SUM(fp.montant) FROM facture_paiements fp WHERE fp.facture_id = f.id), 0),
+              CASE WHEN f.statut_paiement = 'acompte' THEN COALESCE(f.montant_acompte, 0) ELSE 0 END
+            )
+          END
+        )), 0) > 0
+        ORDER BY solde ASC LIMIT 5
+      `),
+    db.query(`
+        SELECT bc.id, bc.nom, bc.telephone, bc.type_client,
+          ROUND(SUM(f.total), 2) AS total_achats
+        FROM boutique_clients bc
+        JOIN factures f ON (
+          (bc.telephone IS NOT NULL AND bc.telephone <> '' AND f.client_tel = bc.telephone)
+          OR UPPER(TRIM(f.client_nom)) = UPPER(TRIM(bc.nom))
+        )
+        WHERE f.statut <> 'annule'
+        GROUP BY bc.id, bc.nom, bc.telephone, bc.type_client
+        HAVING SUM(f.total) > 0
+        ORDER BY total_achats DESC LIMIT 5
+      `),
+    db.query(`SELECT * FROM boutique_clients ORDER BY created_at DESC LIMIT 8`)
   ]);
   const kpi = kpis[0];
   return {
@@ -5174,11 +5452,20 @@ router2.post("/api/admin/products", async (req, res) => {
     }
     if (stockMagasin > 0) {
       try {
-        await db.execute(
-          `INSERT INTO stock_mouvements (produit_id, type, quantite, stock_apres, note)
-           VALUES (?, 'entree', ?, ?, 'Stock initial \xE0 la cr\xE9ation du produit')`,
-          [newId, stockMagasin, stockMagasin]
-        );
+        const isAdmin = session && ["super_admin", "admin"].includes(String(session.role));
+        if (isAdmin && session?.id) {
+          await db.execute(
+            `INSERT INTO stock_mouvements (produit_id, type, quantite, stock_apres, note, user_id, requested_by, approved_by, approved_at, status)
+             VALUES (?, 'entree', ?, ?, 'Stock initial \xE0 la cr\xE9ation du produit', ?, ?, ?, NOW(), 'approved')`,
+            [newId, stockMagasin, stockMagasin, session.id, session.id, session.id]
+          );
+        } else {
+          await db.execute(
+            `INSERT INTO stock_mouvements (produit_id, type, quantite, stock_apres, note, user_id, requested_by, approved_by, approved_at, status)
+             VALUES (?, 'entree', ?, ?, 'Stock initial \xE0 la cr\xE9ation du produit', ?, ?, NULL, NULL, 'pending')`,
+            [newId, stockMagasin, stockMagasin, session?.id ?? null, session?.id ?? null]
+          );
+        }
       } catch {
       }
     }
@@ -5654,73 +5941,157 @@ router4.get("/api/admin/stock/mouvements", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router4.post("/api/admin/stock/entree", async (req, res) => {
+router4.get("/api/admin/stock/ecarts", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   try {
-    const { produit_id, quantite, reference, note, variant_id } = req.body;
-    if (!produit_id || !quantite || quantite <= 0) {
+    await ensureStockApprovalColumns();
+    const threshold = Number(await getSetting("stock_drift_alert_threshold") || "5");
+    const items = await getStockDriftItems();
+    const risky = items.filter((item) => Math.abs(item.ecart) > 0);
+    res.json({ items: risky, total: risky.length, alertThreshold: threshold });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
+  }
+});
+router4.get("/api/admin/stock/ecarts/export", async (req, res) => {
+  const session = await getSession(req);
+  if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+  if (!["super_admin", "admin"].includes(session.role)) {
+    return res.status(403).json({ error: "Droits insuffisants." });
+  }
+  try {
+    const items = await getStockDriftItems();
+    const csvHeader = ["Produit", "R\xE9f\xE9rence", "Stock actuel", "Derni\xE8re valeur", "\xC9cart", "Dernier mouvement", "Date dernier mouvement"];
+    const csvRows = items.map((item) => [
+      item.nom_produit,
+      item.reference ?? "",
+      item.stock_actuel,
+      item.stock_derniere_valeur,
+      item.ecart,
+      item.last_movement_type ?? "",
+      item.last_movement_at ?? ""
+    ].map((value) => `"${String(value).replace(/"/g, '""')}"`).join(","));
+    const csv = [csvHeader.join(","), ...csvRows].join("\r\n");
+    const filename = `ecarts_stock_${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}.csv`;
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.send("\uFEFF" + csv);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
+  }
+});
+router4.get("/api/admin/stock/history", async (req, res) => {
+  const session = await getSession(req);
+  if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+  if (!["super_admin", "admin"].includes(session.role)) {
+    return res.status(403).json({ error: "Droits insuffisants." });
+  }
+  try {
+    const items = await getStockApprovalHistory(50);
+    res.json({ items });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
+  }
+});
+router4.get("/api/admin/stock/pending", async (req, res) => {
+  const session = await getSession(req);
+  if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+  if (!["super_admin", "admin"].includes(session.role)) {
+    return res.status(403).json({ error: "Droits insuffisants." });
+  }
+  try {
+    await ensureStockApprovalColumns();
+    const items = await listPendingStockMovements();
+    res.json({ items });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
+  }
+});
+router4.post("/api/admin/stock/pending/:id/approve", async (req, res) => {
+  const session = await getSession(req);
+  if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+  if (!["super_admin", "admin"].includes(session.role)) {
+    return res.status(403).json({ error: "Droits insuffisants." });
+  }
+  try {
+    const { decision } = req.body ?? {};
+    const id = Number(req.params.id);
+    if (!id || !["approve", "reject"].includes(decision)) {
+      return res.status(400).json({ error: "D\xE9cision invalide." });
+    }
+    await ensureStockApprovalColumns();
+    const result = await approveStockMovement(id, session.id, decision);
+    emitAdminEvent("stock");
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
+  }
+});
+var requiresAdminApproval = (role) => role !== "super_admin";
+async function processStockMutation(req, res, action) {
+  const session = await getSession(req);
+  if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+  try {
+    const { produit_id, quantite, reference, note, motif, variant_id } = req.body;
+    if (!produit_id || !quantite || Number(quantite) <= 0) {
       return res.status(400).json({ error: "produit_id et quantite (> 0) requis." });
     }
-    await createStockEntree({
-      produit_id,
-      quantite: Number(quantite),
+    const normalizedQty = Number(quantite);
+    const baseData = {
+      produit_id: Number(produit_id),
+      quantite: normalizedQty,
       reference,
       note,
       user_id: session.id,
       ...variant_id ? { variant_id: Number(variant_id) } : {}
-    });
+    };
+    if (requiresAdminApproval(session.role)) {
+      await ensureStockApprovalColumns();
+      await createPendingStockMovement({
+        ...baseData,
+        type: action === "ajustement" ? "ajustement" : action === "sortie" ? "retrait" : "entree"
+      });
+      emitAdminEvent("stock");
+      return res.json({ ok: true, pending: true, message: "Mouvement enregistr\xE9 et en attente d'approbation par un admin." });
+    }
+    if (action === "entree") {
+      await createStockEntree({
+        ...baseData,
+        approved_by: session.id
+      });
+    } else if (action === "sortie") {
+      await createStockSortie({
+        ...baseData,
+        approved_by: session.id
+      });
+    } else {
+      if (!motif?.trim()) {
+        return res.status(400).json({ error: "Un motif est requis pour un ajustement." });
+      }
+      await createStockAjustement({
+        produit_id: Number(produit_id),
+        quantite: Number(quantite),
+        motif,
+        user_id: session.id,
+        approved_by: session.id,
+        ...variant_id ? { variant_id: Number(variant_id) } : {}
+      });
+    }
     emitAdminEvent("stock");
-    res.json({ ok: true });
+    return res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
+    return res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
+}
+router4.post("/api/admin/stock/entree", async (req, res) => {
+  await processStockMutation(req, res, "entree");
 });
 router4.post("/api/admin/stock/sortie", async (req, res) => {
-  const session = await getSession(req);
-  if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
-  try {
-    const { produit_id, quantite, reference, note, variant_id } = req.body;
-    if (!produit_id || !quantite || quantite <= 0) {
-      return res.status(400).json({ error: "produit_id et quantite (> 0) requis." });
-    }
-    await createStockSortie({
-      produit_id,
-      quantite: Number(quantite),
-      reference,
-      note,
-      user_id: session.id,
-      ...variant_id ? { variant_id: Number(variant_id) } : {}
-    });
-    emitAdminEvent("stock");
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
-  }
+  await processStockMutation(req, res, "sortie");
 });
 router4.post("/api/admin/stock/ajustement", async (req, res) => {
-  const session = await getSession(req);
-  if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
-  try {
-    const { produit_id, quantite, motif, variant_id } = req.body;
-    if (!produit_id || quantite === void 0 || quantite === null) {
-      return res.status(400).json({ error: "produit_id et quantite requis." });
-    }
-    if (!motif?.trim()) {
-      return res.status(400).json({ error: "Un motif est requis pour un ajustement." });
-    }
-    await createStockAjustement({
-      produit_id,
-      quantite: Number(quantite),
-      motif,
-      user_id: session.id,
-      ...variant_id ? { variant_id: Number(variant_id) } : {}
-    });
-    emitAdminEvent("stock");
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
-  }
+  await processStockMutation(req, res, "ajustement");
 });
 var stock_default = router4;
 
@@ -12160,6 +12531,9 @@ app.use(livreur_inscriptions_default);
 app.use(entrepots_default);
 app.use(tombola_default);
 app.use(backup_default);
+app.get("/", (_req, res) => {
+  res.json({ status: "ok", service: "togolese-shop-backend" });
+});
 app.listen(PORT, async () => {
   console.log(`[backend] Serveur d\xE9marr\xE9 sur le port ${PORT}`);
   try {
@@ -12167,6 +12541,12 @@ app.listen(PORT, async () => {
     console.log("[backend] admin_users schema OK");
   } catch (e) {
     console.error("[backend] ensureAdminUsersCols failed:", e);
+  }
+  try {
+    await ensureStockApprovalColumns();
+    console.log("[backend] stock approval schema OK");
+  } catch (e) {
+    console.error("[backend] ensureStockApprovalColumns failed:", e);
   }
   try {
     await ensureUtilisateursCols();
