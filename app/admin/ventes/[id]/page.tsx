@@ -6,13 +6,15 @@ import type { Facture } from "@/lib/admin-db";
 
 export const dynamic = "force-dynamic";
 
-export default async function VenteDetailPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+export default async function VenteDetailPage({ params, searchParams }: {
+  params: Promise<{ id: string }>; searchParams: Promise<{ encaisser?: string }>;
+}) {
+  const [{ id }, { encaisser }] = await Promise.all([params, searchParams]);
   const canAddPaiement = await adminCan("boutique", "add_paiement");
   try {
     const facture = await apiGet<Facture>(`/api/admin/ventes/factures/${id}`);
     if (!facture) return notFound();
-    return <FactureDetailPage facture={facture} canAddPaiement={canAddPaiement} />;
+    return <FactureDetailPage facture={facture} canAddPaiement={canAddPaiement} openPayment={encaisser === "1"} />;
   } catch {
     return notFound();
   }

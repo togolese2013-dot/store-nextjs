@@ -5,14 +5,30 @@ import { emitAdminEvent } from "../../lib/admin-events";
 import { sendBoutiqueVenteNotif } from "../../lib/whatsapp";
 import {
   phoneKey, listFactures, createVenteWithStock, getVentesStats,
-  updateFactureStatut, updateFacture, deleteFacture, getFactureById,
-  listDevis, createDevis, listLivraisons,
+  updateFacture, getFactureById,
+  listDevis, createDevis, updateDevisStatut, deleteDevis, listLivraisons,
   getFinanceStats, getStockBoutiqueStats,
   backfillEntrepotBoutiqueFinance,
 } from "@/lib/admin-db";
 import { CreanceError, ensureCreancesSchema, parseEcheance } from "@/lib/creances";
+import { annulerVente, encaisserCommande, previewAnnulation, supprimerVente } from "@/lib/ventes";
+import type { AdminPayload } from "../../lib/auth";
 
 const router = express.Router();
+
+const MODES_PAIEMENT = ["especes", "mix_by_yas", "moov_money", "virement_bancaire"];
+const DEVIS_STATUTS = ["brouillon", "envoye", "accepte", "refuse", "expire"] as const;
+
+function can(session: AdminPayload, permission: string): boolean {
+  return ["super_admin", "admin"].includes(session.role) ||
+    hasPageAccess(session.role, session.permissions, "boutique", permission);
+}
+
+function sendError(res: express.Response, err: unknown) {
+  if (err instanceof CreanceError) return res.status(err.status).json({ error: err.message });
+  console.error("[ventes]", err);
+  return res.status(500).json({ error: "Erreur serveur." });
+}
 
 // ── Factures ──────────────────────────────────────────────────────────────
 router.get("/api/admin/ventes/factures", async (req, res) => {
@@ -105,42 +121,85 @@ router.get("/api/admin/ventes/factures/:id", async (req, res) => {
   res.json(facture);
 });
 
+// What a cancellation will give back, shown before the seller confirms
+router.get("/api/admin/ventes/factures/:id/annulation", async (req, res) => {
+  const session = await getSession(req);
+  if (!session) return res.status(401).json({ error: "Non autorisé." });
+  if (!can(session, "edit_vente")) return res.status(403).json({ error: "Accès refusé." });
+  try {
+    res.json(await previewAnnulation(Number(req.params.id)));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
 router.patch("/api/admin/ventes/factures/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé." });
   const isPayment = req.body?.montant_paiement !== undefined;
-  const requiredPerm = isPayment ? "add_paiement" : "edit_vente";
-  if (!["super_admin", "admin"].includes(session.role) &&
-      !hasPageAccess(session.role, session.permissions, "boutique", requiredPerm)) {
+  if (!can(session, isPayment ? "add_paiement" : "edit_vente")) {
     return res.status(403).json({ error: "Accès refusé." });
   }
   try {
-    const { statut, statut_paiement, mode_paiement, montant_acompte, montant_paiement } = req.body;
-    if (statut && !statut_paiement && !mode_paiement && montant_acompte === undefined) {
-      await updateFactureStatut(Number(req.params.id), statut);
-    } else {
-      await updateFacture(Number(req.params.id), {
-        statut, statut_paiement, mode_paiement, montant_acompte,
-        montant_paiement: montant_paiement ? Number(montant_paiement) : undefined,
-        admin_id: session.id,
-      });
+    const id = Number(req.params.id);
+    const { statut, statut_paiement, mode_paiement, montant_acompte, montant_paiement, reste_attendu } = req.body;
+
+    if (statut === "annule") {
+      await annulerVente(id, { id: session.id, nom: session.nom });
+      emitAdminEvent("vente");
+      emitAdminEvent("stock");
+      emitAdminEvent("finance");
+      return res.json({ ok: true });
     }
+
+    const facture = await getFactureById(id);
+    if (!facture) return res.status(404).json({ error: "Vente introuvable." });
+    if (facture.statut === "annule") {
+      return res.status(409).json({ error: "Cette vente est annulée : elle ne peut plus être modifiée." });
+    }
+    if (isPayment && facture.source === "site_order") {
+      if (typeof montant_paiement !== "number" || !Number.isFinite(montant_paiement) || montant_paiement <= 0) {
+        return res.status(400).json({ error: "Montant invalide." });
+      }
+      if (typeof reste_attendu !== "number" || !Number.isFinite(reste_attendu)) {
+        return res.status(400).json({ error: "Rechargez la page avant d'enregistrer ce paiement." });
+      }
+      if (!MODES_PAIEMENT.includes(mode_paiement)) return res.status(400).json({ error: "Mode de paiement invalide." });
+      await encaisserCommande(
+        id, { montant: montant_paiement, mode: mode_paiement, resteAttendu: reste_attendu }, { id: session.id, nom: session.nom }
+      );
+      emitAdminEvent("vente");
+      emitAdminEvent("finance");
+      return res.json({ ok: true });
+    }
+    // Other payments go through /api/admin/creances/:id/paiement, which also feeds the cash register
+    if (isPayment || statut_paiement !== undefined || montant_acompte !== undefined || statut === "paye") {
+      return res.status(400).json({ error: "Utilisez « Encaisser » pour enregistrer un paiement." });
+    }
+    if (statut !== undefined && !["brouillon", "valide"].includes(statut)) {
+      return res.status(400).json({ error: "Statut invalide." });
+    }
+    await updateFacture(id, { statut, mode_paiement });
     emitAdminEvent("vente");
-    res.json({ ok: true, vendeur: session.nom });
+    res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
+    sendError(res, err);
   }
 });
 
 router.delete("/api/admin/ventes/factures/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé." });
-  if (!["super_admin", "admin"].includes(session.role) &&
-      !hasPageAccess(session.role, session.permissions, "boutique", "delete_vente")) {
-    return res.status(403).json({ error: "Accès refusé." });
+  if (!can(session, "delete_vente")) return res.status(403).json({ error: "Accès refusé." });
+  try {
+    await supprimerVente(Number(req.params.id), { id: session.id, nom: session.nom });
+    emitAdminEvent("vente");
+    emitAdminEvent("stock");
+    emitAdminEvent("finance");
+    res.json({ ok: true });
+  } catch (err) {
+    sendError(res, err);
   }
-  await deleteFacture(Number(req.params.id));
-  res.json({ ok: true });
 });
 
 // ── Devis ─────────────────────────────────────────────────────────────────
@@ -171,6 +230,35 @@ router.post("/api/admin/ventes/devis", async (req, res) => {
     res.json({ ok: true, id });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
+  }
+});
+
+router.patch("/api/admin/ventes/devis/:id", async (req, res) => {
+  const session = await getSession(req);
+  if (!session) return res.status(401).json({ error: "Non autorisé." });
+  if (!can(session, "proforma")) return res.status(403).json({ error: "Accès refusé." });
+  try {
+    const statut = DEVIS_STATUTS.find(s => s === req.body?.statut);
+    if (!statut) return res.status(400).json({ error: "Statut invalide." });
+    // affectedRows counts matched rows, so an unchanged status is not reported as missing
+    if (!await updateDevisStatut(Number(req.params.id), statut)) {
+      return res.status(404).json({ error: "Proforma introuvable." });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+router.delete("/api/admin/ventes/devis/:id", async (req, res) => {
+  const session = await getSession(req);
+  if (!session) return res.status(401).json({ error: "Non autorisé." });
+  if (!can(session, "proforma")) return res.status(403).json({ error: "Accès refusé." });
+  try {
+    if (!await deleteDevis(Number(req.params.id))) return res.status(404).json({ error: "Proforma introuvable." });
+    res.json({ ok: true });
+  } catch (err) {
+    sendError(res, err);
   }
 });
 

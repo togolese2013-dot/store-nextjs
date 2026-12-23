@@ -18,7 +18,7 @@ import adminStockRoutes     from "./routes/admin/stock";
 import adminStockBoutiqueRoutes from "./routes/admin/stock-boutique";
 import adminVentesRoutes    from "./routes/admin/ventes";
 import adminCreancesRoutes  from "./routes/admin/creances";
-import { ensureCreancesSchema } from "@/lib/creances";
+import { ensureVentesSchema } from "@/lib/ventes";
 import adminLivraisonsRoutes from "./routes/admin/livraisons";
 import adminFinanceRoutes   from "./routes/admin/finance";
 import adminClientsRoutes   from "./routes/admin/clients";
@@ -56,7 +56,6 @@ import adminDeliveryZonesRoutes from "./routes/admin/delivery-zones";
 import adminCouponsRoutes       from "./routes/admin/coupons";
 import adminSocialRoutes        from "./routes/admin/social";
 import adminWaCampagneRoutes     from "./routes/admin/whatsapp-campagne";
-import { recoverMixByYasEntries } from "./routes/admin/finance";
 import adminLivreurInscriptionsRoutes from "./routes/admin/livreur-inscriptions";
 import adminEntrepotsRoutes, { ensureEntrepotsTable } from "./routes/admin/entrepots";
 import adminTombolaRoutes from "./routes/admin/tombola";
@@ -293,12 +292,11 @@ try {
     console.error("[backend] ensureEntrepotsTable failed:", e);
   }
   try {
-    await ensureCreancesSchema();
-    console.log("[backend] creances schema OK");
+    await ensureVentesSchema(); // includes the creances schema
+    console.log("[backend] ventes schema OK");
   } catch (e) {
-    console.error("[backend] ensureCreancesSchema failed:", e);
+    console.error("[backend] ensureVentesSchema failed:", e);
   }
-  recoverMixByYasEntries();
   startReviewNotifier();
   // Fix old MM orders where payment was confirmed but order status stayed pending
   fixPendingMmOrders();

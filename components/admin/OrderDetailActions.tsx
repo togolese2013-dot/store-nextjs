@@ -59,14 +59,20 @@ function DeliveryStatusSelect({ orderId, current }: { orderId: number; current: 
   const opt = DELIVERY_OPTIONS.find(o => o.value === val) ?? DELIVERY_OPTIONS[0];
 
   async function change(v: string) {
+    const previous = val;
     setSaving(true);
     setVal(v);
-    await fetch(`/api/admin/orders/${orderId}`, {
+    const res = await fetch(`/api/admin/orders/${orderId}`, {
       method:  "PATCH",
       headers: { "Content-Type": "application/json" },
       body:    JSON.stringify({ status: v }),
       credentials: "include",
     });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setVal(previous);
+      alert(data.error ?? "Statut non modifié. Réessayez.");
+    }
     setSaving(false);
     router.refresh();
   }

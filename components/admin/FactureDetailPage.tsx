@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft, Phone, User, Printer, Truck, MapPin,
@@ -60,10 +60,12 @@ interface PaymentModal {
   error:     string;
 }
 
-export default function FactureDetailPage({ facture: initial, canAddPaiement = true }: { facture: Facture; canAddPaiement?: boolean }) {
+export default function FactureDetailPage({ facture: initial, canAddPaiement = true, openPayment = false }: {
+  facture: Facture; canAddPaiement?: boolean; openPayment?: boolean;
+}) {
   const router   = useRouter();
-  const [facture, setFacture] = useState<Facture>(initial);
-  const [paiements, setPaiements] = useState<FacturePaiement[]>(initial.paiements ?? []);
+  const facture   = initial;
+  const paiements = initial.paiements ?? [];
   const [payModal,  setPayModal]  = useState<PaymentModal | null>(null);
   const [showPrint, setShowPrint] = useState(false);
 
@@ -88,7 +90,7 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
   const montantPaye = isPaidFull
     ? baseAmount
     // Same rule as the server: recorded payments first, else the deposit of older invoices
-    : (!isSiteOrder && paiements.reduce((sum, p) => sum + Number(p.montant), 0)) || Number(facture.montant_acompte ?? 0);
+    : paiements.reduce((sum, p) => sum + Number(p.montant), 0) || Number(facture.montant_acompte ?? 0);
   const resteAPayer = Math.max(0, baseAmount - montantPaye);
   const pct = baseAmount > 0 ? Math.round((montantPaye / baseAmount) * 100) : 0;
 
@@ -97,13 +99,22 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
   function openPayModal() {
     setPayModal({
       montant:   String(resteAPayer),
-      mode:      facture.mode_paiement ?? "especes",
+      // Website orders store Mix by Yas as "tmoney", which is not one of the choices
+      mode:      facture.mode_paiement === "tmoney" ? "mix_by_yas" : facture.mode_paiement ?? "especes",
       reference: "",
       notes:     "",
       saving:    false,
       error:     "",
     });
   }
+
+  // Opened from "Encaisser" in the sales list
+  useEffect(() => {
+    if (openPayment && canAddPaiement && resteAPayer > 0 && facture.statut !== "annule") openPayModal();
+    // Drop the parameter: the page reloads after a payment and must not ask again
+    if (openPayment) window.history.replaceState(null, "", window.location.pathname);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function submitPayment() {
     if (!payModal) return;
@@ -112,72 +123,28 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
       setPayModal(m => m ? { ...m, error: "Montant invalide." } : m);
       return;
     }
-    if (!isSiteOrder && amount > resteAPayer) {
+    if (amount > resteAPayer) {
       setPayModal(m => m ? { ...m, error: `Montant supérieur au reste à payer (${formatPrice(resteAPayer)}).` } : m);
       return;
     }
     setPayModal(m => m ? { ...m, saving: true, error: "" } : m);
 
-    // Boutique invoices: the server computes the balance and saves everything in one transaction
-    if (!isSiteOrder) {
-      try {
-        const res  = await fetch(`/api/admin/creances/${facture.id}/paiement`, {
-          method:  "POST",
-          headers: { "Content-Type": "application/json" },
-          body:    JSON.stringify({ montant: amount, mode_paiement: payModal.mode, reste_attendu: resteAPayer }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          setPayModal(m => m ? { ...m, saving: false, error: data.error ?? "Erreur serveur" } : m);
-          return;
-        }
-        window.location.reload();
-      } catch {
-        setPayModal(m => m ? { ...m, saving: false, error: "Erreur réseau, réessayez." } : m);
-      }
-      return;
-    }
-
-    const newTotal   = montantPaye + amount;
-    const nowPaidFull = newTotal >= Number(facture.total);
-
-    const body: Record<string, unknown> = {
-      statut_paiement:  nowPaidFull ? "paye_total" : "acompte",
-      mode_paiement:    payModal.mode,
-      montant_acompte:  nowPaidFull ? null : newTotal,
-      montant_paiement: amount,
-    };
-    if (nowPaidFull) body.statut = "paye";
-
+    // The server checks the balance and saves everything in one transaction
+    const [url, method, body] = isSiteOrder
+      ? [`/api/admin/ventes/factures/${facture.id}`, "PATCH",
+         { montant_paiement: amount, mode_paiement: payModal.mode, reste_attendu: resteAPayer }] as const
+      : [`/api/admin/creances/${facture.id}/paiement`, "POST",
+         { montant: amount, mode_paiement: payModal.mode, reste_attendu: resteAPayer }] as const;
     try {
-      const res = await fetch(`/api/admin/ventes/factures/${facture.id}`, {
-        method:  "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body:    JSON.stringify(body),
+      const res  = await fetch(url, {
+        method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
       });
-
-      if (res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setFacture(f => ({
-          ...f,
-          statut:          nowPaidFull ? "paye" : f.statut,
-          statut_paiement: nowPaidFull ? "paye_total" : "acompte",
-          mode_paiement:   payModal.mode,
-          montant_acompte: nowPaidFull ? null : newTotal,
-        }));
-        setPaiements(prev => [...prev, {
-          id:            Date.now(),
-          facture_id:    facture.id,
-          montant:       amount,
-          mode_paiement: payModal.mode,
-          vendeur:       data.vendeur ?? null,
-          created_at:    new Date().toISOString(),
-        }]);
-        setPayModal(null);
-      } else {
-        const data = await res.json().catch(() => ({}));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
         setPayModal(m => m ? { ...m, saving: false, error: data.error ?? "Erreur serveur" } : m);
+        return;
       }
+      window.location.reload();
     } catch {
       setPayModal(m => m ? { ...m, saving: false, error: "Erreur réseau, réessayez." } : m);
     }
@@ -211,6 +178,12 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
           </button>
         </div>
       </div>
+
+      {facture.statut === "annule" && facture.annulee_le && (
+        <p className="px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">
+          Vente annulée le {formatDate(facture.annulee_le)}{facture.annulee_par ? ` par ${facture.annulee_par}` : ""}. Stock rendu et caisse corrigée.
+        </p>
+      )}
 
       {/* ── 2-col layout ── */}
       <div className="grid lg:grid-cols-[2fr_1fr] gap-5 items-start">

@@ -1,6 +1,9 @@
 import express from "express";
 import { getSession } from "../lib/auth";
-import { getUtilisateurById, addOrderEvent, createFinanceEntry, ensureOrderVente } from "@/lib/admin-db";
+import { getUtilisateurById, addOrderEvent, ensureOrderVente } from "@/lib/admin-db";
+import { CreanceError } from "@/lib/creances";
+import { settleOrder, updateLivraison } from "@/lib/ventes";
+import { emitAdminEvent } from "../lib/admin-events";
 import { db } from "@/lib/db";
 import type mysql from "mysql2/promise";
 
@@ -256,39 +259,15 @@ router.patch("/api/livreur/orders/:id/deliver", async (req, res) => {
   try {
     if (src === "livraison") {
       const [[row]] = await pool.execute<mysql.RowDataPacket[]>(
-        "SELECT lv.id, lv.livreur_id, lv.facture_id, f.total, f.mode_paiement, f.statut_paiement FROM livraisons_ventes lv LEFT JOIN factures f ON f.id = lv.facture_id WHERE lv.id = ? LIMIT 1",
-        [entityId]
+        "SELECT id, livreur_id FROM livraisons_ventes WHERE id = ? LIMIT 1", [entityId]
       );
       if (!row) return res.status(404).json({ error: "Livraison introuvable." });
       if (Number(row.livreur_id) !== ctx.member.id) {
         return res.status(403).json({ error: "Cette livraison ne vous est pas assignée." });
       }
-      await pool.execute(
-        "UPDATE livraisons_ventes SET statut = 'livre', livree_le = NOW() WHERE id = ?",
-        [entityId]
-      );
-      // Mark facture as paid then record in caisse — non-blocking to not fail the delivery
-      if (row.facture_id && row.statut_paiement !== "paye_total") {
-        try {
-          await pool.execute(
-            `UPDATE factures SET statut = 'paye', statut_paiement = 'paye_total'
-             WHERE id = ? AND statut != 'annule'`,
-            [row.facture_id]
-          );
-          const montant = Number(row.total ?? 0);
-          if (montant > 0) {
-            await createFinanceEntry({
-              type:          "vente",
-              montant,
-              mode_paiement: row.mode_paiement || "especes",
-              description:   `Livraison confirmée — facture #${row.facture_id}`,
-              date_entree:   new Date().toISOString().slice(0, 10),
-            });
-          }
-        } catch (e) {
-          console.error("[livreur] finance entry failed:", e);
-        }
-      }
+      // Marks the sale as paid and feeds the cash register in the same transaction
+      await updateLivraison(entityId, { statut: "livre" }, ctx.member, true);
+      emitAdminEvent("vente");
     } else {
       const [[order]] = await pool.execute<mysql.RowDataPacket[]>(
         "SELECT id, livreur_id FROM orders WHERE id = ? LIMIT 1", [entityId]
@@ -297,6 +276,9 @@ router.patch("/api/livreur/orders/:id/deliver", async (req, res) => {
       if (Number(order.livreur_id) !== ctx.member.id) {
         return res.status(403).json({ error: "Cette livraison ne vous est pas assignée." });
       }
+      // Settled first: if it fails, the order stays to deliver and the driver can retry
+      await ensureOrderVente(entityId, { id: ctx.member.id, nom: ctx.member.nom });
+      await settleOrder(entityId, { nom: ctx.member.nom });
       // Mark order as delivered + paid
       await pool.execute(
         "UPDATE orders SET livraison_statut = 'livre', status = 'delivered', statut_paiement = 'paye_total' WHERE id = ?",
@@ -308,17 +290,10 @@ router.patch("/api/livreur/orders/:id/deliver", async (req, res) => {
         "UPDATE livraisons_ventes SET statut = 'livre', livree_le = NOW() WHERE order_id = ?",
         [entityId]
       ).catch(() => {});
-      // ensureOrderVente handles: create facture (with vendeur), create finance entry, mark paid
-      const factureId = await ensureOrderVente(entityId, { id: ctx.member.id, nom: ctx.member.nom }).catch(() => null);
-      if (factureId) {
-        await pool.execute(
-          "UPDATE factures SET statut_paiement = 'paye_total', statut = 'paye' WHERE id = ? AND statut != 'annule'",
-          [factureId]
-        ).catch(() => {});
-      }
     }
     res.json({ ok: true });
   } catch (err) {
+    if (err instanceof CreanceError) return res.status(err.status).json({ error: err.message });
     console.error("[livreur]", err); res.status(500).json({ error: "Erreur serveur." });
   }
 });

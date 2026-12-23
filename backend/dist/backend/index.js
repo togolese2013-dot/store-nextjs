@@ -675,7 +675,6 @@ __export(admin_db_exports, {
   addLoyaltyPointsManual: () => addLoyaltyPointsManual,
   addOrderEvent: () => addOrderEvent,
   applyOrderDeliveredEffects: () => applyOrderDeliveredEffects,
-  applyOrderPaidEffects: () => applyOrderPaidEffects,
   approveReview: () => approveReview,
   approveStockMovement: () => approveStockMovement,
   backfillEntrepotBoutiqueFinance: () => backfillEntrepotBoutiqueFinance,
@@ -716,14 +715,12 @@ __export(admin_db_exports, {
   deleteDeliveryZone: () => deleteDeliveryZone,
   deleteDevis: () => deleteDevis,
   deleteEntrepot: () => deleteEntrepot,
-  deleteFacture: () => deleteFacture,
   deleteFinanceEntry: () => deleteFinanceEntry,
   deleteFournisseur: () => deleteFournisseur,
   deleteLivraison: () => deleteLivraison,
   deleteLivreur: () => deleteLivreur,
   deleteMarque: () => deleteMarque,
   deleteNewsletterSubscriber: () => deleteNewsletterSubscriber,
-  deleteOrder: () => deleteOrder,
   deleteReview: () => deleteReview,
   deleteTombolaSession: () => deleteTombolaSession,
   deleteUtilisateur: () => deleteUtilisateur,
@@ -826,6 +823,8 @@ __export(admin_db_exports, {
   markTranchePaid: () => markTranchePaid,
   markTrancheUnpaid: () => markTrancheUnpaid,
   migrateAdminLivreursToTeam: () => migrateAdminLivreursToTeam,
+  orderPaymentModeToFinanceMode: () => orderPaymentModeToFinanceMode,
+  parseOrderItems: () => parseOrderItems,
   phoneKey: () => phoneKey,
   recevoirAchat: () => recevoirAchat,
   saveIncomingMessage: () => saveIncomingMessage,
@@ -843,10 +842,8 @@ __export(admin_db_exports, {
   updateCategory: () => updateCategory,
   updateDevisStatut: () => updateDevisStatut,
   updateFacture: () => updateFacture,
-  updateFactureStatut: () => updateFactureStatut,
   updateFinanceEntry: () => updateFinanceEntry,
   updateFournisseur: () => updateFournisseur,
-  updateLivraisonAdmin: () => updateLivraisonAdmin,
   updateLivraisonStatut: () => updateLivraisonStatut,
   updateLivreur: () => updateLivreur,
   updateLivreurInscriptionStatut: () => updateLivreurInscriptionStatut,
@@ -1911,35 +1908,6 @@ async function updateOrderFields(id, data) {
   params.push(id);
   await db.execute(`UPDATE orders SET ${sets.join(", ")} WHERE id = ?`, params);
 }
-async function deleteOrder(id) {
-  const [[order]] = await db.execute(
-    "SELECT finance_entry_id, vente_facture_id, reference FROM orders WHERE id = ? LIMIT 1",
-    [id]
-  );
-  await db.execute("DELETE FROM order_events WHERE order_id = ?", [id]);
-  await db.execute("DELETE FROM orders WHERE id = ?", [id]);
-  if (order?.finance_entry_id) {
-    await db.execute("DELETE FROM finance_entries WHERE id = ?", [order.finance_entry_id]).catch(() => {
-    });
-  }
-  if (order?.reference) {
-    await db.execute(
-      "DELETE FROM finance_entries WHERE CONVERT(description USING utf8mb4) COLLATE utf8mb4_unicode_ci LIKE ?",
-      [`%${order.reference}%`]
-    ).catch(() => {
-    });
-  }
-  if (order?.vente_facture_id) {
-    await db.execute("DELETE FROM factures WHERE id = ?", [order.vente_facture_id]).catch(() => {
-    });
-  } else {
-    await db.execute("DELETE FROM factures WHERE order_id = ?", [id]).catch(() => {
-    });
-  }
-  await db.execute("DELETE FROM livraisons_ventes WHERE order_id = ?", [id]).catch(() => {
-  });
-  invalidateVentesStats();
-}
 async function getOrderById(id) {
   const [rows] = await db.execute(
     `SELECT id, reference, nom, telephone, adresse, zone_livraison, delivery_fee,
@@ -1994,14 +1962,33 @@ function orderPaymentModeToFinanceMode(mode) {
 }
 async function ensureOrderVente(orderId, actor) {
   await ensureOrderLifecycleCols();
-  const [[order]] = await db.execute(
-    "SELECT * FROM orders WHERE id = ? LIMIT 1",
+  const conn = await db.getConnection();
+  try {
+    await conn.beginTransaction();
+    const result = await createOrderVente(conn, orderId, actor);
+    await conn.commit();
+    if (result?.created && result.nom && result.telephone) {
+      await syncBoutiqueClient(result.nom, result.telephone).catch(() => {
+      });
+    }
+    return result?.factureId ?? null;
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+async function createOrderVente(conn, orderId, actor) {
+  const [[order]] = await conn.execute(
+    "SELECT * FROM orders WHERE id = ? FOR UPDATE",
     [orderId]
   );
   if (!order) return null;
+  let created = false;
   let factureId2 = order.vente_facture_id ? Number(order.vente_facture_id) : null;
   if (factureId2 && actor?.id) {
-    await db.execute(
+    await conn.execute(
       "UPDATE factures SET admin_id = ? WHERE id = ? AND admin_id IS NULL",
       [actor.id, factureId2]
     ).catch(() => {
@@ -2022,7 +2009,7 @@ async function ensureOrderVente(orderId, actor) {
     });
     if (items.length === 0) return null;
     const reference = generateVenteRef("VS");
-    const [result] = await db.execute(
+    const [result] = await conn.execute(
       `INSERT INTO factures
          (reference, client_nom, client_tel, items, sous_total, remise, total,
           avec_livraison, adresse_livraison, contact_livraison, lien_localisation,
@@ -2050,54 +2037,10 @@ async function ensureOrderVente(orderId, actor) {
       ]
     );
     factureId2 = result.insertId;
-    await db.execute("UPDATE orders SET vente_facture_id = ? WHERE id = ?", [factureId2, orderId]);
-    if (order.nom && order.telephone) {
-      await syncBoutiqueClient(String(order.nom), String(order.telephone)).catch(() => {
-      });
-    }
+    await conn.execute("UPDATE orders SET vente_facture_id = ? WHERE id = ?", [factureId2, orderId]);
+    created = true;
   }
-  const isDelivered = ["delivered", "livree", "livre", "livr\xE9"].includes(String(order.status ?? ""));
-  if (isDelivered && !order.finance_entry_id) {
-    const parsedItems = parseOrderItems(order.items);
-    const refs = parsedItems.map((i) => String(i.reference ?? "")).filter(Boolean);
-    let entrepotCost = 0;
-    if (refs.length > 0) {
-      try {
-        const placeholders = refs.map(() => "?").join(",");
-        const [entrepotRows] = await db.query(
-          `SELECT p.reference, p.prix_entrepot FROM produits p
-           WHERE p.reference IN (${placeholders}) AND p.entrepot_id IS NOT NULL AND p.prix_entrepot IS NOT NULL`,
-          refs
-        );
-        const eMap = /* @__PURE__ */ new Map();
-        for (const r of entrepotRows) {
-          if (r.prix_entrepot != null) eMap.set(r.reference, Number(r.prix_entrepot));
-        }
-        for (const item of parsedItems) {
-          const pe = eMap.get(String(item.reference ?? ""));
-          if (pe != null) entrepotCost += pe * Number(item.qty ?? item.quantite ?? 1);
-        }
-      } catch {
-      }
-    }
-    const montant = Math.max(0, Number(order.subtotal ?? 0) - Number(order.coupon_remise ?? 0) - entrepotCost);
-    if (montant > 0) {
-      const entryId = await createFinanceEntry({
-        type: "vente",
-        montant,
-        mode_paiement: orderPaymentModeToFinanceMode(order.payment_mode) ?? "especes",
-        description: `Commande site livr\xE9e \u2014 ${order.reference}${entrepotCost > 0 ? ` (marge nette, co\xFBt entrep\xF4t ${entrepotCost} FCFA d\xE9duit)` : ""}`,
-        date_entree: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
-        admin_id: actor?.id,
-        admin_nom: actor?.nom
-      }).catch(() => null);
-      if (entryId) {
-        await db.execute("UPDATE orders SET finance_entry_id = ? WHERE id = ?", [entryId, orderId]).catch(() => {
-        });
-      }
-    }
-  }
-  return factureId2;
+  return { factureId: factureId2, created, nom: String(order.nom ?? ""), telephone: String(order.telephone ?? "") };
 }
 async function applyOrderDeliveredEffects(orderId, actor) {
   await ensureOrderLifecycleCols();
@@ -2165,25 +2108,6 @@ async function applyOrderDeliveredEffects(orderId, actor) {
   } finally {
     conn.release();
   }
-}
-async function applyOrderPaidEffects(orderId, actor) {
-  await ensureOrderLifecycleCols();
-  const [[order]] = await db.execute(
-    `SELECT id, reference, nom, telephone, total, coupon_remise, payment_mode, finance_entry_id
-     FROM orders WHERE id = ? LIMIT 1`,
-    [orderId]
-  );
-  if (!order || order.finance_entry_id) return;
-  const entryId = await createFinanceEntry({
-    type: "rentree",
-    mode_paiement: orderPaymentModeToFinanceMode(order.payment_mode) ?? "especes",
-    categorie: "Commande site",
-    description: `Commande site ${order.reference} \u2013 ${order.nom ?? order.telephone}`,
-    montant: Math.max(0, Number(order.total ?? 0) - Number(order.coupon_remise ?? 0)),
-    date_entree: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)
-  });
-  await db.execute("UPDATE orders SET finance_entry_id = ? WHERE id = ?", [entryId, orderId]);
-  await addOrderEvent(orderId, "finance", "Entr\xE9e caisse cr\xE9\xE9e automatiquement", actor ?? "");
 }
 async function addOrderEvent(order_id, status, note = "", created_by = "") {
   await db.execute(
@@ -3079,9 +3003,9 @@ async function createVenteWithStock(data) {
           categorie: "Vente boutique",
           description: `Vente ${reference} \u2013 ${data.client_nom.trim()}${coutEntrepot > 0 ? ` (marge nette, co\xFBt entrep\xF4t ${coutEntrepot} FCFA d\xE9duit)` : ""}`,
           montant: montantFinance,
-          date_entree: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)
-        }).catch(() => {
-        });
+          date_entree: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+          facture_id: factureId2
+        }).catch((err) => console.error("[createVenteWithStock/createFinanceEntry]", err));
       }
     }
     invalidateVentesStats();
@@ -3093,10 +3017,6 @@ async function createVenteWithStock(data) {
     conn.release();
   }
 }
-async function updateFactureStatut(id, statut) {
-  await db.execute("UPDATE factures SET statut = ? WHERE id = ?", [statut, id]);
-  invalidateVentesStats();
-}
 async function updateFacture(id, data) {
   const sets = [];
   const params = [];
@@ -3104,108 +3024,14 @@ async function updateFacture(id, data) {
     sets.push("statut = ?");
     params.push(data.statut);
   }
-  if (data.statut_paiement !== void 0) {
-    sets.push("statut_paiement = ?");
-    params.push(data.statut_paiement);
-  }
   if (data.mode_paiement !== void 0) {
     sets.push("mode_paiement = ?");
     params.push(data.mode_paiement);
-  }
-  if (data.montant_acompte !== void 0) {
-    sets.push("montant_acompte = ?");
-    params.push(data.montant_acompte);
   }
   if (sets.length > 0) {
     params.push(id);
     await db.execute(`UPDATE factures SET ${sets.join(", ")} WHERE id = ?`, params);
   }
-  if (data.montant_paiement && data.montant_paiement > 0) {
-    await createFacturePaiement({
-      facture_id: id,
-      montant: data.montant_paiement,
-      mode_paiement: data.mode_paiement ?? null,
-      admin_id: data.admin_id ?? null
-    }).catch(() => {
-    });
-    let factureRow;
-    try {
-      const [[f]] = await db.execute(
-        "SELECT reference, client_nom FROM factures WHERE id = ? LIMIT 1",
-        [id]
-      );
-      factureRow = f;
-    } catch (err) {
-      console.error("[updateFacture/select]", err);
-    }
-    if (factureRow) {
-      try {
-        await createFinanceEntry({
-          type: "vente",
-          mode_paiement: data.mode_paiement ?? "especes",
-          categorie: "Vente boutique",
-          description: `Paiement ${factureRow.reference} \u2013 ${factureRow.client_nom}`,
-          montant: data.montant_paiement,
-          date_entree: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)
-        });
-      } catch (err) {
-        console.error("[updateFacture/createFinanceEntry]", err);
-      }
-    }
-  }
-  invalidateVentesStats();
-}
-async function deleteFacture(id) {
-  const [[row]] = await db.execute(
-    "SELECT reference, items FROM factures WHERE id = ?",
-    [id]
-  );
-  const ref = row?.reference;
-  const items = (() => {
-    try {
-      const raw = row?.items;
-      return Array.isArray(raw) ? raw : JSON.parse(raw ?? "[]");
-    } catch {
-      return [];
-    }
-  })();
-  await Promise.all([
-    db.execute("DELETE FROM factures WHERE id = ?", [id]),
-    db.execute("DELETE FROM livraisons_ventes WHERE facture_id = ?", [id]).catch(() => {
-    })
-  ]);
-  for (const item of items) {
-    if (!item.produit_id || !item.qty) continue;
-    await db.execute(
-      "UPDATE boutique_stock SET quantite = quantite + ?, updated_at = NOW() WHERE produit_id = ?",
-      [item.qty, item.produit_id]
-    ).catch(() => {
-    });
-    await db.execute(
-      `INSERT INTO boutique_mouvements (produit_id, type, quantite, motif, ref_commande)
-       VALUES (?, 'entree', ?, 'Annulation vente', ?)`,
-      [item.produit_id, item.qty, ref ?? null]
-    ).catch(() => {
-    });
-    await db.execute(
-      `UPDATE produits p JOIN boutique_stock bs ON bs.produit_id = p.id
-       SET p.stock_boutique = bs.quantite WHERE p.id = ?`,
-      [item.produit_id]
-    ).catch(() => {
-    });
-  }
-  if (ref) {
-    await db.execute(
-      "DELETE FROM finance_entries WHERE CONVERT(description USING utf8mb4) COLLATE utf8mb4_unicode_ci LIKE ?",
-      [`%${ref}%`]
-    ).catch(() => {
-    });
-  }
-  await db.execute(
-    "DELETE FROM finance_entries WHERE CONVERT(description USING utf8mb4) COLLATE utf8mb4_unicode_ci LIKE ?",
-    [`%facture #${id}%`]
-  ).catch(() => {
-  });
   invalidateVentesStats();
 }
 async function listDevis(opts = {}) {
@@ -3345,10 +3171,12 @@ async function cancelPaymentPlan(planId) {
   }
 }
 async function updateDevisStatut(id, statut) {
-  await db.execute("UPDATE devis SET statut = ? WHERE id = ?", [statut, id]);
+  const [result] = await db.execute("UPDATE devis SET statut = ? WHERE id = ?", [statut, id]);
+  return result.affectedRows > 0;
 }
 async function deleteDevis(id) {
-  await db.execute("DELETE FROM devis WHERE id = ?", [id]);
+  const [result] = await db.execute("DELETE FROM devis WHERE id = ?", [id]);
+  return result.affectedRows > 0;
 }
 async function listLivraisons(opts = {}) {
   const { limit = 50, offset = 0, search, statut } = opts;
@@ -3435,6 +3263,13 @@ async function financeEntrieCols() {
     } catch {
     }
     names.add("admin_nom");
+  }
+  if (!names.has("facture_id")) {
+    try {
+      await db.execute("ALTER TABLE finance_entries ADD COLUMN facture_id INT NULL, ADD INDEX idx_fe_facture (facture_id)");
+    } catch (err) {
+      if (err.code !== "ER_DUP_FIELDNAME") throw err;
+    }
   }
   try {
     await db.execute(
@@ -3550,6 +3385,10 @@ async function createFinanceEntry(data, executor = db) {
     colNames.push("admin_nom");
     colVals.push(data.admin_nom ?? null);
   }
+  if (data.facture_id) {
+    colNames.push("facture_id");
+    colVals.push(data.facture_id);
+  }
   const [result] = await executor.execute(
     `INSERT INTO finance_entries (${colNames.join(", ")}) VALUES (${colNames.map(() => "?").join(", ")})`,
     colVals
@@ -3613,13 +3452,18 @@ async function getVentesStats() {
       `SELECT COUNT(*) AS cnt FROM factures f ${SITE_JOIN2} WHERE f.statut = 'paye' AND ${SITE_COND2}`
     ),
     db.execute(
-      `SELECT COALESCE(SUM(montant), 0) AS montant, COUNT(*) AS cnt
-       FROM finance_entries
-       WHERE type = 'vente' AND DATE(date_entree) = CURDATE()`
+      // The amount includes delivered website orders, but they are counted apart (next query)
+      `SELECT COALESCE(SUM(e.montant), 0) AS montant,
+              COALESCE(SUM(e.montant > 0 AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.finance_entry_id = e.id)), 0) AS cnt
+       FROM finance_entries e
+       WHERE e.type = 'vente' AND DATE(e.date_entree) = CURDATE()`
     ),
     db.execute(
-      `SELECT COALESCE(SUM(subtotal - COALESCE(coupon_remise, 0)), 0) AS montant, COUNT(*) AS cnt FROM orders WHERE status = 'delivered' AND DATE(delivered_at) = CURDATE()`
-    ).catch(() => [[{ montant: 0, cnt: 0 }]])
+      // delivered_at is empty when the driver confirms: the cash entry gives the day instead
+      `SELECT COUNT(*) AS cnt
+       FROM orders o LEFT JOIN finance_entries e ON e.id = o.finance_entry_id
+       WHERE o.status = 'delivered' AND (DATE(o.delivered_at) = CURDATE() OR DATE(e.date_entree) = CURDATE())`
+    ).catch(() => [[{ cnt: 0 }]])
   ]);
   let depenses_jour = 0;
   let rentrees_jour = 0;
@@ -3652,7 +3496,6 @@ async function getVentesStats() {
     factures_payees: Number(fp[0]?.cnt ?? 0),
     ventes_jour_montant: Number(tj[0]?.montant ?? 0),
     ventes_jour_count: Number(tj[0]?.cnt ?? 0),
-    commandes_livrees_jour: Number(cj[0]?.montant ?? 0),
     commandes_livrees_jour_count: Number(cj[0]?.cnt ?? 0),
     depenses_jour,
     rentrees_jour,
@@ -4064,54 +3907,6 @@ async function listLivraisonsAdmin(opts = {}) {
     items: rows.map((r) => ({ ...r, livreur: r.livreur_nom ?? r.livreur })),
     total: Number(cnt[0]?.cnt ?? 0)
   };
-}
-async function updateLivraisonAdmin(id, data) {
-  const fields = [];
-  const values = [];
-  if (data.statut !== void 0) {
-    fields.push("statut = ?");
-    values.push(data.statut);
-  }
-  if (data.livreur_id !== void 0) {
-    fields.push("livreur_id = ?");
-    values.push(data.livreur_id);
-  }
-  if (data.note !== void 0) {
-    fields.push("note = ?");
-    values.push(data.note);
-  }
-  if (data.statut === "livre") {
-    fields.push("livree_le = NOW()");
-  }
-  if (fields.length === 0) return;
-  values.push(id);
-  await db.execute(`UPDATE livraisons_ventes SET ${fields.join(", ")} WHERE id = ?`, values);
-  if (data.statut === "livre") {
-    const [[liv]] = await db.execute(
-      `SELECT lv.facture_id, lv.order_id, f.reference, f.client_nom, f.total, f.sous_total,
-              f.statut_paiement, f.montant_acompte, f.mode_paiement, f.source
-       FROM livraisons_ventes lv
-       LEFT JOIN factures f ON f.id = lv.facture_id
-       WHERE lv.id = ? LIMIT 1`,
-      [id]
-    );
-    const f = liv;
-    if (!f?.order_id && f?.reference && f.statut_paiement && f.statut_paiement !== "non_paye") {
-      const montant = f.statut_paiement === "acompte" ? Number(f.montant_acompte ?? 0) : Number(f.source === "site_order" ? f.sous_total : f.total);
-      if (montant > 0) {
-        await createFinanceEntry({
-          type: "vente",
-          mode_paiement: f.mode_paiement ?? "especes",
-          categorie: "Vente boutique",
-          description: `Vente ${f.reference} \u2013 ${f.client_nom}`,
-          montant,
-          date_entree: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)
-        }).catch(() => {
-        });
-      }
-    }
-    invalidateVentesStats();
-  }
 }
 async function accepterLivraison(livraisonId, livreurId, montantLivraison) {
   const conn = await db.getConnection();
@@ -6580,9 +6375,9 @@ function parseEcheance(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(raw) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== raw) {
     throw new CreanceError("Date d'\xE9ch\xE9ance invalide.");
   }
-  const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-  if (raw < today) throw new CreanceError("L'\xE9ch\xE9ance ne peut pas \xEAtre dans le pass\xE9.");
-  if (date.getTime() - Date.parse(today) > 730 * DAY_MS) throw new CreanceError("\xC9ch\xE9ance trop lointaine (2 ans maximum).");
+  const today2 = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  if (raw < today2) throw new CreanceError("L'\xE9ch\xE9ance ne peut pas \xEAtre dans le pass\xE9.");
+  if (date.getTime() - Date.parse(today2) > 730 * DAY_MS) throw new CreanceError("\xC9ch\xE9ance trop lointaine (2 ans maximum).");
   return raw;
 }
 function isReachablePhone(telephone) {
@@ -6779,6 +6574,13 @@ async function inTransaction(fn) {
     conn.release();
   }
 }
+async function keepOlderDeposit(conn, f) {
+  if (Number(f.nb_paiements) > 0 || Number(f.paye) <= 0) return;
+  await conn.execute(
+    "INSERT INTO facture_paiements (facture_id, montant, mode_paiement, created_at) VALUES (?,?,?,?)",
+    [f.id, f.paye, f.mode_paiement, f.created_at]
+  );
+}
 async function encaisser(id, data, actor) {
   await ensureCreancesSchema();
   const reste = await inTransaction(async (conn) => {
@@ -6789,12 +6591,7 @@ async function encaisser(id, data, actor) {
       throw new CreanceError("Le solde de cette facture vient de changer. V\xE9rifiez le nouveau montant.", 409);
     }
     if (data.montant > avant) throw new CreanceError(`Montant sup\xE9rieur au reste \xE0 payer (${fmtMontant(avant)}).`);
-    if (Number(f.nb_paiements) === 0 && paye > 0) {
-      await conn.execute(
-        "INSERT INTO facture_paiements (facture_id, montant, mode_paiement, created_at) VALUES (?,?,?,?)",
-        [id, paye, f.mode_paiement, f.created_at]
-      );
-    }
+    await keepOlderDeposit(conn, f);
     await conn.execute(
       "INSERT INTO facture_paiements (facture_id, montant, mode_paiement, admin_id) VALUES (?,?,?,?)",
       [id, data.montant, data.mode, actor.id]
@@ -6819,7 +6616,8 @@ async function encaisser(id, data, actor) {
       montant: data.montant,
       date_entree: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
       admin_id: actor.id,
-      admin_nom: actor.nom
+      admin_nom: actor.nom,
+      facture_id: id
     }, conn);
     return apres;
   });
@@ -6915,8 +6713,375 @@ async function updateRelanceStatut(waMessageId, waStatus, erreur) {
   return result.affectedRows > 0;
 }
 
+// ../lib/ventes.ts
+init_db();
+init_admin_db();
+var schemaReady2 = null;
+function ensureVentesSchema() {
+  schemaReady2 ??= createSchema2().catch((err) => {
+    schemaReady2 = null;
+    throw err;
+  });
+  return schemaReady2;
+}
+async function createSchema2() {
+  await ensureCreancesSchema();
+  for (const column of ["annulee_le DATETIME NULL", "annulee_par VARCHAR(150) NULL"]) {
+    try {
+      await db.execute(`ALTER TABLE factures ADD COLUMN ${column}`);
+    } catch (err) {
+      if (err.code !== "ER_DUP_FIELDNAME") throw err;
+    }
+  }
+}
+var today = () => (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+function parseItems(raw) {
+  const items = typeof raw === "string" ? JSON.parse(raw) : raw;
+  return Array.isArray(items) ? items : [];
+}
+async function readVente(conn, id, lock) {
+  if (lock) await conn.execute("SELECT id FROM factures WHERE id = ? FOR UPDATE", [id]);
+  const [rows] = await conn.execute(
+    `SELECT f.id, f.reference, f.client_nom, f.items, f.sous_total, f.total, f.statut, f.statut_paiement, f.montant_acompte,
+            f.mode_paiement, f.source, f.order_id, f.annulee_le, f.created_at,
+            CASE WHEN f.statut_paiement IN ('paye', 'paye_total') THEN f.total ELSE ${PAYE_SQL} END AS paye,
+            (SELECT COUNT(*) FROM facture_paiements x WHERE x.facture_id = f.id) AS nb_paiements
+     FROM factures f WHERE f.id = ? ${lock ? "FOR UPDATE" : ""}`,
+    [id]
+  );
+  if (!rows[0]) throw new CreanceError("Vente introuvable.", 404);
+  return rows[0];
+}
+function refuseSiteOrder(vente) {
+  if (vente.source === "site_order") {
+    throw new CreanceError("Cette vente vient d'une commande du site : g\xE9rez-la depuis Commandes.", 409);
+  }
+}
+async function listCashEntries(conn, vente) {
+  const reference = String(vente.reference);
+  const [rows] = await conn.execute(
+    `SELECT id, facture_id, montant, mode_paiement, description
+     FROM finance_entries
+     WHERE facture_id = ?
+        OR (facture_id IS NULL AND type = 'vente'
+            AND (INSTR(description, CONVERT(? USING utf8mb4)) > 0 OR INSTR(description, CONVERT(? USING utf8mb4)) > 0))`,
+    [vente.id, reference, `facture #${vente.id}`]
+  );
+  const escaped = reference.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const exact = new RegExp(`(^|[^A-Za-z0-9-])${escaped}($|[^A-Za-z0-9-])|facture #${Number(vente.id)}(?!\\d)`);
+  return rows.filter((r) => r.facture_id !== null || exact.test(String(r.description))).map((r) => ({ id: Number(r.id), mode: r.mode_paiement ?? "especes", montant: Number(r.montant) }));
+}
+var sumCash = (entries) => entries.reduce((sum, e) => sum + e.montant, 0);
+async function listStockItems(conn, vente) {
+  const items = parseItems(vente.items).filter((i) => i.produit_id && Number(i.qty) > 0);
+  if (items.length === 0) return [];
+  const [rows] = await conn.query(
+    "SELECT id FROM produits WHERE entrepot_id IS NOT NULL AND id IN (?)",
+    [items.map((i) => i.produit_id)]
+  );
+  const external = new Set(rows.map((r) => Number(r.id)));
+  return items.filter((i) => i.variant_id || !external.has(Number(i.produit_id))).map((i) => ({
+    produit_id: Number(i.produit_id),
+    variant_id: i.variant_id ? Number(i.variant_id) : null,
+    nom: i.nom ?? "Produit",
+    qty: Number(i.qty)
+  }));
+}
+async function restoreStock(conn, vente, actor) {
+  for (const item of await listStockItems(conn, vente)) {
+    if (item.variant_id) {
+      await conn.execute(
+        "UPDATE product_variants SET stock_boutique = stock_boutique + ? WHERE id = ?",
+        [item.qty, item.variant_id]
+      );
+    } else {
+      await conn.execute(
+        "UPDATE boutique_stock SET quantite = quantite + ?, updated_at = NOW() WHERE produit_id = ?",
+        [item.qty, item.produit_id]
+      );
+      await conn.execute(
+        `UPDATE produits p JOIN boutique_stock bs ON bs.produit_id = p.id
+         SET p.stock_boutique = bs.quantite WHERE p.id = ?`,
+        [item.produit_id]
+      );
+    }
+    await conn.execute(
+      `INSERT INTO boutique_mouvements (produit_id, type, quantite, motif, ref_commande, admin_id)
+       VALUES (?, 'entree', ?, 'Annulation vente', ?, ?)`,
+      [item.produit_id, item.qty, vente.reference, actor.id]
+    );
+  }
+}
+async function previewAnnulation(id) {
+  await ensureVentesSchema();
+  const conn = await db.getConnection();
+  try {
+    const vente = await readVente(conn, id, false);
+    refuseSiteOrder(vente);
+    const stock = await listStockItems(conn, vente);
+    return {
+      stock: stock.map(({ nom, qty }) => ({ nom, qty })),
+      caisse: sumCash(await listCashEntries(conn, vente))
+    };
+  } finally {
+    conn.release();
+  }
+}
+async function annulerVente(id, actor) {
+  await ensureVentesSchema();
+  await inTransaction(async (conn) => {
+    const vente = await readVente(conn, id, true);
+    refuseSiteOrder(vente);
+    if (vente.statut === "annule") throw new CreanceError("Cette vente est d\xE9j\xE0 annul\xE9e.", 409);
+    await restoreStock(conn, vente, actor);
+    const byMode = /* @__PURE__ */ new Map();
+    for (const e of await listCashEntries(conn, vente)) byMode.set(e.mode, (byMode.get(e.mode) ?? 0) + e.montant);
+    for (const [mode, montant] of byMode) {
+      if (montant <= 0) continue;
+      await createFinanceEntry({
+        type: "vente",
+        mode_paiement: mode,
+        categorie: "Annulation vente",
+        description: `Annulation ${vente.reference} \u2013 ${vente.client_nom}`,
+        montant: -montant,
+        date_entree: today(),
+        admin_id: actor.id ?? void 0,
+        admin_nom: actor.nom,
+        facture_id: id
+      }, conn);
+    }
+    await conn.execute(
+      "UPDATE livraisons_ventes SET statut = 'echoue', note = 'Vente annul\xE9e' WHERE facture_id = ? AND statut <> 'livre'",
+      [id]
+    );
+    await conn.execute(
+      "UPDATE factures SET statut = 'annule', annulee_le = NOW(), annulee_par = ? WHERE id = ?",
+      [actor.nom, id]
+    );
+  });
+  invalidateVentesStats();
+}
+async function supprimerVente(id, actor) {
+  await ensureVentesSchema();
+  await inTransaction(async (conn) => {
+    const vente = await readVente(conn, id, true);
+    refuseSiteOrder(vente);
+    if (!vente.annulee_le) await restoreStock(conn, vente, actor);
+    const entries = await listCashEntries(conn, vente);
+    if (entries.length > 0) {
+      await conn.query("DELETE FROM finance_entries WHERE id IN (?)", [entries.map((e) => e.id)]);
+    }
+    await conn.execute("DELETE FROM facture_paiements WHERE facture_id = ?", [id]);
+    await conn.execute("DELETE FROM livraisons_ventes WHERE facture_id = ?", [id]);
+    await conn.execute("DELETE FROM factures WHERE id = ?", [id]);
+  });
+  invalidateVentesStats();
+}
+async function updateLivraison(id, data, actor, collectRest = false) {
+  await ensureVentesSchema();
+  await inTransaction(async (conn) => {
+    const [[link]] = await conn.execute(
+      "SELECT facture_id, order_id FROM livraisons_ventes WHERE id = ?",
+      [id]
+    );
+    if (!link) throw new CreanceError("Livraison introuvable.", 404);
+    const vente = link.facture_id ? await readVente(conn, Number(link.facture_id), true) : null;
+    const [[before]] = await conn.execute(
+      "SELECT statut FROM livraisons_ventes WHERE id = ? FOR UPDATE",
+      [id]
+    );
+    const delivered = data.statut === "livre" && before.statut !== "livre";
+    if (delivered && vente?.statut === "annule") {
+      throw new CreanceError("Cette vente a \xE9t\xE9 annul\xE9e : elle ne peut pas \xEAtre livr\xE9e.", 409);
+    }
+    const sets = [];
+    const values = [];
+    if (data.statut !== void 0) {
+      sets.push("statut = ?");
+      values.push(data.statut);
+    }
+    if (data.livreur_id !== void 0) {
+      sets.push("livreur_id = ?");
+      values.push(data.livreur_id);
+    }
+    if (data.note !== void 0) {
+      sets.push("note = ?");
+      values.push(data.note);
+    }
+    if (delivered) sets.push("livree_le = NOW()");
+    if (sets.length > 0) {
+      await conn.execute(`UPDATE livraisons_ventes SET ${sets.join(", ")} WHERE id = ?`, [...values, id]);
+    }
+    if (delivered && vente && !link.order_id && vente.source !== "site_order") {
+      await settleDelivery(conn, vente, actor, collectRest);
+    }
+  });
+  invalidateVentesStats();
+}
+async function settleDelivery(conn, vente, actor, collectRest) {
+  const mode = vente.mode_paiement ?? "especes";
+  const total = Number(vente.total);
+  let paye = Number(vente.paye);
+  if (collectRest) {
+    if (paye < total) {
+      await keepOlderDeposit(conn, vente);
+      await conn.execute(
+        "INSERT INTO facture_paiements (facture_id, montant, mode_paiement) VALUES (?,?,?)",
+        [vente.id, total - paye, mode]
+      );
+      paye = total;
+    }
+    await conn.execute(
+      "UPDATE factures SET statut = 'paye', statut_paiement = 'paye_total', montant_acompte = NULL WHERE id = ?",
+      [vente.id]
+    );
+  }
+  const montant = paye - sumCash(await listCashEntries(conn, vente));
+  if (montant <= 0) return;
+  await createFinanceEntry({
+    type: "vente",
+    mode_paiement: mode,
+    categorie: "Vente boutique",
+    description: `Vente ${vente.reference} \u2013 ${vente.client_nom} (livraison)`,
+    montant,
+    date_entree: today(),
+    admin_nom: actor.nom,
+    facture_id: Number(vente.id)
+  }, conn);
+}
+async function lockOrder(conn, id) {
+  const [rows] = await conn.execute(
+    `SELECT id, reference, items, subtotal, coupon_remise, payment_mode, status, finance_entry_id, vente_facture_id
+     FROM orders WHERE id = ? FOR UPDATE`,
+    [id]
+  );
+  return rows[0];
+}
+async function getExternalCost(conn, order) {
+  const items = parseOrderItems(order.items).filter((i) => i.reference);
+  if (items.length === 0) return 0;
+  const [rows] = await conn.query(
+    `SELECT reference, prix_entrepot FROM produits
+     WHERE reference IN (?) AND entrepot_id IS NOT NULL AND prix_entrepot IS NOT NULL`,
+    [items.map((i) => String(i.reference))]
+  );
+  const costs = new Map(rows.map((r) => [String(r.reference), Number(r.prix_entrepot)]));
+  return items.reduce((sum, i) => sum + (costs.get(String(i.reference)) ?? 0) * Number(i.qty ?? i.quantite ?? 1), 0);
+}
+async function settleOrder(orderId, actor) {
+  await ensureVentesSchema();
+  await inTransaction(async (conn) => {
+    const order = await lockOrder(conn, orderId);
+    if (!order) throw new CreanceError("Commande introuvable.", 404);
+    const vente = order.vente_facture_id ? await readVente(conn, Number(order.vente_facture_id), true) : null;
+    if (!order.finance_entry_id) {
+      const cost = await getExternalCost(conn, order);
+      const due = Number(order.subtotal ?? 0) - Number(order.coupon_remise ?? 0) - cost;
+      const montant = due - (vente ? sumCash(await listCashEntries(conn, vente)) : 0);
+      if (montant > 0) {
+        const entryId = await createFinanceEntry({
+          type: "vente",
+          montant,
+          mode_paiement: orderPaymentModeToFinanceMode(order.payment_mode) ?? "especes",
+          description: `Commande site livr\xE9e \u2014 ${order.reference}${cost > 0 ? ` (marge nette, co\xFBt entrep\xF4t ${cost} FCFA d\xE9duit)` : ""}`,
+          date_entree: today(),
+          admin_id: actor.id,
+          admin_nom: actor.nom,
+          facture_id: vente ? Number(vente.id) : void 0
+        }, conn);
+        await conn.execute("UPDATE orders SET finance_entry_id = ? WHERE id = ?", [entryId, orderId]);
+      }
+    }
+    if (vente) {
+      await conn.execute(
+        "UPDATE factures SET statut_paiement = 'paye_total', statut = 'paye' WHERE id = ? AND statut <> 'annule'",
+        [vente.id]
+      );
+    }
+  });
+  invalidateVentesStats();
+}
+async function encaisserCommande(factureId2, data, actor) {
+  await ensureVentesSchema();
+  await inTransaction(async (conn) => {
+    const [[link]] = await conn.execute("SELECT order_id FROM factures WHERE id = ?", [factureId2]);
+    const order = link?.order_id ? await lockOrder(conn, Number(link.order_id)) : void 0;
+    const vente = await readVente(conn, factureId2, true);
+    if (vente.statut === "annule") throw new CreanceError("Cette vente est annul\xE9e.", 409);
+    if (order?.finance_entry_id || ["paye", "paye_total"].includes(String(vente.statut_paiement))) {
+      throw new CreanceError("Cette commande est d\xE9j\xE0 pay\xE9e.", 409);
+    }
+    const base = Number(vente.sous_total) > 0 ? Number(vente.sous_total) : Number(vente.total);
+    const paye = Number(vente.paye);
+    const reste = Math.max(0, base - Number(order?.coupon_remise ?? 0) - paye);
+    if (Math.abs(reste - data.resteAttendu) > 0.01) {
+      throw new CreanceError("Le solde de cette commande vient de changer. V\xE9rifiez le nouveau montant.", 409);
+    }
+    if (data.montant > reste) throw new CreanceError("Montant sup\xE9rieur au reste \xE0 payer.");
+    await keepOlderDeposit(conn, vente);
+    await conn.execute(
+      "INSERT INTO facture_paiements (facture_id, montant, mode_paiement, admin_id) VALUES (?,?,?,?)",
+      [factureId2, data.montant, data.mode, actor.id]
+    );
+    const solde = data.montant >= reste;
+    await conn.execute(
+      "UPDATE factures SET statut_paiement = ?, montant_acompte = ?, mode_paiement = ? WHERE id = ?",
+      [solde ? "paye" : "acompte", solde ? null : paye + data.montant, data.mode, factureId2]
+    );
+    await createFinanceEntry({
+      type: "vente",
+      mode_paiement: data.mode,
+      categorie: "Vente boutique",
+      description: `Paiement ${vente.reference} \u2013 ${vente.client_nom}`,
+      montant: data.montant,
+      date_entree: today(),
+      admin_id: actor.id ?? void 0,
+      admin_nom: actor.nom,
+      facture_id: factureId2
+    }, conn);
+  });
+  invalidateVentesStats();
+}
+async function supprimerCommande(id) {
+  await ensureVentesSchema();
+  await inTransaction(async (conn) => {
+    const order = await lockOrder(conn, id);
+    if (!order) return;
+    const [ventes] = await conn.execute(
+      "SELECT id FROM factures WHERE order_id = ? OR id = ?",
+      [id, order.vente_facture_id ?? 0]
+    );
+    for (const { id: venteId } of ventes) {
+      const entries = await listCashEntries(conn, await readVente(conn, Number(venteId), true));
+      if (entries.length > 0) {
+        await conn.query("DELETE FROM finance_entries WHERE id IN (?)", [entries.map((e) => e.id)]);
+      }
+      await conn.execute("DELETE FROM facture_paiements WHERE facture_id = ?", [venteId]);
+      await conn.execute("DELETE FROM factures WHERE id = ?", [venteId]);
+    }
+    await conn.execute(
+      "DELETE FROM finance_entries WHERE id = ? OR INSTR(description, CONVERT(? USING utf8mb4)) > 0",
+      [order.finance_entry_id ?? 0, order.reference]
+    );
+    await conn.execute("DELETE FROM livraisons_ventes WHERE order_id = ?", [id]);
+    await conn.execute("DELETE FROM order_events WHERE order_id = ?", [id]);
+    await conn.execute("DELETE FROM orders WHERE id = ?", [id]);
+  });
+  invalidateVentesStats();
+}
+
 // routes/admin/ventes.ts
 var router6 = import_express6.default.Router();
+var MODES_PAIEMENT = ["especes", "mix_by_yas", "moov_money", "virement_bancaire"];
+var DEVIS_STATUTS = ["brouillon", "envoye", "accepte", "refuse", "expire"];
+function can(session, permission) {
+  return ["super_admin", "admin"].includes(session.role) || hasPageAccess(session.role, session.permissions, "boutique", permission);
+}
+function sendError(res, err) {
+  if (err instanceof CreanceError) return res.status(err.status).json({ error: err.message });
+  console.error("[ventes]", err);
+  return res.status(500).json({ error: "Erreur serveur." });
+}
 router6.get("/api/admin/ventes/factures", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -7002,42 +7167,81 @@ router6.get("/api/admin/ventes/factures/:id", async (req, res) => {
   if (!facture) return res.status(404).json({ error: "Introuvable." });
   res.json(facture);
 });
+router6.get("/api/admin/ventes/factures/:id/annulation", async (req, res) => {
+  const session = await getSession(req);
+  if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+  if (!can(session, "edit_vente")) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
+  try {
+    res.json(await previewAnnulation(Number(req.params.id)));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
 router6.patch("/api/admin/ventes/factures/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const isPayment = req.body?.montant_paiement !== void 0;
-  const requiredPerm = isPayment ? "add_paiement" : "edit_vente";
-  if (!["super_admin", "admin"].includes(session.role) && !hasPageAccess(session.role, session.permissions, "boutique", requiredPerm)) {
+  if (!can(session, isPayment ? "add_paiement" : "edit_vente")) {
     return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
   }
   try {
-    const { statut, statut_paiement, mode_paiement, montant_acompte, montant_paiement } = req.body;
-    if (statut && !statut_paiement && !mode_paiement && montant_acompte === void 0) {
-      await updateFactureStatut(Number(req.params.id), statut);
-    } else {
-      await updateFacture(Number(req.params.id), {
-        statut,
-        statut_paiement,
-        mode_paiement,
-        montant_acompte,
-        montant_paiement: montant_paiement ? Number(montant_paiement) : void 0,
-        admin_id: session.id
-      });
+    const id = Number(req.params.id);
+    const { statut, statut_paiement, mode_paiement, montant_acompte, montant_paiement, reste_attendu } = req.body;
+    if (statut === "annule") {
+      await annulerVente(id, { id: session.id, nom: session.nom });
+      emitAdminEvent("vente");
+      emitAdminEvent("stock");
+      emitAdminEvent("finance");
+      return res.json({ ok: true });
     }
+    const facture = await getFactureById(id);
+    if (!facture) return res.status(404).json({ error: "Vente introuvable." });
+    if (facture.statut === "annule") {
+      return res.status(409).json({ error: "Cette vente est annul\xE9e : elle ne peut plus \xEAtre modifi\xE9e." });
+    }
+    if (isPayment && facture.source === "site_order") {
+      if (typeof montant_paiement !== "number" || !Number.isFinite(montant_paiement) || montant_paiement <= 0) {
+        return res.status(400).json({ error: "Montant invalide." });
+      }
+      if (typeof reste_attendu !== "number" || !Number.isFinite(reste_attendu)) {
+        return res.status(400).json({ error: "Rechargez la page avant d'enregistrer ce paiement." });
+      }
+      if (!MODES_PAIEMENT.includes(mode_paiement)) return res.status(400).json({ error: "Mode de paiement invalide." });
+      await encaisserCommande(
+        id,
+        { montant: montant_paiement, mode: mode_paiement, resteAttendu: reste_attendu },
+        { id: session.id, nom: session.nom }
+      );
+      emitAdminEvent("vente");
+      emitAdminEvent("finance");
+      return res.json({ ok: true });
+    }
+    if (isPayment || statut_paiement !== void 0 || montant_acompte !== void 0 || statut === "paye") {
+      return res.status(400).json({ error: "Utilisez \xAB Encaisser \xBB pour enregistrer un paiement." });
+    }
+    if (statut !== void 0 && !["brouillon", "valide"].includes(statut)) {
+      return res.status(400).json({ error: "Statut invalide." });
+    }
+    await updateFacture(id, { statut, mode_paiement });
     emitAdminEvent("vente");
-    res.json({ ok: true, vendeur: session.nom });
+    res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
+    sendError(res, err);
   }
 });
 router6.delete("/api/admin/ventes/factures/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
-  if (!["super_admin", "admin"].includes(session.role) && !hasPageAccess(session.role, session.permissions, "boutique", "delete_vente")) {
-    return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
+  if (!can(session, "delete_vente")) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
+  try {
+    await supprimerVente(Number(req.params.id), { id: session.id, nom: session.nom });
+    emitAdminEvent("vente");
+    emitAdminEvent("stock");
+    emitAdminEvent("finance");
+    res.json({ ok: true });
+  } catch (err) {
+    sendError(res, err);
   }
-  await deleteFacture(Number(req.params.id));
-  res.json({ ok: true });
 });
 router6.get("/api/admin/ventes/devis", async (req, res) => {
   const session = await getSession(req);
@@ -7065,6 +7269,32 @@ router6.post("/api/admin/ventes/devis", async (req, res) => {
     res.json({ ok: true, id });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
+  }
+});
+router6.patch("/api/admin/ventes/devis/:id", async (req, res) => {
+  const session = await getSession(req);
+  if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+  if (!can(session, "proforma")) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
+  try {
+    const statut = DEVIS_STATUTS.find((s) => s === req.body?.statut);
+    if (!statut) return res.status(400).json({ error: "Statut invalide." });
+    if (!await updateDevisStatut(Number(req.params.id), statut)) {
+      return res.status(404).json({ error: "Proforma introuvable." });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+router6.delete("/api/admin/ventes/devis/:id", async (req, res) => {
+  const session = await getSession(req);
+  if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+  if (!can(session, "proforma")) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
+  try {
+    if (!await deleteDevis(Number(req.params.id))) return res.status(404).json({ error: "Proforma introuvable." });
+    res.json({ ok: true });
+  } catch (err) {
+    sendError(res, err);
   }
 });
 router6.get("/api/admin/ventes/livraisons", async (req, res) => {
@@ -7098,7 +7328,7 @@ var ventes_default = router6;
 var import_express7 = __toESM(require("express"));
 init_admin_db();
 var router7 = import_express7.default.Router();
-var MODES_PAIEMENT = ["especes", "mix_by_yas", "moov_money", "virement_bancaire"];
+var MODES_PAIEMENT2 = ["especes", "mix_by_yas", "moov_money", "virement_bancaire"];
 function guarded(permissions, handler) {
   return async (req, res) => {
     const session = await getSession(req);
@@ -7150,7 +7380,7 @@ router7.get("/api/admin/creances/:id/historique", guarded(["creances"], async (r
 }));
 router7.post("/api/admin/creances/:id/paiement", guarded(["add_paiement"], async (req, res, session) => {
   const { montant, mode_paiement, reste_attendu } = req.body ?? {};
-  if (!MODES_PAIEMENT.includes(mode_paiement)) throw new CreanceError("Mode de paiement invalide.");
+  if (!MODES_PAIEMENT2.includes(mode_paiement)) throw new CreanceError("Mode de paiement invalide.");
   const result = await encaisser(factureId(req), {
     montant: amount(montant, "Montant"),
     mode: mode_paiement,
@@ -7220,9 +7450,12 @@ router8.patch("/api/admin/livraisons/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   try {
-    await updateLivraisonAdmin(Number(req.params.id), req.body);
+    const { statut, livreur_id, note } = req.body;
+    await updateLivraison(Number(req.params.id), { statut, livreur_id, note }, { id: session.id, nom: session.nom });
+    if (statut === "livre") emitAdminEvent("vente");
     res.json({ ok: true });
   } catch (err) {
+    if (err instanceof CreanceError) return res.status(err.status).json({ error: err.message });
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
@@ -7330,34 +7563,6 @@ router9.delete("/api/admin/finance/:id", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-async function recoverMixByYasEntries() {
-  try {
-    const [rows] = await db.execute(`
-      SELECT fp.montant, fp.created_at, f.reference, f.client_nom
-      FROM facture_paiements fp
-      JOIN factures f ON f.id = fp.facture_id
-      WHERE fp.mode_paiement = 'mix_by_yas'
-        AND NOT EXISTS (
-          SELECT 1 FROM finance_entries fe
-          WHERE fe.description LIKE CONCAT('%', CONVERT(f.reference USING utf8mb4) COLLATE utf8mb4_unicode_ci, '%')
-            AND fe.mode_paiement = 'mix_by_yas'
-        )
-    `);
-    for (const row of rows) {
-      await createFinanceEntry({
-        type: "vente",
-        mode_paiement: "mix_by_yas",
-        categorie: "Vente boutique",
-        description: `Paiement ${row.reference} \u2013 ${row.client_nom}`,
-        montant: Number(row.montant),
-        date_entree: new Date(row.created_at).toISOString().slice(0, 10)
-      });
-    }
-    console.log(`[finance] recoverMixByYas: ${rows.length} entr\xE9e(s) trouv\xE9e(s) et r\xE9cup\xE9r\xE9e(s).`);
-  } catch (err) {
-    console.error("[finance/recoverMixByYas]", err);
-  }
-}
 router9.delete("/api/admin/finance", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -7525,20 +7730,25 @@ router11.patch("/api/admin/orders/:id", async (req, res) => {
   const id = Number(req.params.id);
   if (req.body.status !== void 0 && req.body.field !== "update") {
     const { status, note } = req.body;
+    const actor = { id: typeof session.id === "number" ? session.id : void 0, nom: session.nom };
+    const isDelivery = ["delivered", "livree", "livr\xE9e", "livre", "livr\xE9"].includes(String(status));
+    if (isDelivery) {
+      try {
+        await ensureOrderVente(id, actor);
+        await settleOrder(id, actor);
+      } catch (e) {
+        if (e instanceof CreanceError) return res.status(e.status).json({ error: e.message });
+        console.error("[orders] settleOrder failed:", e);
+        return res.status(500).json({ error: "La caisse n'a pas pu \xEAtre mise \xE0 jour : livraison non valid\xE9e. R\xE9essayez." });
+      }
+    }
     await updateOrderStatus(id, status);
     await addOrderEvent(id, status, note ?? "", session.nom);
-    const actor = { id: typeof session.id === "number" ? session.id : void 0, nom: session.nom };
     await ensureOrderVente(id, actor).catch((e) => console.error("[orders] ensureOrderVente failed:", e));
-    if (["delivered", "livree", "livr\xE9e", "livre", "livr\xE9"].includes(String(status))) {
+    if (isDelivery) {
       await applyOrderDeliveredEffects(id, session.nom).catch((e) => console.error("[orders] applyDelivered failed:", e));
-      await ensureOrderVente(id, actor);
-      await db.execute(
-        `UPDATE factures SET statut_paiement = 'paye_total', statut = 'paye'
-         WHERE order_id = ? AND statut != 'annule'`,
-        [id]
-      ).catch(() => {
-      });
-      invalidateVentesStats();
+      emitAdminEvent("finance");
+      emitAdminEvent("vente");
       const [[orderRow]] = await db.execute(
         "SELECT nom, telephone, reference, items, zone_livraison, delivery_fee, total FROM orders WHERE id = ? LIMIT 1",
         [id]
@@ -7630,8 +7840,15 @@ router11.delete("/api/admin/orders/:id", async (req, res) => {
   if (!["super_admin", "admin"].includes(session.role)) {
     return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
   }
-  await deleteOrder(Number(req.params.id));
-  res.json({ ok: true });
+  try {
+    await supprimerCommande(Number(req.params.id));
+    emitAdminEvent("finance");
+    emitAdminEvent("vente");
+    res.json({ ok: true });
+  } catch (err) {
+    console.error("[orders] delete failed:", err);
+    res.status(500).json({ error: "Suppression impossible, rien n'a \xE9t\xE9 modifi\xE9." });
+  }
 });
 var orders_default = router11;
 
@@ -8711,13 +8928,13 @@ router25.get("/api/livreur/stats", async (req, res) => {
     const gainToday = await q(`SELECT COALESCE(SUM(delivery_fee),0) AS gain FROM orders WHERE livreur_id = ? AND livraison_statut = 'livre' AND DATE(updated_at) = CURDATE()`, [id]);
     const gainWeek = await q(`SELECT COALESCE(SUM(delivery_fee),0) AS gain FROM orders WHERE livreur_id = ? AND livraison_statut = 'livre' AND updated_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)`, [id]);
     const gainTotal = await q(`SELECT COALESCE(SUM(delivery_fee),0) AS gain FROM orders WHERE livreur_id = ? AND livraison_statut = 'livre'`, [id]);
-    const today = todayOrders + todayLiv;
+    const today2 = todayOrders + todayLiv;
     const week = weekOrders + weekLiv;
     const total = totalOrders + totalLiv;
     const enCours = enCoursOrders + enCoursLiv;
     const assigned = assignedOrders + assignedLiv;
     const tauxReussite = assigned > 0 ? Math.round(total / assigned * 100) : 0;
-    res.json({ today, week, total, enCours, tauxReussite, gainToday, gainWeek, gainTotal });
+    res.json({ today: today2, week, total, enCours, tauxReussite, gainToday, gainWeek, gainTotal });
   } catch (err) {
     console.error("[livreur]", err);
     res.status(500).json({ error: "Erreur serveur." });
@@ -8877,38 +9094,15 @@ router25.patch("/api/livreur/orders/:id/deliver", async (req, res) => {
   try {
     if (src === "livraison") {
       const [[row]] = await pool2.execute(
-        "SELECT lv.id, lv.livreur_id, lv.facture_id, f.total, f.mode_paiement, f.statut_paiement FROM livraisons_ventes lv LEFT JOIN factures f ON f.id = lv.facture_id WHERE lv.id = ? LIMIT 1",
+        "SELECT id, livreur_id FROM livraisons_ventes WHERE id = ? LIMIT 1",
         [entityId]
       );
       if (!row) return res.status(404).json({ error: "Livraison introuvable." });
       if (Number(row.livreur_id) !== ctx.member.id) {
         return res.status(403).json({ error: "Cette livraison ne vous est pas assign\xE9e." });
       }
-      await pool2.execute(
-        "UPDATE livraisons_ventes SET statut = 'livre', livree_le = NOW() WHERE id = ?",
-        [entityId]
-      );
-      if (row.facture_id && row.statut_paiement !== "paye_total") {
-        try {
-          await pool2.execute(
-            `UPDATE factures SET statut = 'paye', statut_paiement = 'paye_total'
-             WHERE id = ? AND statut != 'annule'`,
-            [row.facture_id]
-          );
-          const montant = Number(row.total ?? 0);
-          if (montant > 0) {
-            await createFinanceEntry({
-              type: "vente",
-              montant,
-              mode_paiement: row.mode_paiement || "especes",
-              description: `Livraison confirm\xE9e \u2014 facture #${row.facture_id}`,
-              date_entree: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)
-            });
-          }
-        } catch (e) {
-          console.error("[livreur] finance entry failed:", e);
-        }
-      }
+      await updateLivraison(entityId, { statut: "livre" }, ctx.member, true);
+      emitAdminEvent("vente");
     } else {
       const [[order]] = await pool2.execute(
         "SELECT id, livreur_id FROM orders WHERE id = ? LIMIT 1",
@@ -8918,6 +9112,8 @@ router25.patch("/api/livreur/orders/:id/deliver", async (req, res) => {
       if (Number(order.livreur_id) !== ctx.member.id) {
         return res.status(403).json({ error: "Cette livraison ne vous est pas assign\xE9e." });
       }
+      await ensureOrderVente(entityId, { id: ctx.member.id, nom: ctx.member.nom });
+      await settleOrder(entityId, { nom: ctx.member.nom });
       await pool2.execute(
         "UPDATE orders SET livraison_statut = 'livre', status = 'delivered', statut_paiement = 'paye_total' WHERE id = ?",
         [entityId]
@@ -8928,17 +9124,10 @@ router25.patch("/api/livreur/orders/:id/deliver", async (req, res) => {
         [entityId]
       ).catch(() => {
       });
-      const factureId2 = await ensureOrderVente(entityId, { id: ctx.member.id, nom: ctx.member.nom }).catch(() => null);
-      if (factureId2) {
-        await pool2.execute(
-          "UPDATE factures SET statut_paiement = 'paye_total', statut = 'paye' WHERE id = ? AND statut != 'annule'",
-          [factureId2]
-        ).catch(() => {
-        });
-      }
     }
     res.json({ ok: true });
   } catch (err) {
+    if (err instanceof CreanceError) return res.status(err.status).json({ error: err.message });
     console.error("[livreur]", err);
     res.status(500).json({ error: "Erreur serveur." });
   }
@@ -12785,8 +12974,8 @@ function startNightlyScheduler() {
   setInterval(async () => {
     const now = /* @__PURE__ */ new Date();
     const hour = now.getUTCHours();
-    const today = now.toISOString().slice(0, 10);
-    const alreadyRanToday = lastNightlyRun !== null && lastNightlyRun.toISOString().slice(0, 10) === today;
+    const today2 = now.toISOString().slice(0, 10);
+    const alreadyRanToday = lastNightlyRun !== null && lastNightlyRun.toISOString().slice(0, 10) === today2;
     if (hour === 2 && !alreadyRanToday) {
       console.log("[backup] Starting nightly backup\u2026");
       try {
@@ -13096,12 +13285,11 @@ app.listen(PORT, async () => {
     console.error("[backend] ensureEntrepotsTable failed:", e);
   }
   try {
-    await ensureCreancesSchema();
-    console.log("[backend] creances schema OK");
+    await ensureVentesSchema();
+    console.log("[backend] ventes schema OK");
   } catch (e) {
-    console.error("[backend] ensureCreancesSchema failed:", e);
+    console.error("[backend] ensureVentesSchema failed:", e);
   }
-  recoverMixByYasEntries();
   startReviewNotifier();
   fixPendingMmOrders();
 });

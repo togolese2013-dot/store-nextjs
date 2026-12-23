@@ -6,9 +6,11 @@ import { db } from "@/lib/db";
 import type mysql from "mysql2/promise";
 import {
   listOrders, countOrders, createOrder, addOrderEvent,
-  updateOrderStatus, updateOrderFields, deleteOrder, getOrderById,
+  updateOrderStatus, updateOrderFields, getOrderById,
   applyOrderDeliveredEffects, ensureOrderVente, invalidateVentesStats,
 } from "@/lib/admin-db";
+import { CreanceError } from "@/lib/creances";
+import { settleOrder, supprimerCommande } from "@/lib/ventes";
 
 let _paymentColReady = false;
 async function ensurePaymentColumn() {
@@ -97,6 +99,19 @@ router.patch("/api/admin/orders/:id", async (req, res) => {
   /* ── Status change ── */
   if (req.body.status !== undefined && req.body.field !== "update") {
     const { status, note } = req.body;
+    const actor = { id: typeof session.id === "number" ? session.id : undefined, nom: session.nom };
+    const isDelivery = ["delivered", "livree", "livrée", "livre", "livré"].includes(String(status));
+    if (isDelivery) {
+      // Settled first: if it fails, the order stays to deliver and the admin can retry
+      try {
+        await ensureOrderVente(id, actor);
+        await settleOrder(id, actor);
+      } catch (e) {
+        if (e instanceof CreanceError) return res.status(e.status).json({ error: e.message });
+        console.error("[orders] settleOrder failed:", e);
+        return res.status(500).json({ error: "La caisse n'a pas pu être mise à jour : livraison non validée. Réessayez." });
+      }
+    }
     await updateOrderStatus(id, status);
     await addOrderEvent(id, status, note ?? "", session.nom);
 
@@ -137,19 +152,12 @@ router.patch("/api/admin/orders/:id", async (req, res) => {
     */
 
     // Create/sync facture at any status change — first admin to confirm = vendeur
-    const actor = { id: typeof session.id === "number" ? session.id : undefined, nom: session.nom };
     await ensureOrderVente(id, actor).catch(e => console.error("[orders] ensureOrderVente failed:", e));
 
-    if (["delivered", "livree", "livrée", "livre", "livré"].includes(String(status))) {
+    if (isDelivery) {
       await applyOrderDeliveredEffects(id, session.nom).catch(e => console.error("[orders] applyDelivered failed:", e));
-      await ensureOrderVente(id, actor);
-      // Mark facture as paid + invalidate stats cache
-      await (db as mysql.Pool).execute(
-        `UPDATE factures SET statut_paiement = 'paye_total', statut = 'paye'
-         WHERE order_id = ? AND statut != 'annule'`,
-        [id]
-      ).catch(() => {});
-      invalidateVentesStats();
+      emitAdminEvent("finance");
+      emitAdminEvent("vente");
       // WhatsApp delivery confirmation
       const [[orderRow]] = await (db as mysql.Pool).execute<mysql.RowDataPacket[]>(
         "SELECT nom, telephone, reference, items, zone_livraison, delivery_fee, total FROM orders WHERE id = ? LIMIT 1",
@@ -246,8 +254,15 @@ router.delete("/api/admin/orders/:id", async (req, res) => {
   if (!["super_admin", "admin"].includes(session.role)) {
     return res.status(403).json({ error: "Accès refusé." });
   }
-  await deleteOrder(Number(req.params.id));
-  res.json({ ok: true });
+  try {
+    await supprimerCommande(Number(req.params.id));
+    emitAdminEvent("finance");
+    emitAdminEvent("vente");
+    res.json({ ok: true });
+  } catch (err) {
+    console.error("[orders] delete failed:", err);
+    res.status(500).json({ error: "Suppression impossible, rien n'a été modifié." });
+  }
 });
 
 export default router;

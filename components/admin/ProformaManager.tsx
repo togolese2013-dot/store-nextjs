@@ -14,16 +14,18 @@ import { MOBILE_CARDS } from "./mobileCards";
 /* ── Types ── */
 interface StockProduct {
   produit_id: number;
+  variant_id?: number;
   nom: string;
   reference: string;
   quantite: number;
-  prix_vente: number;
+  prix_unitaire: number;
 }
 
 interface ModalItem {
   key: string;
   mode: "stock" | "libre";
   produit_id: number;
+  variant_id?: number;
   nom: string;
   reference: string;
   qty: number;
@@ -86,6 +88,7 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
   const [search,   setSearch]   = useState("");
   const [loading,  setLoading]  = useState(false);
   const [flash,    setFlash]    = useState("");
+  const [error,    setError]    = useState(""); // creation error, shown in the modal
   const [modal,    setModal]    = useState<ModalState | null>(null);
   const [saving,   setSaving]   = useState(false);
   const [printDoc, setPrintDoc] = useState<Devis | null>(null);
@@ -122,6 +125,7 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
 
   /* ── Load stock ── */
   async function openModal() {
+    setError("");
     setModal(emptyModal());
     if (!stockLoaded) {
       const res = await fetch("/api/admin/stock-boutique?limit=500&filter=disponible");
@@ -137,13 +141,16 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
   function addStockProduct(p: StockProduct) {
     setModal(m => {
       if (!m) return m;
-      const exists = m.items.find(i => i.produit_id === p.produit_id);
-      if (exists) {
+      const same = (i: ModalItem) =>
+        i.mode === "stock" && i.produit_id === p.produit_id && i.variant_id === p.variant_id;
+      if (m.items.some(same)) {
         return {
           ...m,
-          items: m.items.map(i => i.produit_id === p.produit_id
-            ? { ...i, qty: Math.min(i.qty + 1, i.stock_dispo), total: (i.qty + 1) * i.prix }
-            : i),
+          items: m.items.map(i => {
+            if (!same(i)) return i;
+            const qty = Math.min(i.qty + 1, i.stock_dispo);
+            return { ...i, qty, total: qty * i.prix };
+          }),
         };
       }
       return {
@@ -152,11 +159,12 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
           key:        crypto.randomUUID(),
           mode:       "stock",
           produit_id: p.produit_id,
+          variant_id: p.variant_id,
           nom:        p.nom,
           reference:  p.reference,
           qty:        1,
-          prix:       p.prix_vente,
-          total:      p.prix_vente,
+          prix:       p.prix_unitaire,
+          total:      p.prix_unitaire,
           stock_dispo: p.quantite,
         }],
       };
@@ -207,17 +215,33 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
     return { sous_total: sous, total: Math.max(0, sous - remise) };
   }
 
+  /** Sends a change and returns the error message, or null when it is saved. */
+  async function send(url: string, method: string, body?: unknown): Promise<string | null> {
+    try {
+      const res = await fetch(url, {
+        method,
+        ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+      });
+      if (res.ok) return null;
+      const data = await res.json().catch(() => ({}));
+      return data.error ?? "Erreur serveur, réessayez.";
+    } catch {
+      return "Erreur réseau, réessayez.";
+    }
+  }
+
   /* ── Save ── */
   async function saveDevis() {
     if (!modal) return;
     if (!modal.client_nom.trim()) return;
     if (modal.items.length === 0) return;
     setSaving(true);
+    setError("");
     const { sous_total, total: tot } = calcTotals(modal.items, modal.remise);
     const body = {
       client_nom:   modal.client_nom.trim(),
       client_tel:   modal.client_tel.trim() || undefined,
-      items:         modal.items.map(i => ({ produit_id: i.produit_id, nom: i.nom, reference: i.reference, qty: i.qty, prix: i.prix, total: i.total })),
+      items:         modal.items.map(i => ({ produit_id: i.produit_id, variant_id: i.variant_id, nom: i.nom, reference: i.reference, qty: i.qty, prix: i.prix, total: i.total })),
       sous_total,
       remise:        modal.remise,
       total:         tot,
@@ -225,12 +249,10 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
       note:          modal.note.trim() || undefined,
       statut:        "brouillon",
     };
-    const res = await fetch("/api/admin/ventes/devis", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (res.ok) {
+    const failure = await send("/api/admin/ventes/devis", "POST", body);
+    if (failure) {
+      setError(failure);
+    } else {
       setModal(null);
       showFlash("Proforma créé ✓");
       fetchDevis(search, 0);
@@ -242,18 +264,16 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
   /* ── Delete ── */
   async function deleteDevis(id: number) {
     if (!confirm("Supprimer ce proforma ?")) return;
-    await fetch(`/api/admin/ventes/devis/${id}`, { method: "DELETE" });
+    const failure = await send(`/api/admin/ventes/devis/${id}`, "DELETE");
+    if (failure) { showFlash(failure); return; }
     showFlash("Supprimé ✓");
     fetchDevis(search, offset);
   }
 
   /* ── Update statut ── */
   async function changeStatut(id: number, statut: Devis["statut"]) {
-    await fetch(`/api/admin/ventes/devis/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ statut }),
-    });
+    const failure = await send(`/api/admin/ventes/devis/${id}`, "PATCH", { statut });
+    if (failure) { showFlash(failure); return; }
     setDevis(prev => prev.map(d => d.id === id ? { ...d, statut } : d));
   }
 
@@ -440,7 +460,7 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
                       <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-2xl shadow-xl z-20 max-h-52 overflow-y-auto">
                         {filtered.map(p => (
                           <button
-                            key={p.produit_id}
+                            key={`${p.produit_id}-${p.variant_id ?? 0}`}
                             type="button"
                             onClick={() => addStockProduct(p)}
                             className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50 text-left transition-colors"
@@ -450,7 +470,7 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
                             </div>
                             <div className="flex-1 min-w-0">
                               <p className="font-semibold text-sm text-slate-800 truncate">{p.nom}</p>
-                              <p className="text-xs text-slate-400">{p.reference} · {fmt(p.prix_vente)} FCFA</p>
+                              <p className="text-xs text-slate-400">{p.reference} · {fmt(p.prix_unitaire)} FCFA</p>
                             </div>
                             <span className="text-xs text-slate-400 shrink-0">Qté {p.quantite}</span>
                           </button>
@@ -487,7 +507,7 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
                           ) : (
                             <p className="text-sm font-semibold text-slate-800 truncate">{item.nom}</p>
                           )}
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <div className="flex items-center gap-1 bg-white rounded-lg border border-slate-200 px-2 py-1">
                               <button onClick={() => updateItem(item.key, "qty", Math.max(1, item.qty - 1))} className="w-9 h-9 sm:w-5 sm:h-5 flex items-center justify-center text-slate-400 hover:text-slate-700">−</button>
                               <span className="text-sm font-bold text-slate-800 w-6 text-center">{item.qty}</span>
@@ -498,7 +518,7 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
                               min={0}
                               value={item.prix}
                               onChange={e => updateItem(item.key, "prix", Number(e.target.value))}
-                              className="flex-1 text-sm bg-white rounded-lg border border-slate-200 px-3 py-1.5 focus:outline-none focus:border-amber-400 transition-colors"
+                              className="flex-1 min-w-20 text-sm bg-white rounded-lg border border-slate-200 px-3 py-1.5 focus:outline-none focus:border-amber-400 transition-colors"
                               placeholder="Prix unitaire"
                             />
                             <span className="text-xs text-slate-400 shrink-0">FCFA</span>
@@ -597,6 +617,9 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
             </div>
 
             {/* Footer */}
+            {error && (
+              <p role="alert" className="mx-6 mb-3 px-3 py-2.5 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm shrink-0">{error}</p>
+            )}
             <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-100 shrink-0">
               <button onClick={() => setModal(null)} className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-xl transition-colors">
                 Annuler

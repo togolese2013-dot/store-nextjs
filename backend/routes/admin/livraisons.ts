@@ -2,9 +2,11 @@ import express from "express";
 import { getSession } from "../../lib/auth";
 import { emitAdminEvent } from "../../lib/admin-events";
 import {
-  listLivraisonsAdmin, createManualLivraison, updateLivraisonAdmin, deleteLivraison,
+  listLivraisonsAdmin, createManualLivraison, deleteLivraison,
   listLivreurs, createLivreur, updateLivreur, deleteLivreur, getLivraisonsStats,
 } from "@/lib/admin-db";
+import { CreanceError } from "@/lib/creances";
+import { updateLivraison } from "@/lib/ventes";
 
 const router = express.Router();
 
@@ -41,9 +43,12 @@ router.patch("/api/admin/livraisons/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé." });
   try {
-    await updateLivraisonAdmin(Number(req.params.id), req.body);
+    const { statut, livreur_id, note } = req.body;
+    await updateLivraison(Number(req.params.id), { statut, livreur_id, note }, { id: session.id, nom: session.nom });
+    if (statut === "livre") emitAdminEvent("vente");
     res.json({ ok: true });
   } catch (err) {
+    if (err instanceof CreanceError) return res.status(err.status).json({ error: err.message });
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });

@@ -158,7 +158,7 @@ const OPEN_WHERE_SQL = `f.statut NOT IN ('annule', 'paye')
   AND COALESCE(f.statut_paiement, 'non_paye') NOT IN ('paye', 'paye_total')
   AND COALESCE(f.source, '') <> 'site_order'`;
 
-const PAYE_SQL = `COALESCE(
+export const PAYE_SQL = `COALESCE(
   NULLIF((SELECT SUM(fp.montant) FROM facture_paiements fp WHERE fp.facture_id = f.id), 0),
   CASE WHEN f.statut_paiement = 'acompte' THEN f.montant_acompte END, 0)`;
 
@@ -334,7 +334,7 @@ async function lockOpenFacture(conn: mysql.PoolConnection, id: number): Promise<
   return rows[0];
 }
 
-async function inTransaction<T>(fn: (conn: mysql.PoolConnection) => Promise<T>): Promise<T> {
+export async function inTransaction<T>(fn: (conn: mysql.PoolConnection) => Promise<T>): Promise<T> {
   const conn = await db.getConnection();
   try {
     await conn.beginTransaction();
@@ -347,6 +347,18 @@ async function inTransaction<T>(fn: (conn: mysql.PoolConnection) => Promise<T>):
   } finally {
     conn.release();
   }
+}
+
+/**
+ * Older deposits may exist only on the invoice: keep them in the payment history,
+ * otherwise the first recorded payment would replace them in the paid total.
+ */
+export async function keepOlderDeposit(conn: mysql.PoolConnection, f: mysql.RowDataPacket): Promise<void> {
+  if (Number(f.nb_paiements) > 0 || Number(f.paye) <= 0) return;
+  await conn.execute(
+    "INSERT INTO facture_paiements (facture_id, montant, mode_paiement, created_at) VALUES (?,?,?,?)",
+    [f.id, f.paye, f.mode_paiement, f.created_at]
+  );
 }
 
 /**
@@ -365,14 +377,7 @@ export async function encaisser(id: number, data: { montant: number; mode: strin
     }
     if (data.montant > avant) throw new CreanceError(`Montant supérieur au reste à payer (${fmtMontant(avant)}).`);
 
-    // Older deposits may exist only on the invoice: keep them in the payment history,
-    // otherwise the first recorded payment would replace them in the paid total.
-    if (Number(f.nb_paiements) === 0 && paye > 0) {
-      await conn.execute(
-        "INSERT INTO facture_paiements (facture_id, montant, mode_paiement, created_at) VALUES (?,?,?,?)",
-        [id, paye, f.mode_paiement, f.created_at]
-      );
-    }
+    await keepOlderDeposit(conn, f);
     await conn.execute(
       "INSERT INTO facture_paiements (facture_id, montant, mode_paiement, admin_id) VALUES (?,?,?,?)",
       [id, data.montant, data.mode, actor.id]
@@ -398,6 +403,7 @@ export async function encaisser(id: number, data: { montant: number; mode: strin
       date_entree:   new Date().toISOString().slice(0, 10),
       admin_id:      actor.id,
       admin_nom:     actor.nom,
+      facture_id:    id,
     }, conn);
     return apres;
   });

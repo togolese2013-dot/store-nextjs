@@ -121,10 +121,15 @@ export default function LivraisonsManager({ initialLivraisons, initialTotal, ini
 
   /* ── Change statut ── */
   async function changeStatut(id: number, statut: LivraisonAdmin["statut"]) {
-    await fetch(`/api/admin/livraisons/${id}`, {
+    const res = await fetch(`/api/admin/livraisons/${id}`, {
       method: "PATCH", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ statut }),
     });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      alert(data.error ?? "Le statut n'a pas été modifié.");
+      return;
+    }
     setLivraisons(prev => prev.map(l => l.id === id ? { ...l, statut } : l));
     showFlash("Statut mis à jour ✓");
   }

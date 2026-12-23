@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import PageHeader from "@/components/admin/PageHeader";
 import type { Facture, Livraison, BoutiqueStockItem } from "@/lib/admin-db";
+import type { AnnulationPreview } from "@/lib/ventes";
 import { formatPrice } from "@/lib/utils";
 import BoutiqueDocPrint from "@/components/admin/BoutiqueDocPrint";
 import { useAdminSSE } from "@/components/admin/useAdminSSE";
@@ -22,7 +23,7 @@ import EcheancePicker, { dateInDays } from "@/components/admin/EcheancePicker";
 interface Stats {
   factures: number; livraisons: number; ca_total: number; factures_payees: number;
   ventes_jour_montant: number; ventes_jour_count: number;
-  commandes_livrees_jour: number; commandes_livrees_jour_count: number;
+  commandes_livrees_jour_count: number;
   depenses_jour: number; rentrees_jour: number;
   solde_jour: number;
   total_recettes: number; total_depenses: number; solde_net: number;
@@ -89,9 +90,9 @@ const STATUTS_PAIEMENT = [
 const FACTURE_STATUTS: { value: Facture["statut"]; label: string; color: string }[] = [
   { value: "brouillon", label: "Brouillon", color: "bg-slate-100 text-slate-600" },
   { value: "valide",    label: "Validé",    color: "bg-blue-100 text-blue-700" },
-  { value: "paye",      label: "Payé",      color: "bg-emerald-100 text-emerald-700" },
-  { value: "annule",    label: "Annulé",    color: "bg-red-100 text-red-700" },
 ];
+
+const isPaid = (f: Facture) => f.statut === "paye" || f.statut_paiement === "paye_total" || f.statut_paiement === "paye";
 
 
 const LIVRAISON_STATUTS: { value: Livraison["statut"]; label: string; color: string }[] = [
@@ -195,8 +196,11 @@ export default function VentesManager({
   const [modal,      setModal]      = useState<NewVenteModal | null>(null);
 
   /* ── Modal Modifier ── */
-  type EditState = { facture: Facture; statut: string; statut_paiement: string; mode_paiement: string; saving: boolean; error: string };
+  type EditState = { facture: Facture; statut: string; mode_paiement: string; saving: boolean; error: string };
   const [editState,    setEditState]    = useState<EditState | null>(null);
+  /* ── Annulation : preview is null while loading ── */
+  type CancelState = { facture: Facture; preview: AnnulationPreview | null; saving: boolean; error: string };
+  const [cancelState, setCancelState] = useState<CancelState | null>(null);
   const [printFacture, setPrintFacture] = useState<Facture | null>(null);
 
   const router = useRouter();
@@ -393,10 +397,56 @@ export default function VentesManager({
   function paginate(off: number)  { setOffset(off); fetchTab(search, off); }
 
   /* ── Delete ── */
-  async function handleDelete(id: number) {
-    if (!confirm("Supprimer cet élément ?")) return;
-    const res = await fetch(`/api/admin/ventes/factures/${id}`, { method: "DELETE" });
-    if (res.ok) { showFlash("Supprimé ✓"); fetchTab(search, offset); }
+  async function handleDelete(f: Facture) {
+    if (!confirm(
+      `Supprimer définitivement la vente ${f.reference} ?\n\n` +
+      "Elle disparaît de l'historique, de la caisse et du stock, y compris pour les jours passés. " +
+      "Pour garder une trace, utilisez plutôt Modifier > Annuler la vente."
+    )) return;
+    try {
+      const res = await fetch(`/api/admin/ventes/factures/${f.id}`, { method: "DELETE" });
+      if (res.ok) { showFlash("Supprimé ✓"); fetchTab(search, offset); return; }
+      const data = await res.json().catch(() => ({}));
+      alert(data.error ?? "La vente n'a pas été supprimée.");
+    } catch {
+      alert("Erreur réseau : la vente n'a pas été supprimée.");
+    }
+  }
+
+  /* ── Annuler une vente ── */
+  async function openCancel(facture: Facture) {
+    setEditState(null);
+    setCancelState({ facture, preview: null, saving: false, error: "" });
+    let preview: AnnulationPreview | null = null;
+    let error = "";
+    try {
+      const res  = await fetch(`/api/admin/ventes/factures/${facture.id}/annulation`);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) preview = data; else error = data.error ?? "Erreur serveur.";
+    } catch {
+      error = "Erreur réseau, réessayez.";
+    }
+    setCancelState(s => s?.facture.id === facture.id ? { ...s, preview, error } : s);
+  }
+
+  async function submitCancel() {
+    if (!cancelState?.preview || cancelState.saving) return;
+    setCancelState(s => s ? { ...s, saving: true, error: "" } : s);
+    let error = "";
+    try {
+      const res = await fetch(`/api/admin/ventes/factures/${cancelState.facture.id}`, {
+        method:  "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body:    JSON.stringify({ statut: "annule" }),
+      });
+      if (!res.ok) error = (await res.json().catch(() => ({}))).error ?? "Erreur serveur.";
+    } catch {
+      error = "Erreur réseau, réessayez.";
+    }
+    if (error) { setCancelState(s => s ? { ...s, saving: false, error } : s); return; }
+    setCancelState(null);
+    showFlash("Vente annulée ✓");
+    fetchTab(search, offset);
   }
 
   /* ── Créer la vente ── */
@@ -480,12 +530,16 @@ export default function VentesManager({
   /* ── Valider livraison (site_order) ── */
   async function handleMarkDelivered(orderId: number) {
     if (!confirm("Marquer cette commande comme livrée ?")) return;
-    await fetch(`/api/admin/orders/${orderId}`, {
+    const res = await fetch(`/api/admin/orders/${orderId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status: "delivered" }),
       credentials: "include",
     });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      alert(data.error ?? "Livraison non validée. Réessayez.");
+    }
     fetchTab();
   }
 
@@ -497,7 +551,6 @@ export default function VentesManager({
     setEditState({
       facture:         f,
       statut:          f.statut,
-      statut_paiement: f.statut_paiement ?? "paye_total",
       mode_paiement:   f.mode_paiement   ?? "especes",
       saving:          false,
       error:           "",
@@ -511,14 +564,13 @@ export default function VentesManager({
       method:  "PATCH",
       headers: { "Content-Type": "application/json" },
       body:    JSON.stringify({
-        statut:          editState.statut,
-        statut_paiement: editState.statut_paiement,
-        mode_paiement:   editState.mode_paiement,
+        ...(editState.statut !== editState.facture.statut ? { statut: editState.statut } : {}),
+        mode_paiement: editState.mode_paiement,
       }),
     });
     if (res.ok) {
       setFactures(prev => prev.map(f => f.id === editState.facture.id
-        ? { ...f, statut: editState.statut as Facture["statut"], statut_paiement: editState.statut_paiement, mode_paiement: editState.mode_paiement }
+        ? { ...f, statut: editState.statut as Facture["statut"], mode_paiement: editState.mode_paiement }
         : f
       ));
       setEditState(null);
@@ -608,7 +660,7 @@ export default function VentesManager({
             <Banknote className="w-8 h-8 text-emerald-400 opacity-40" />
           </div>
           {(() => {
-            const solde = (stats.ventes_jour_montant + (stats.commandes_livrees_jour ?? 0)) + stats.rentrees_jour - stats.depenses_jour;
+            const solde = stats.ventes_jour_montant + stats.rentrees_jour - stats.depenses_jour;
             return (
               <p className={`text-2xl font-bold tabular-nums ${solde >= 0 ? "text-slate-900" : "text-red-600"}`}>
                 {new Intl.NumberFormat("fr-FR").format(solde)}{" "}
@@ -625,7 +677,7 @@ export default function VentesManager({
             <ShoppingCart className="w-8 h-8 text-slate-400 opacity-30" />
           </div>
           <p className="text-2xl font-bold text-slate-900 tabular-nums">
-            {new Intl.NumberFormat("fr-FR").format(stats.ventes_jour_montant + (stats.commandes_livrees_jour ?? 0))}{" "}
+            {new Intl.NumberFormat("fr-FR").format(stats.ventes_jour_montant)}{" "}
             <span className="text-sm font-semibold text-emerald-500">FCFA</span>
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -737,13 +789,13 @@ export default function VentesManager({
                       </span>
                       <div className="flex items-center gap-0.5">
                         <button onClick={() => handleView(f)} title="Voir" className="p-2 rounded-xl hover:bg-slate-100 text-slate-400 hover:text-indigo-600 transition-colors"><Eye className="w-4 h-4" /></button>
-                        {canEdit && <button onClick={() => handleEdit(f)} title="Modifier" className="p-2 rounded-xl hover:bg-amber-50 text-slate-400 hover:text-amber-600 transition-colors"><Pencil className="w-4 h-4" /></button>}
+                        {canEdit && f.statut !== "annule" && <button onClick={() => handleEdit(f)} title="Modifier" className="p-2 rounded-xl hover:bg-amber-50 text-slate-400 hover:text-amber-600 transition-colors"><Pencil className="w-4 h-4" /></button>}
                         {f.source === "site_order" && f.order_id && f.order_status !== "delivered" && f.order_status !== "cancelled" && (
                           <button onClick={() => handleMarkDelivered(f.order_id!)} title="Valider livraison" className="p-2 rounded-xl hover:bg-green-50 text-slate-400 hover:text-green-600 transition-colors"><PackageCheck className="w-4 h-4" /></button>
                         )}
                         <button onClick={() => handlePrint(f)} title="Imprimer" className="p-2 rounded-xl hover:bg-slate-100 text-slate-400 hover:text-slate-700 transition-colors"><Printer className="w-4 h-4" /></button>
                         {canDelete && f.source !== "site_order" && (
-                          <button onClick={() => handleDelete(f.id)} title="Supprimer" className="p-2 rounded-xl hover:bg-red-50 text-slate-400 hover:text-red-600 transition-colors"><Trash2 className="w-4 h-4" /></button>
+                          <button onClick={() => handleDelete(f)} title="Supprimer" className="p-2 rounded-xl hover:bg-red-50 text-slate-400 hover:text-red-600 transition-colors"><Trash2 className="w-4 h-4" /></button>
                         )}
                       </div>
                     </div>
@@ -815,13 +867,13 @@ export default function VentesManager({
                         <td className="px-5 py-4" onClick={e => e.stopPropagation()}>
                           <div className="flex items-center justify-end gap-0.5 opacity-60 group-hover:opacity-100 transition-opacity">
                             <button onClick={() => handleView(f)} title="Voir" className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-indigo-600 transition-colors"><Eye className="w-4 h-4" /></button>
-                            {canEdit && <button onClick={() => handleEdit(f)} title="Modifier" className="p-1.5 rounded-lg hover:bg-amber-50 text-slate-500 hover:text-amber-600 transition-colors"><Pencil className="w-4 h-4" /></button>}
+                            {canEdit && f.statut !== "annule" && <button onClick={() => handleEdit(f)} title="Modifier" className="p-1.5 rounded-lg hover:bg-amber-50 text-slate-500 hover:text-amber-600 transition-colors"><Pencil className="w-4 h-4" /></button>}
                             <button onClick={() => handlePrint(f)} title="Imprimer" className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors"><Printer className="w-4 h-4" /></button>
                             {f.source === "site_order" && f.order_id && f.order_status !== "delivered" && f.order_status !== "cancelled" && (
                               <button onClick={() => handleMarkDelivered(f.order_id!)} title="Valider la livraison" className="p-1.5 rounded-lg hover:bg-green-50 text-slate-500 hover:text-green-600 transition-colors"><PackageCheck className="w-4 h-4" /></button>
                             )}
                             {canDelete && f.source !== "site_order" && (
-                              <button onClick={() => handleDelete(f.id)} title="Supprimer" className="p-1.5 rounded-lg hover:bg-red-50 text-slate-500 hover:text-red-600 transition-colors"><Trash2 className="w-4 h-4" /></button>
+                              <button onClick={() => handleDelete(f)} title="Supprimer" className="p-1.5 rounded-lg hover:bg-red-50 text-slate-500 hover:text-red-600 transition-colors"><Trash2 className="w-4 h-4" /></button>
                             )}
                           </div>
                         </td>
@@ -1325,32 +1377,34 @@ export default function VentesManager({
               <button onClick={() => setEditState(null)} className="p-2 rounded-xl hover:bg-slate-100 text-slate-500 transition-colors"><X className="w-4 h-4" /></button>
             </div>
             <div className="px-6 py-5 space-y-4">
-              {/* Statut facture */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Statut</label>
-                <div className="grid grid-cols-2 gap-2">
-                  {FACTURE_STATUTS.map(s => (
-                    <button key={s.value}
-                      onClick={() => setEditState(p => p ? { ...p, statut: s.value } : p)}
-                      className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-all ${editState.statut === s.value ? `${s.color} border-current ring-2 ring-offset-1 ring-current` : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>
-                      {s.label}
-                    </button>
-                  ))}
+              {/* Statut facture: "Payé" and "Annulé" are the result of a payment or a cancellation */}
+              {["brouillon", "valide"].includes(editState.facture.statut) && (
+                <div>
+                  <p className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Statut</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {FACTURE_STATUTS.map(s => (
+                      <button key={s.value} type="button"
+                        aria-pressed={editState.statut === s.value}
+                        onClick={() => setEditState(p => p ? { ...p, statut: s.value } : p)}
+                        className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-all ${editState.statut === s.value ? `${s.color} border-current ring-2 ring-offset-1 ring-current` : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-              {/* Statut paiement */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Statut paiement</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {STATUTS_PAIEMENT.map(s => (
-                    <button key={s.value}
-                      onClick={() => setEditState(p => p ? { ...p, statut_paiement: s.value } : p)}
-                      className={`px-2 py-2 rounded-xl border text-xs font-semibold transition-all ${editState.statut_paiement === s.value ? `${s.color} ring-2 ring-offset-1 ring-amber-400` : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>
-                      {s.label}
-                    </button>
-                  ))}
+              )}
+              {/* Paiement: recorded on the sale page, so that the cash register is updated */}
+              {editState.facture.source !== "site_order" && !isPaid(editState.facture) && (
+                <div className="flex items-center justify-between gap-3 p-3 bg-amber-50 border border-amber-200 rounded-xl">
+                  <p className="text-sm text-amber-800">
+                    {editState.facture.statut_paiement === "acompte" ? "Acompte versé, solde à encaisser." : "Vente non payée."}
+                  </p>
+                  <button type="button" onClick={() => router.push(`/admin/ventes/${editState.facture.id}?encaisser=1`)}
+                    className="shrink-0 px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition-colors">
+                    Encaisser
+                  </button>
                 </div>
-              </div>
+              )}
               {/* Mode paiement */}
               <div>
                 <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Mode de paiement</label>
@@ -1378,6 +1432,70 @@ export default function VentesManager({
                 <button onClick={() => setEditState(null)}
                   className="px-4 py-3 rounded-2xl border border-slate-200 text-slate-600 text-sm font-semibold hover:bg-slate-50 transition-colors">
                   Annuler
+                </button>
+              </div>
+              {editState.facture.source !== "site_order" && (
+                <button type="button" onClick={() => openCancel(editState.facture)}
+                  className="w-full py-2.5 text-sm font-semibold text-red-600 hover:bg-red-50 rounded-xl transition-colors">
+                  Annuler la vente…
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ════════════════════════════════════
+          MODAL ANNULER VENTE
+      ════════════════════════════════════ */}
+      {cancelState && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => !cancelState.saving && setCancelState(null)} />
+          <div role="dialog" aria-modal="true" aria-labelledby="annuler-vente"
+            className="relative bg-white rounded-2xl shadow-xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto">
+            <div className="px-6 pt-5 pb-4 border-b border-slate-100">
+              <h3 id="annuler-vente" className="font-bold text-slate-900 text-lg">Annuler cette vente ?</h3>
+              <p className="text-sm text-slate-500 mt-0.5">{cancelState.facture.client_nom} · {cancelState.facture.reference}</p>
+            </div>
+            <div className="px-6 py-5 space-y-4 text-sm">
+              {!cancelState.preview && !cancelState.error && (
+                <p className="flex items-center gap-2 text-slate-500"><Loader2 className="w-4 h-4 animate-spin" /> Calcul en cours…</p>
+              )}
+              {cancelState.preview && (
+                <>
+                  <div>
+                    <p className="font-semibold text-slate-700 mb-1">Stock rendu à la boutique</p>
+                    {cancelState.preview.stock.length === 0 ? (
+                      <p className="text-slate-500">Aucun</p>
+                    ) : (
+                      <ul className="space-y-1 text-slate-600">
+                        {cancelState.preview.stock.map((item, i) => (
+                          <li key={i} className="flex justify-between gap-3"><span>{item.nom}</span><span className="font-semibold">+{item.qty}</span></li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                  <p className="flex justify-between gap-3 pt-3 border-t border-slate-100">
+                    <span className="font-semibold text-slate-700">Retiré de la caisse aujourd&apos;hui</span>
+                    <span className="font-bold text-red-600 tabular-nums">{formatPrice(Math.max(0, cancelState.preview.caisse))}</span>
+                  </p>
+                  <p className="text-slate-500">L&apos;annulation est définitive. La vente reste visible dans l&apos;historique.</p>
+                </>
+              )}
+              {cancelState.error && (
+                <div role="alert" className="flex items-center gap-2 px-3 py-2.5 bg-red-50 border border-red-200 rounded-xl text-red-700">
+                  <AlertTriangle className="w-4 h-4 shrink-0" /> {cancelState.error}
+                </div>
+              )}
+              <div className="flex gap-2 pt-1">
+                <button type="button" onClick={submitCancel} disabled={!cancelState.preview || cancelState.saving}
+                  className="flex-1 flex items-center justify-center gap-2 py-3 rounded-2xl bg-red-600 text-white font-bold hover:bg-red-700 disabled:opacity-50 transition-all">
+                  {cancelState.saving && <Loader2 className="w-4 h-4 animate-spin" />}
+                  Annuler la vente
+                </button>
+                <button type="button" onClick={() => setCancelState(null)} disabled={cancelState.saving}
+                  className="px-4 py-3 rounded-2xl border border-slate-200 text-slate-600 font-semibold hover:bg-slate-50 transition-colors">
+                  Garder
                 </button>
               </div>
             </div>
