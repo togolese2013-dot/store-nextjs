@@ -18,6 +18,7 @@ import adminStockRoutes     from "./routes/admin/stock";
 import adminStockBoutiqueRoutes from "./routes/admin/stock-boutique";
 import adminVentesRoutes    from "./routes/admin/ventes";
 import adminCreancesRoutes  from "./routes/admin/creances";
+import { ensureCloturesSchema } from "@/lib/clotures";
 import { ensureVentesSchema } from "@/lib/ventes";
 import adminLivraisonsRoutes from "./routes/admin/livraisons";
 import adminFinanceRoutes   from "./routes/admin/finance";
@@ -296,6 +297,12 @@ try {
     console.log("[backend] ventes schema OK");
   } catch (e) {
     console.error("[backend] ensureVentesSchema failed:", e);
+  }
+  try {
+    await ensureCloturesSchema();
+    console.log("[backend] clotures schema OK");
+  } catch (e) {
+    console.error("[backend] ensureCloturesSchema failed:", e);
   }
   startReviewNotifier();
   // Fix old MM orders where payment was confirmed but order status stayed pending

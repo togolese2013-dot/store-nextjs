@@ -4,7 +4,7 @@ import { hasPageAccess } from "@/lib/admin-permissions";
 import { emitAdminEvent } from "../../lib/admin-events";
 import { sendBoutiqueVenteNotif } from "../../lib/whatsapp";
 import {
-  phoneKey, listFactures, createVenteWithStock, getVentesStats,
+  phoneKey, listFactures, listVendeurs, createVenteWithStock, getVentesStats,
   updateFacture, getFactureById,
   listDevis, createDevis, updateDevisStatut, deleteDevis, listLivraisons,
   getFinanceStats, getStockBoutiqueStats,
@@ -13,6 +13,7 @@ import {
 import { CreanceError, ensureCreancesSchema, parseEcheance } from "@/lib/creances";
 import { annulerVente, encaisserCommande, previewAnnulation, supprimerVente } from "@/lib/ventes";
 import type { AdminPayload } from "../../lib/auth";
+import type { FactureFilters } from "@/lib/admin-db";
 
 const router = express.Router();
 
@@ -30,17 +31,45 @@ function sendError(res: express.Response, err: unknown) {
   return res.status(500).json({ error: "Erreur serveur." });
 }
 
+/** Reads one filter of the sales list; an unknown value is an error, not an empty filter. */
+function oneOf<T extends string>(value: unknown, allowed: readonly T[], label: string): T | undefined {
+  if (value === undefined || value === "") return undefined;
+  const found = allowed.find(a => a === value);
+  if (!found) throw new CreanceError(`${label} invalide.`);
+  return found;
+}
+
+function parseDay(value: unknown): string | undefined {
+  if (value === undefined || value === "") return undefined;
+  const day = String(value);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(day) ? new Date(`${day}T00:00:00Z`) : null;
+  if (!date || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== day) throw new CreanceError("Date invalide.");
+  return day;
+}
+
+function parseFilters(query: express.Request["query"]): FactureFilters {
+  const vendeur = query.vendeur === "site" ? "site" : query.vendeur ? Number(query.vendeur) : undefined;
+  if (typeof vendeur === "number" && !(Number.isInteger(vendeur) && vendeur > 0)) throw new CreanceError("Vendeur invalide.");
+  return {
+    search:   String(query.q ?? "").trim() || undefined,
+    statut:   oneOf(query.statut,   ["brouillon", "valide", "annule"] as const, "Statut"),
+    paiement: oneOf(query.paiement, ["complet", "acompte", "non_paye"] as const, "Paiement"),
+    vendeur,
+    du: parseDay(query.du),
+    au: parseDay(query.au),
+  };
+}
+
 // ── Factures ──────────────────────────────────────────────────────────────
 router.get("/api/admin/ventes/factures", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé." });
   try {
-    const search = (req.query.q as string)      || undefined;
-    const statut = (req.query.statut as string) || undefined;
-    const limit  = Math.min(100, Number(req.query.limit) || 50);
-    const offset = Math.max(0, Number(req.query.offset)  || 0);
-    const [{ items, total }, ventesStats, financeStats, stockStats] = await Promise.all([
-      listFactures({ search, statut, limit, offset }),
+    const filters = parseFilters(req.query);
+    const limit   = Math.min(100, Number(req.query.limit) || 50);
+    const offset  = Math.max(0, Number(req.query.offset)  || 0);
+    const [{ items, total, montant }, ventesStats, financeStats, stockStats] = await Promise.all([
+      listFactures({ ...filters, limit, offset }),
       getVentesStats(),
       getFinanceStats().catch(() => null),
       getStockBoutiqueStats().catch(() => null),
@@ -53,13 +82,24 @@ router.get("/api/admin/ventes/factures", async (req, res) => {
       stock_produits: stockStats?.total_produits   ?? 0,
       stock_epuises:  stockStats?.epuises          ?? 0,
     };
-    res.json({ items, total, stats });
+    res.json({ items, total, montant, stats });
   } catch (err) {
+    if (err instanceof CreanceError) return res.status(err.status).json({ error: err.message });
     const msg = err instanceof Error ? err.message : "Erreur serveur";
     if (msg.includes("doesn't exist") || msg.includes("ER_NO_SUCH_TABLE")) {
       return res.status(503).json({ error: "migration_needed" });
     }
     res.status(500).json({ error: msg });
+  }
+});
+
+router.get("/api/admin/ventes/vendeurs", async (req, res) => {
+  const session = await getSession(req);
+  if (!session) return res.status(401).json({ error: "Non autorisé." });
+  try {
+    res.json({ items: await listVendeurs() });
+  } catch (err) {
+    sendError(res, err);
   }
 });
 

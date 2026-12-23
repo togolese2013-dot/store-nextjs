@@ -817,6 +817,7 @@ __export(admin_db_exports, {
   listSiteClients: () => listSiteClients,
   listTombolaSessions: () => listTombolaSessions,
   listUtilisateurs: () => listUtilisateurs,
+  listVendeurs: () => listVendeurs,
   listWaMessages: () => listWaMessages,
   markMessagesRead: () => markMessagesRead,
   markTombolaNotified: () => markTombolaNotified,
@@ -2705,34 +2706,67 @@ async function getRecentBoutiqueMovements(limit = 30) {
   return rows;
 }
 async function listFactures(opts = {}) {
-  const { limit = 50, offset = 0, search, statut } = opts;
-  const conditions = [];
+  const { limit = 50, offset = 0, search, statut, paiement, vendeur, du, au } = opts;
+  const conditions = [FACTURE_VISIBLE_SQL];
   const params = [];
   if (search) {
-    conditions.push("(client_nom LIKE ? OR reference LIKE ?)");
-    params.push(`%${search}%`, `%${search}%`);
+    const like = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
+    const matches = ["f.client_nom LIKE ?", "f.reference LIKE ?"];
+    params.push(like, like);
+    const digits = search.replace(/[\s+().-]/g, "");
+    if (/^\d{3,}$/.test(digits)) {
+      matches.push("REGEXP_REPLACE(f.client_tel, '[^0-9]', '') LIKE ?");
+      params.push(`%${digits}%`);
+    }
+    conditions.push(`(${matches.join(" OR ")})`);
   }
-  if (statut) {
-    conditions.push("statut = ?");
+  if (statut === "valide") conditions.push("f.statut IN ('valide', 'paye')");
+  else if (statut) {
+    conditions.push("f.statut = ?");
     params.push(statut);
   }
-  conditions.push("(f.source IS NULL OR f.source != 'site_order' OR _so.id IS NOT NULL)");
-  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  if (paiement) {
+    conditions.push(`(${PAIEMENT_SQL[paiement]})`);
+    if (!statut) conditions.push("f.statut != 'annule'");
+  }
+  if (vendeur === "site") conditions.push("f.source = 'site_order' AND f.admin_id IS NULL");
+  else if (vendeur) {
+    conditions.push("f.admin_id = ?");
+    params.push(vendeur);
+  }
+  if (du) {
+    conditions.push("f.created_at >= ?");
+    params.push(du);
+  }
+  if (au) {
+    conditions.push("f.created_at < ? + INTERVAL 1 DAY");
+    params.push(au);
+  }
+  const where = `WHERE ${conditions.join(" AND ")}`;
+  const [[rows], [[sum]]] = await Promise.all([
+    db.query(
+      `SELECT f.*, COALESCE(_so.coupon_remise, 0) AS coupon_remise, _so.status AS order_status, ${VENDEUR_SQL} AS vendeur
+       ${FACTURES_FROM_SQL} ${where} ORDER BY f.created_at DESC LIMIT ${Number(limit)} OFFSET ${Number(offset)}`,
+      params
+    ),
+    // Same amount as displayed on each row; cancelled sales are listed but not summed
+    db.query(
+      `SELECT COUNT(*) AS cnt, COALESCE(SUM(CASE
+                WHEN f.statut = 'annule'       THEN 0
+                WHEN f.source = 'site_order'   THEN GREATEST(0, f.sous_total - COALESCE(_so.coupon_remise, 0))
+                ELSE f.total END), 0) AS montant
+       ${FACTURES_FROM_SQL} ${where}`,
+      params
+    )
+  ]);
+  return { items: rows, total: Number(sum.cnt), montant: Number(sum.montant) };
+}
+async function listVendeurs() {
   const [rows] = await db.query(
-    `SELECT f.*, COALESCE(_so.coupon_remise, 0) AS coupon_remise, _so.status AS order_status,
-            CASE WHEN f.source = 'site_order' AND f.admin_id IS NULL THEN 'Site web' ELSE COALESCE(au.nom, util.nom) END AS vendeur
-     FROM factures f
-     LEFT JOIN orders _so ON _so.id = f.order_id AND _so.status IN ('confirmed','shipped','delivered')
-     LEFT JOIN admin_users au ON au.id = f.admin_id
-     LEFT JOIN utilisateurs util ON util.id = f.admin_id
-     ${where} ORDER BY f.created_at DESC LIMIT ${Number(limit)} OFFSET ${Number(offset)}`,
-    params
+    `SELECT DISTINCT f.admin_id AS id, ${VENDEUR_SQL} AS nom
+     ${FACTURES_FROM_SQL} WHERE ${FACTURE_VISIBLE_SQL} HAVING nom IS NOT NULL ORDER BY nom`
   );
-  const [cnt] = await db.query(
-    `SELECT COUNT(*) AS cnt FROM factures f LEFT JOIN orders _so ON _so.id = f.order_id AND _so.status IN ('confirmed','shipped','delivered') ${where}`,
-    params
-  );
-  return { items: rows, total: Number(cnt[0]?.cnt ?? 0) };
+  return rows.map((r) => ({ id: r.id === null ? "site" : Number(r.id), nom: String(r.nom) }));
 }
 async function ensureFacturePaiementsTable() {
   return runOnce("facture_paiements", () => db.execute(`
@@ -4588,13 +4622,26 @@ async function backfillEntrepotBoutiqueFinance() {
   }
   return { updated, skipped };
 }
-var _ensurePromises, _settingsCache, _finCols, _lastFinanceRef, _ventesStatsCache, BC_PHONE_SQL, F_PHONE_SQL, FACTURE_CLIENT_JOINS_SQL, FACTURE_CLIENT_ID_SQL, CLIENT_FACTURES_SQL, CLIENT_SOLDE_SQL, CLIENTS_WITH_SOLDE_FROM, CLIENT_COLUMNS_SQL;
+var _ensurePromises, _settingsCache, FACTURES_FROM_SQL, VENDEUR_SQL, FACTURE_VISIBLE_SQL, FACTURE_PAYEE_SQL, PAIEMENT_SQL, _finCols, _lastFinanceRef, _ventesStatsCache, BC_PHONE_SQL, F_PHONE_SQL, FACTURE_CLIENT_JOINS_SQL, FACTURE_CLIENT_ID_SQL, CLIENT_FACTURES_SQL, CLIENT_SOLDE_SQL, CLIENTS_WITH_SOLDE_FROM, CLIENT_COLUMNS_SQL;
 var init_admin_db = __esm({
   "../lib/admin-db.ts"() {
     "use strict";
     init_db();
     _ensurePromises = /* @__PURE__ */ new Map();
     _settingsCache = null;
+    FACTURES_FROM_SQL = `
+  FROM factures f
+  LEFT JOIN orders _so ON _so.id = f.order_id AND _so.status IN ('confirmed','shipped','delivered')
+  LEFT JOIN admin_users au ON au.id = f.admin_id
+  LEFT JOIN utilisateurs util ON util.id = f.admin_id`;
+    VENDEUR_SQL = "CASE WHEN f.source = 'site_order' AND f.admin_id IS NULL THEN 'Site web' ELSE COALESCE(au.nom, util.nom) END";
+    FACTURE_VISIBLE_SQL = "(f.source IS NULL OR f.source != 'site_order' OR _so.id IS NOT NULL)";
+    FACTURE_PAYEE_SQL = "(f.statut = 'paye' OR COALESCE(f.statut_paiement, '') IN ('paye', 'paye_total'))";
+    PAIEMENT_SQL = {
+      complet: FACTURE_PAYEE_SQL,
+      acompte: `f.statut_paiement = 'acompte' AND NOT ${FACTURE_PAYEE_SQL}`,
+      non_paye: `COALESCE(f.statut_paiement, 'non_paye') NOT IN ('acompte', 'paye', 'paye_total') AND NOT ${FACTURE_PAYEE_SQL}`
+    };
     _finCols = null;
     _lastFinanceRef = 0;
     _ventesStatsCache = null;
@@ -5255,8 +5302,8 @@ router2.post("/api/admin/products", async (req, res) => {
     }
     if (stockMagasin > 0) {
       try {
-        const isAdmin = session && ["super_admin", "admin"].includes(String(session.role));
-        if (isAdmin && session?.id) {
+        const isAdmin2 = session && ["super_admin", "admin"].includes(String(session.role));
+        if (isAdmin2 && session?.id) {
           await db.execute(
             `INSERT INTO stock_mouvements (produit_id, type, quantite, stock_apres, note, user_id, requested_by, approved_by, approved_at, status)
              VALUES (?, 'entree', ?, ?, 'Stock initial \xE0 la cr\xE9ation du produit', ?, ?, ?, NOW(), 'approved')`,
@@ -7082,16 +7129,40 @@ function sendError(res, err) {
   console.error("[ventes]", err);
   return res.status(500).json({ error: "Erreur serveur." });
 }
+function oneOf(value, allowed, label) {
+  if (value === void 0 || value === "") return void 0;
+  const found = allowed.find((a) => a === value);
+  if (!found) throw new CreanceError(`${label} invalide.`);
+  return found;
+}
+function parseDay(value) {
+  if (value === void 0 || value === "") return void 0;
+  const day = String(value);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(day) ? /* @__PURE__ */ new Date(`${day}T00:00:00Z`) : null;
+  if (!date || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== day) throw new CreanceError("Date invalide.");
+  return day;
+}
+function parseFilters(query) {
+  const vendeur = query.vendeur === "site" ? "site" : query.vendeur ? Number(query.vendeur) : void 0;
+  if (typeof vendeur === "number" && !(Number.isInteger(vendeur) && vendeur > 0)) throw new CreanceError("Vendeur invalide.");
+  return {
+    search: String(query.q ?? "").trim() || void 0,
+    statut: oneOf(query.statut, ["brouillon", "valide", "annule"], "Statut"),
+    paiement: oneOf(query.paiement, ["complet", "acompte", "non_paye"], "Paiement"),
+    vendeur,
+    du: parseDay(query.du),
+    au: parseDay(query.au)
+  };
+}
 router6.get("/api/admin/ventes/factures", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   try {
-    const search = req.query.q || void 0;
-    const statut = req.query.statut || void 0;
+    const filters = parseFilters(req.query);
     const limit = Math.min(100, Number(req.query.limit) || 50);
     const offset = Math.max(0, Number(req.query.offset) || 0);
-    const [{ items, total }, ventesStats, financeStats, stockStats] = await Promise.all([
-      listFactures({ search, statut, limit, offset }),
+    const [{ items, total, montant }, ventesStats, financeStats, stockStats] = await Promise.all([
+      listFactures({ ...filters, limit, offset }),
       getVentesStats(),
       getFinanceStats().catch(() => null),
       getStockBoutiqueStats().catch(() => null)
@@ -7104,13 +7175,23 @@ router6.get("/api/admin/ventes/factures", async (req, res) => {
       stock_produits: stockStats?.total_produits ?? 0,
       stock_epuises: stockStats?.epuises ?? 0
     };
-    res.json({ items, total, stats });
+    res.json({ items, total, montant, stats });
   } catch (err) {
+    if (err instanceof CreanceError) return res.status(err.status).json({ error: err.message });
     const msg = err instanceof Error ? err.message : "Erreur serveur";
     if (msg.includes("doesn't exist") || msg.includes("ER_NO_SUCH_TABLE")) {
       return res.status(503).json({ error: "migration_needed" });
     }
     res.status(500).json({ error: msg });
+  }
+});
+router6.get("/api/admin/ventes/vendeurs", async (req, res) => {
+  const session = await getSession(req);
+  if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+  try {
+    res.json({ items: await listVendeurs() });
+  } catch (err) {
+    sendError(res, err);
   }
 });
 router6.post("/api/admin/ventes/factures", async (req, res) => {
@@ -7416,6 +7497,119 @@ router7.post("/api/admin/creances/:id/relance", guarded(["creances"], async (req
 }));
 var creances_default = router7;
 
+// ../lib/clotures.ts
+init_db();
+init_admin_db();
+var CLOTURE_MODES = ["especes", "mix_by_yas", "moov_money", "virement_bancaire"];
+var HISTORIQUE_LIMIT = 60;
+var schemaReady3 = null;
+function ensureCloturesSchema() {
+  schemaReady3 ??= createSchema3().catch((err) => {
+    schemaReady3 = null;
+    throw err;
+  });
+  return schemaReady3;
+}
+async function createSchema3() {
+  await financeEntrieCols();
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS caisse_clotures (
+      id            INT AUTO_INCREMENT PRIMARY KEY,
+      created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      admin_id      INT          NULL,
+      admin_nom     VARCHAR(150) NOT NULL,
+      motif         VARCHAR(500) NULL,
+      last_entry_id INT          NOT NULL
+    )
+  `);
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS caisse_cloture_montants (
+      cloture_id INT           NOT NULL,
+      mode       VARCHAR(30)   NOT NULL,
+      attendu    DECIMAL(15,2) NOT NULL,
+      compte     DECIMAL(15,2) NOT NULL,
+      PRIMARY KEY (cloture_id, mode),
+      FOREIGN KEY (cloture_id) REFERENCES caisse_clotures(id) ON DELETE CASCADE
+    )
+  `);
+}
+var MOUVEMENTS_SQL = `
+  SELECT id, IF(mode_paiement = 'tmoney', 'mix_by_yas', COALESCE(mode_paiement, 'especes')) AS mode,
+         IF(type IN ('caisse', 'rentree', 'vente'), montant, -montant) AS montant
+  FROM finance_entries
+  UNION ALL
+  SELECT id, IF(compte_destination = 'tmoney', 'mix_by_yas', compte_destination), montant
+  FROM finance_entries WHERE type = 'transfert' AND compte_destination IS NOT NULL`;
+var emptyMontants = () => ({ especes: 0, mix_by_yas: 0, moov_money: 0, virement_bancaire: 0 });
+var isMode = (mode) => CLOTURE_MODES.includes(mode);
+async function getAttendu(executor = db) {
+  const [rows] = await executor.query(
+    `SELECT mode, SUM(montant) AS total FROM (${MOUVEMENTS_SQL}) m GROUP BY mode`
+  );
+  const attendu = emptyMontants();
+  for (const r of rows) if (isMode(r.mode)) attendu[r.mode] = Number(r.total);
+  return attendu;
+}
+var same = (a, b) => CLOTURE_MODES.every((m) => Math.abs(a[m] - b[m]) < 0.01);
+async function getClotures() {
+  await ensureCloturesSchema();
+  const recent = `SELECT * FROM caisse_clotures ORDER BY id DESC LIMIT ${HISTORIQUE_LIMIT}`;
+  const [attendu, [rows], [montants], [recalcul]] = await Promise.all([
+    getAttendu(),
+    db.query(recent),
+    db.query(`SELECT m.* FROM caisse_cloture_montants m JOIN (${recent}) c ON c.id = m.cloture_id`),
+    // Balance today of the entries that existed at closing time: differs if one was changed since
+    db.query(
+      `SELECT c.id, m.mode, SUM(m.montant) AS total
+       FROM (${recent}) c JOIN (${MOUVEMENTS_SQL}) m ON m.id <= c.last_entry_id
+       GROUP BY c.id, m.mode`
+    )
+  ]);
+  const byId = (source, idKey, valueKey, id) => {
+    const result = emptyMontants();
+    for (const r of source) if (r[idKey] === id && isMode(r.mode)) result[r.mode] = Number(r[valueKey]);
+    return result;
+  };
+  return {
+    attendu,
+    clotures: rows.map((r) => {
+      const id = Number(r.id);
+      const prevu = byId(montants, "cloture_id", "attendu", id);
+      return {
+        id,
+        created_at: r.created_at,
+        admin_nom: r.admin_nom,
+        motif: r.motif,
+        attendu: prevu,
+        compte: byId(montants, "cloture_id", "compte", id),
+        modifiee: !same(prevu, byId(recalcul, "id", "total", id))
+      };
+    })
+  };
+}
+async function cloturer(data, actor) {
+  await ensureCloturesSchema();
+  return inTransaction(async (conn) => {
+    const [[last]] = await conn.query("SELECT COALESCE(MAX(id), 0) AS id FROM finance_entries");
+    const attendu = await getAttendu(conn);
+    if (!same(attendu, data.attendu)) {
+      throw new CreanceError("La caisse vient de changer. V\xE9rifiez les nouveaux montants attendus.", 409);
+    }
+    if (!same(attendu, data.compte) && !data.motif) {
+      throw new CreanceError("Indiquez le motif de l'\xE9cart.");
+    }
+    const [result] = await conn.execute(
+      "INSERT INTO caisse_clotures (admin_id, admin_nom, motif, last_entry_id) VALUES (?,?,?,?)",
+      [actor.id, actor.nom, data.motif || null, last.id]
+    );
+    await conn.query(
+      "INSERT INTO caisse_cloture_montants (cloture_id, mode, attendu, compte) VALUES ?",
+      [CLOTURE_MODES.map((m) => [result.insertId, m, attendu[m], data.compte[m]])]
+    );
+    return result.insertId;
+  });
+}
+
 // routes/admin/livraisons.ts
 var import_express8 = __toESM(require("express"));
 init_admin_db();
@@ -7506,74 +7700,92 @@ var import_express9 = __toESM(require("express"));
 init_admin_db();
 init_db();
 var router9 = import_express9.default.Router();
-router9.get("/api/admin/finance", async (req, res) => {
-  const session = await getSession(req);
-  if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
-  try {
-    const type = req.query.type || void 0;
-    const search = req.query.q || void 0;
-    const limit = Math.min(100, Number(req.query.limit) || 50);
-    const offset = Math.max(0, Number(req.query.offset) || 0);
-    const [{ items, total }, stats] = await Promise.all([
-      listFinanceEntries({ type, search, limit, offset }),
-      getFinanceStats()
-    ]);
-    res.json({ items, total, stats });
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
-  }
-});
-router9.post("/api/admin/finance", async (req, res) => {
-  const session = await getSession(req);
-  if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
-  try {
-    const { type, mode_paiement, compte_destination, categorie, description, montant, date_entree } = req.body;
-    if (!type || !montant || !date_entree) {
-      return res.status(400).json({ error: "type, montant et date_entree sont requis." });
+var ENTRY_TYPES = ["caisse", "depense", "rentree", "transfert"];
+var isAdmin = (s) => ["super_admin", "admin"].includes(s.role);
+var can2 = (s, ...permissions) => isAdmin(s) || permissions.some((p) => hasPageAccess(s.role, s.permissions, "boutique", p));
+function guarded2(allowed, handler) {
+  return async (req, res) => {
+    const session = await getSession(req);
+    if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+    if (!allowed(session)) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
+    try {
+      await handler(req, res, session);
+    } catch (err) {
+      if (err instanceof CreanceError) return res.status(err.status).json({ error: err.message });
+      console.error("[finance]", err);
+      res.status(500).json({ error: "Erreur serveur." });
     }
-    if (type === "transfert" && !compte_destination) {
-      return res.status(400).json({ error: "compte_destination requis pour un transfert." });
+  };
+}
+router9.get("/api/admin/finance", guarded2((s) => can2(s, "finance"), async (req, res) => {
+  const type = req.query.type || void 0;
+  const search = req.query.q || void 0;
+  const limit = Math.min(100, Number(req.query.limit) || 50);
+  const offset = Math.max(0, Number(req.query.offset) || 0);
+  const [{ items, total }, stats] = await Promise.all([
+    listFinanceEntries({ type, search, limit, offset }),
+    getFinanceStats()
+  ]);
+  res.json({ items, total, stats });
+}));
+router9.post("/api/admin/finance", guarded2((s) => can2(s, "finance"), async (req, res, session) => {
+  const { type, mode_paiement, compte_destination, categorie, description, montant, date_entree } = req.body;
+  if (!type || !montant || !date_entree) throw new CreanceError("type, montant et date_entree sont requis.");
+  if (!ENTRY_TYPES.includes(type)) throw new CreanceError("Type d'\xE9criture invalide.");
+  if (type === "transfert" && !compte_destination) throw new CreanceError("compte_destination requis pour un transfert.");
+  const id = await createFinanceEntry({
+    type,
+    mode_paiement,
+    compte_destination,
+    categorie,
+    description,
+    montant: Number(montant),
+    date_entree,
+    admin_id: session.id,
+    admin_nom: session.nom
+  });
+  emitAdminEvent("finance");
+  res.status(201).json({ ok: true, id });
+}));
+function parseMontants(value, label) {
+  const source = value ?? {};
+  const entries = CLOTURE_MODES.map((mode) => {
+    const montant = source[mode];
+    if (typeof montant !== "number" || !Number.isFinite(montant) || Math.abs(montant) > 1e12) {
+      throw new CreanceError(`${label} invalide.`);
     }
-    const admin_id = typeof session.id === "number" ? session.id : void 0;
-    const admin_nom = typeof session.nom === "string" ? session.nom : void 0;
-    const id = await createFinanceEntry({ type, mode_paiement, compte_destination, categorie, description, montant: Number(montant), date_entree, admin_id, admin_nom });
-    emitAdminEvent("finance");
-    res.status(201).json({ ok: true, id });
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
-  }
-});
-router9.patch("/api/admin/finance/:id", async (req, res) => {
-  const session = await getSession(req);
-  if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
-  try {
-    await updateFinanceEntry(Number(req.params.id), req.body);
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
-  }
-});
-router9.delete("/api/admin/finance/:id", async (req, res) => {
-  const session = await getSession(req);
-  if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
-  try {
-    await deleteFinanceEntry(Number(req.params.id));
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
-  }
-});
-router9.delete("/api/admin/finance", async (req, res) => {
-  const session = await getSession(req);
-  if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
-  try {
-    await db.execute("TRUNCATE TABLE finance_entries");
-    emitAdminEvent("finance");
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
-  }
-});
+    return [mode, montant];
+  });
+  return Object.fromEntries(entries);
+}
+router9.get("/api/admin/finance/clotures", guarded2((s) => can2(s, "finance", "cloture_caisse"), async (_req, res) => {
+  res.json(await getClotures());
+}));
+router9.post("/api/admin/finance/clotures", guarded2((s) => can2(s, "cloture_caisse"), async (req, res, session) => {
+  const compte = parseMontants(req.body?.compte, "Montant compt\xE9");
+  const attendu = parseMontants(req.body?.attendu, "Montant attendu");
+  if (CLOTURE_MODES.some((m) => compte[m] < 0)) throw new CreanceError("Un montant compt\xE9 ne peut pas \xEAtre n\xE9gatif.");
+  const motif = String(req.body?.motif ?? "").trim();
+  if (motif.length > 500) throw new CreanceError("Motif trop long (500 caract\xE8res maximum).");
+  const id = await cloturer({ compte, attendu, motif }, { id: session.id, nom: session.nom });
+  emitAdminEvent("finance");
+  res.status(201).json({ ok: true, id });
+}));
+router9.patch("/api/admin/finance/:id", guarded2(isAdmin, async (req, res) => {
+  await updateFinanceEntry(Number(req.params.id), req.body);
+  emitAdminEvent("finance");
+  res.json({ ok: true });
+}));
+router9.delete("/api/admin/finance/:id", guarded2(isAdmin, async (req, res) => {
+  await deleteFinanceEntry(Number(req.params.id));
+  emitAdminEvent("finance");
+  res.json({ ok: true });
+}));
+router9.delete("/api/admin/finance", guarded2((s) => s.role === "super_admin", async (_req, res) => {
+  await db.execute("TRUNCATE TABLE finance_entries");
+  emitAdminEvent("finance");
+  res.json({ ok: true });
+}));
 var finance_default = router9;
 
 // routes/admin/clients.ts
@@ -13289,6 +13501,12 @@ app.listen(PORT, async () => {
     console.log("[backend] ventes schema OK");
   } catch (e) {
     console.error("[backend] ensureVentesSchema failed:", e);
+  }
+  try {
+    await ensureCloturesSchema();
+    console.log("[backend] clotures schema OK");
+  } catch (e) {
+    console.error("[backend] ensureCloturesSchema failed:", e);
   }
   startReviewNotifier();
   fixPendingMmOrders();

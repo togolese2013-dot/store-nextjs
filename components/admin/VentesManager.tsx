@@ -16,6 +16,8 @@ import type { AnnulationPreview } from "@/lib/ventes";
 import { formatPrice } from "@/lib/utils";
 import BoutiqueDocPrint from "@/components/admin/BoutiqueDocPrint";
 import { useAdminSSE } from "@/components/admin/useAdminSSE";
+import VentesFilterBar, { fromAddress, hasFilters, toParams } from "@/components/admin/VentesFilterBar";
+import type { VentesFilters } from "@/components/admin/VentesFilterBar";
 import EcheancePicker, { dateInDays } from "@/components/admin/EcheancePicker";
 
 /* ─── Types ─── */
@@ -188,7 +190,11 @@ export default function VentesManager({
   const [livraisons, setLivraisons] = useState<Livraison[]>(initialLivraisons);
   const [totals,     setTotals]     = useState({ factures: totalFactures, livraisons: totalLivraisons });
   const [offset,     setOffset]     = useState(0);
-  const [search,     setSearch]     = useState("");
+  // Kept in the page address, so that a reload or "back" finds them again (client-only component)
+  const [filters,    setFilters]    = useState<VentesFilters>(fromAddress);
+  const [montant,    setMontant]    = useState<number | null>(null); // total of the filtered sales
+  const [listError,  setListError]  = useState("");
+  const lastFetch = useRef(0);
   const [loading,    setLoading]    = useState(false);
   const [flash,      setFlash]      = useState("");
 
@@ -374,27 +380,50 @@ export default function VentesManager({
   }
 
   /* ── Fetch tableau ── */
-  const fetchTab = useCallback(async (q = "", off = 0) => {
+  const fetchTab = useCallback(async (f: VentesFilters, off: number) => {
+    const current = ++lastFetch.current;
     setLoading(true);
-    const params = new URLSearchParams();
-    if (q)   params.set("q",      q);
+    const params = toParams(f);
     if (off) params.set("offset", String(off));
     params.set("limit", String(LIMIT));
-    const res  = await fetch(`/api/admin/ventes/factures?${params}`);
-    const data = await res.json();
-    if (res.ok) { setFactures(data.items); setStats(data.stats); setTotals(p => ({ ...p, factures: data.total })); }
+    let error = "";
+    try {
+      const res  = await fetch(`/api/admin/ventes/factures?${params}`);
+      const data = await res.json();
+      if (current !== lastFetch.current) return; // a newer search is running
+      if (res.ok) {
+        setFactures(data.items); setStats(data.stats); setMontant(data.montant);
+        setTotals(p => ({ ...p, factures: data.total }));
+      } else {
+        error = data.error ?? "Erreur serveur.";
+      }
+    } catch {
+      error = "Erreur réseau, réessayez.";
+    }
+    if (current !== lastFetch.current) return;
+    setListError(error);
     setLoading(false);
   }, []);
+
+  // The page is rendered without filters: apply those of the address
+  useEffect(() => {
+    const initial = fromAddress();
+    if (hasFilters(initial)) fetchTab(initial, 0);
+  }, [fetchTab]);
 
   const { subscribe } = useAdminSSE();
   useEffect(() => {
     return subscribe((e) => {
-      if (e.type === "vente") fetchTab(search, offset);
+      if (e.type === "vente") fetchTab(filters, offset);
     });
-  }, [subscribe, fetchTab, search, offset]);
+  }, [subscribe, fetchTab, filters, offset]);
 
-  function applySearch(q: string) { setSearch(q); setOffset(0); fetchTab(q, 0); }
-  function paginate(off: number)  { setOffset(off); fetchTab(search, off); }
+  function applyFilters(f: VentesFilters) {
+    setFilters(f); setOffset(0); fetchTab(f, 0);
+    const query = toParams(f).toString();
+    window.history.replaceState(null, "", window.location.pathname + (query ? `?${query}` : ""));
+  }
+  function paginate(off: number)  { setOffset(off); fetchTab(filters, off); }
 
   /* ── Delete ── */
   async function handleDelete(f: Facture) {
@@ -405,7 +434,7 @@ export default function VentesManager({
     )) return;
     try {
       const res = await fetch(`/api/admin/ventes/factures/${f.id}`, { method: "DELETE" });
-      if (res.ok) { showFlash("Supprimé ✓"); fetchTab(search, offset); return; }
+      if (res.ok) { showFlash("Supprimé ✓"); fetchTab(filters, offset); return; }
       const data = await res.json().catch(() => ({}));
       alert(data.error ?? "La vente n'a pas été supprimée.");
     } catch {
@@ -446,7 +475,7 @@ export default function VentesManager({
     if (error) { setCancelState(s => s ? { ...s, saving: false, error } : s); return; }
     setCancelState(null);
     showFlash("Vente annulée ✓");
-    fetchTab(search, offset);
+    fetchTab(filters, offset);
   }
 
   /* ── Créer la vente ── */
@@ -518,7 +547,7 @@ export default function VentesManager({
       submittingRef.current = false;
       closeModal();
       showFlash("Vente enregistrée ✓");
-      fetchTab(search, offset);
+      fetchTab(filters, offset);
     } else {
       submittingRef.current = false;
       setModal(m => m ? { ...m, saving: false, error: data.error ?? "Erreur" } : m);
@@ -540,7 +569,7 @@ export default function VentesManager({
       const data = await res.json().catch(() => ({}));
       alert(data.error ?? "Livraison non validée. Réessayez.");
     }
-    fetchTab();
+    fetchTab(filters, offset);
   }
 
   /* ── Voir détail ── */
@@ -627,11 +656,11 @@ export default function VentesManager({
         title="Ventes"
         subtitle="Gérez vos ventes et livraisons"
         accent="amber"
-        searchValue={search}
-        onSearchChange={v => applySearch(v)}
-        onSearch={e => { e.preventDefault(); applySearch(search); }}
-        searchPlaceholder="Rechercher…"
-        onRefresh={() => fetchTab(search, offset)}
+        searchValue={filters.q}
+        onSearchChange={q => applyFilters({ ...filters, q })}
+        onSearch={e => { e.preventDefault(); applyFilters(filters); }}
+        searchPlaceholder="Nom, référence, téléphone"
+        onRefresh={() => fetchTab(filters, offset)}
         refreshLoading={loading}
         ctaLabel="Nouvelle vente"
         onCtaClick={canCreate ? openModal : undefined}
@@ -719,6 +748,14 @@ export default function VentesManager({
         </div>
       </div>
 
+
+      <VentesFilterBar filters={filters} onChange={applyFilters} total={totals.factures} montant={montant} />
+
+      {listError && (
+        <p role="alert" className="flex items-center gap-2 px-4 py-3 bg-red-50 border border-red-200 rounded-2xl text-red-700 text-sm">
+          <AlertTriangle className="w-4 h-4 shrink-0" /> {listError}
+        </p>
+      )}
 
       {/* ── Table ── */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200">

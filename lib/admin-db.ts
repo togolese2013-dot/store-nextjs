@@ -2309,27 +2309,88 @@ export interface Facture {
   paiements?:        FacturePaiement[];
 }
 
-export async function listFactures(opts: { limit?: number; offset?: number; search?: string; statut?: string } = {}): Promise<{ items: Facture[]; total: number }> {
-  const { limit = 50, offset = 0, search, statut } = opts;
-  const conditions: string[] = [];
-  const params: (string | number | boolean | null | Buffer)[] = [];
-  if (search) { conditions.push("(client_nom LIKE ? OR reference LIKE ?)"); params.push(`%${search}%`, `%${search}%`); }
-  if (statut) { conditions.push("statut = ?"); params.push(statut); }
-  conditions.push("(f.source IS NULL OR f.source != 'site_order' OR _so.id IS NOT NULL)");
-  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+export interface FactureFilters {
+  search?:   string;
+  statut?:   "brouillon" | "valide" | "annule";
+  paiement?: "complet" | "acompte" | "non_paye";
+  vendeur?:  number | "site"; // factures.admin_id, or website orders without a seller
+  du?:       string;          // YYYY-MM-DD, included
+  au?:       string;          // YYYY-MM-DD, included
+}
+
+const FACTURES_FROM_SQL = `
+  FROM factures f
+  LEFT JOIN orders _so ON _so.id = f.order_id AND _so.status IN ('confirmed','shipped','delivered')
+  LEFT JOIN admin_users au ON au.id = f.admin_id
+  LEFT JOIN utilisateurs util ON util.id = f.admin_id`;
+
+const VENDEUR_SQL = "CASE WHEN f.source = 'site_order' AND f.admin_id IS NULL THEN 'Site web' ELSE COALESCE(au.nom, util.nom) END";
+
+const FACTURE_VISIBLE_SQL = "(f.source IS NULL OR f.source != 'site_order' OR _so.id IS NOT NULL)";
+
+const FACTURE_PAYEE_SQL = "(f.statut = 'paye' OR COALESCE(f.statut_paiement, '') IN ('paye', 'paye_total'))";
+
+const PAIEMENT_SQL: Record<NonNullable<FactureFilters["paiement"]>, string> = {
+  complet:  FACTURE_PAYEE_SQL,
+  acompte:  `f.statut_paiement = 'acompte' AND NOT ${FACTURE_PAYEE_SQL}`,
+  non_paye: `COALESCE(f.statut_paiement, 'non_paye') NOT IN ('acompte', 'paye', 'paye_total') AND NOT ${FACTURE_PAYEE_SQL}`,
+};
+
+export async function listFactures(
+  opts: FactureFilters & { limit?: number; offset?: number } = {}
+): Promise<{ items: Facture[]; total: number; montant: number }> {
+  const { limit = 50, offset = 0, search, statut, paiement, vendeur, du, au } = opts;
+  const conditions: string[] = [FACTURE_VISIBLE_SQL];
+  const params: (string | number)[] = [];
+  if (search) {
+    const like = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
+    const matches = ["f.client_nom LIKE ?", "f.reference LIKE ?"];
+    params.push(like, like);
+    // A phone number may be typed or stored with spaces, dashes or a + sign
+    const digits = search.replace(/[\s+().-]/g, "");
+    if (/^\d{3,}$/.test(digits)) {
+      matches.push("REGEXP_REPLACE(f.client_tel, '[^0-9]', '') LIKE ?");
+      params.push(`%${digits}%`);
+    }
+    conditions.push(`(${matches.join(" OR ")})`);
+  }
+  // 'paye' is shown as "Validé" too: the payment has its own filter
+  if (statut === "valide") conditions.push("f.statut IN ('valide', 'paye')");
+  else if (statut)         { conditions.push("f.statut = ?"); params.push(statut); }
+  if (paiement) {
+    conditions.push(`(${PAIEMENT_SQL[paiement]})`);
+    if (!statut) conditions.push("f.statut != 'annule'"); // nothing is owed on a cancelled sale
+  }
+  if (vendeur === "site") conditions.push("f.source = 'site_order' AND f.admin_id IS NULL");
+  else if (vendeur)       { conditions.push("f.admin_id = ?"); params.push(vendeur); }
+  if (du) { conditions.push("f.created_at >= ?");                  params.push(du); }
+  if (au) { conditions.push("f.created_at < ? + INTERVAL 1 DAY");  params.push(au); }
+
+  const where = `WHERE ${conditions.join(" AND ")}`;
+  const [[rows], [[sum]]] = await Promise.all([
+    db.query<mysql.RowDataPacket[]>(
+      `SELECT f.*, COALESCE(_so.coupon_remise, 0) AS coupon_remise, _so.status AS order_status, ${VENDEUR_SQL} AS vendeur
+       ${FACTURES_FROM_SQL} ${where} ORDER BY f.created_at DESC LIMIT ${Number(limit)} OFFSET ${Number(offset)}`, params
+    ),
+    // Same amount as displayed on each row; cancelled sales are listed but not summed
+    db.query<mysql.RowDataPacket[]>(
+      `SELECT COUNT(*) AS cnt, COALESCE(SUM(CASE
+                WHEN f.statut = 'annule'       THEN 0
+                WHEN f.source = 'site_order'   THEN GREATEST(0, f.sous_total - COALESCE(_so.coupon_remise, 0))
+                ELSE f.total END), 0) AS montant
+       ${FACTURES_FROM_SQL} ${where}`, params
+    ),
+  ]);
+  return { items: rows as Facture[], total: Number(sum.cnt), montant: Number(sum.montant) };
+}
+
+/** Sellers with at least one sale, for the sales filter. */
+export async function listVendeurs(): Promise<{ id: number | "site"; nom: string }[]> {
   const [rows] = await db.query<mysql.RowDataPacket[]>(
-    `SELECT f.*, COALESCE(_so.coupon_remise, 0) AS coupon_remise, _so.status AS order_status,
-            CASE WHEN f.source = 'site_order' AND f.admin_id IS NULL THEN 'Site web' ELSE COALESCE(au.nom, util.nom) END AS vendeur
-     FROM factures f
-     LEFT JOIN orders _so ON _so.id = f.order_id AND _so.status IN ('confirmed','shipped','delivered')
-     LEFT JOIN admin_users au ON au.id = f.admin_id
-     LEFT JOIN utilisateurs util ON util.id = f.admin_id
-     ${where} ORDER BY f.created_at DESC LIMIT ${Number(limit)} OFFSET ${Number(offset)}`, params
+    `SELECT DISTINCT f.admin_id AS id, ${VENDEUR_SQL} AS nom
+     ${FACTURES_FROM_SQL} WHERE ${FACTURE_VISIBLE_SQL} HAVING nom IS NOT NULL ORDER BY nom`
   );
-  const [cnt] = await db.query<mysql.RowDataPacket[]>(
-    `SELECT COUNT(*) AS cnt FROM factures f LEFT JOIN orders _so ON _so.id = f.order_id AND _so.status IN ('confirmed','shipped','delivered') ${where}`, params
-  );
-  return { items: rows as Facture[], total: Number(cnt[0]?.cnt ?? 0) };
+  return rows.map(r => ({ id: r.id === null ? "site" as const : Number(r.id), nom: String(r.nom) }));
 }
 
 export async function ensureFacturePaiementsTable() {

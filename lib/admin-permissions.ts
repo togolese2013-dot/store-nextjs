@@ -41,6 +41,7 @@ export const ADMIN_MODULES: Record<ModuleKey, ModuleDef> = {
       { id: "stock-boutique",        label: "Stock boutique" },
       { id: "proforma",              label: "Proforma" },
       { id: "finance",               label: "Finance" },
+      { id: "cloture_caisse",        label: "Clôturer la caisse" },
       { id: "boutique-clients",      label: "Clients boutique" },
       { id: "boutique-segmentation", label: "Segmentation" },
       { id: "whatsapp",              label: "WhatsApp" },

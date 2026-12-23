@@ -4,11 +4,12 @@ import { useState, useCallback } from "react";
 import {
   TrendingUp, TrendingDown, Wallet, Banknote, Smartphone,
   ArrowLeftRight, Pencil, Trash2, X, Plus,
-  Loader2, User, CreditCard,
+  Loader2, User, CreditCard, Lock,
 } from "lucide-react";
 import type { FinanceEntry, FinanceStats } from "@/lib/admin-db";
 import PageHeader from "@/components/admin/PageHeader";
 import TabBar     from "@/components/admin/TabBar";
+import ClotureCaisse from "@/components/admin/ClotureCaisse";
 import { MOBILE_CARDS } from "./mobileCards";
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
@@ -356,16 +357,19 @@ function DeleteModal({ onConfirm, onClose }: { onConfirm: () => void; onClose: (
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
-type Tab = "depense" | "rentree" | "transfert";
+type Tab = "depense" | "rentree" | "transfert" | "cloture";
 
 interface Props {
   initialItems: FinanceEntry[];
   initialStats: FinanceStats;
   initialTotal: number;
+  canCorrect:   boolean; // change or delete an entry
+  canClose:     boolean;
 }
 
-export default function FinanceManager({ initialItems, initialStats, initialTotal }: Props) {
+export default function FinanceManager({ initialItems, initialStats, initialTotal, canCorrect, canClose }: Props) {
   const [tab,        setTab]        = useState<Tab>("depense");
+  const [openCloture, setOpenCloture] = useState(0);
   const [items,      setItems]      = useState<FinanceEntry[]>(initialItems);
   const [stats,      setStats]      = useState<FinanceStats>(initialStats);
   const [search,     setSearch]     = useState("");
@@ -390,7 +394,11 @@ export default function FinanceManager({ initialItems, initialStats, initialTota
   }, []);
 
   async function handleDelete(item: FinanceEntry) {
-    await fetch(`/api/admin/finance/${item.id}`, { method: "DELETE" });
+    const res = await fetch(`/api/admin/finance/${item.id}`, { method: "DELETE" });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      alert(data.error ?? "Écriture non supprimée.");
+    }
     setDelItem(null);
     reload();
   }
@@ -419,6 +427,15 @@ export default function FinanceManager({ initialItems, initialStats, initialTota
         onRefresh={reload}
         extra={
           <div className="flex flex-wrap items-center gap-2">
+            {canClose && (
+              <button
+                onClick={() => { setTab("cloture"); setOpenCloture(n => n + 1); }}
+                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-700 text-white text-sm font-bold transition-colors whitespace-nowrap"
+              >
+                <Lock className="w-4 h-4" />
+                Clôturer
+              </button>
+            )}
             <button
               onClick={() => setShowTrf(true)}
               className="flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold transition-colors whitespace-nowrap"
@@ -487,12 +504,14 @@ export default function FinanceManager({ initialItems, initialStats, initialTota
           { key: "depense",   label: "Dépenses",   icon: TrendingDown     },
           { key: "rentree",   label: "Rentrées",   icon: TrendingUp       },
           { key: "transfert", label: "Transferts",  icon: ArrowLeftRight   },
+          { key: "cloture",   label: "Clôtures",   icon: Lock             },
         ]}
         active={tab}
-        onChange={k => setTab(k as typeof tab)}
+        onChange={k => { setTab(k as typeof tab); setOpenCloture(0); }}
         accent="amber"
       />
 
+      {tab === "cloture" ? <ClotureCaisse canClose={canClose} openRequest={openCloture} /> : (<>
       {/* Search bar */}
       <div className="flex items-center justify-end">
         <input
@@ -574,7 +593,7 @@ export default function FinanceManager({ initialItems, initialStats, initialTota
                       </span>
                     </td>
                     <td data-actions className="px-5 py-4 text-right">
-                      <div className="flex items-center justify-end gap-1 opacity-60 group-hover:opacity-100 transition-opacity">
+                      {canCorrect && <div className="flex items-center justify-end gap-1 opacity-60 group-hover:opacity-100 transition-opacity">
                         {item.type !== "transfert" && (
                           <button
                             onClick={() => setModal({ type: item.type === "depense" ? "depense" : "rentree", entry: item })}
@@ -591,7 +610,7 @@ export default function FinanceManager({ initialItems, initialStats, initialTota
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
-                      </div>
+                      </div>}
                     </td>
                   </tr>
                 ))}
@@ -600,6 +619,7 @@ export default function FinanceManager({ initialItems, initialStats, initialTota
           </div>
         )}
       </div>
+      </>)}
 
       {/* ── Modals ── */}
       {modal && (
