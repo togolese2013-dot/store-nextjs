@@ -4074,6 +4074,8 @@ export interface BoutiqueClientStats {
   total:          number;
   en_avance:      number;   // solde > 0
   debiteurs:      number;   // solde < 0
+  total_avance:   number;   // sum of positive balances
+  total_du:       number;   // sum owed by debtors (positive amount)
   solde_moyen:    number;
   segments:       { type_client: string; count: number }[];
   acquisitions:   { mois: string; count: number }[];  // last 6 months
@@ -4200,6 +4202,8 @@ export async function getBoutiqueClientsStats(): Promise<BoutiqueClientStats> {
     await Promise.all([
       db.query<mysql.RowDataPacket[]>(`SELECT COUNT(*) AS total,
         SUM(${CLIENT_SOLDE_SQL} > 0) AS en_avance, SUM(${CLIENT_SOLDE_SQL} < 0) AS debiteurs,
+        ROUND(SUM(GREATEST(${CLIENT_SOLDE_SQL}, 0)), 2) AS total_avance,
+        ROUND(SUM(GREATEST(-${CLIENT_SOLDE_SQL}, 0)), 2) AS total_du,
         ROUND(AVG(${CLIENT_SOLDE_SQL}), 2) AS solde_moyen ${CLIENTS_WITH_SOLDE_FROM}`),
       db.query<mysql.RowDataPacket[]>(`SELECT type_client, COUNT(*) AS count
         FROM boutique_clients GROUP BY type_client`),
@@ -4226,6 +4230,8 @@ export async function getBoutiqueClientsStats(): Promise<BoutiqueClientStats> {
     total: Number(kpi?.total ?? 0),
     en_avance: Number(kpi?.en_avance ?? 0),
     debiteurs: Number(kpi?.debiteurs ?? 0),
+    total_avance: Number(kpi?.total_avance ?? 0),
+    total_du: Number(kpi?.total_du ?? 0),
     solde_moyen: Number(kpi?.solde_moyen ?? 0),
     segments: segments as { type_client: string; count: number }[],
     acquisitions: acquisitions as { mois: string; count: number }[],

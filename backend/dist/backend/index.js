@@ -4325,6 +4325,8 @@ async function getBoutiqueClientsStats() {
   const [[kpis], [segments], [acquisitions], [topDebiteurs], [topDepensiers], [derniers]] = await Promise.all([
     db.query(`SELECT COUNT(*) AS total,
         SUM(${CLIENT_SOLDE_SQL} > 0) AS en_avance, SUM(${CLIENT_SOLDE_SQL} < 0) AS debiteurs,
+        ROUND(SUM(GREATEST(${CLIENT_SOLDE_SQL}, 0)), 2) AS total_avance,
+        ROUND(SUM(GREATEST(-${CLIENT_SOLDE_SQL}, 0)), 2) AS total_du,
         ROUND(AVG(${CLIENT_SOLDE_SQL}), 2) AS solde_moyen ${CLIENTS_WITH_SOLDE_FROM}`),
     db.query(`SELECT type_client, COUNT(*) AS count
         FROM boutique_clients GROUP BY type_client`),
@@ -4350,6 +4352,8 @@ async function getBoutiqueClientsStats() {
     total: Number(kpi?.total ?? 0),
     en_avance: Number(kpi?.en_avance ?? 0),
     debiteurs: Number(kpi?.debiteurs ?? 0),
+    total_avance: Number(kpi?.total_avance ?? 0),
+    total_du: Number(kpi?.total_du ?? 0),
     solde_moyen: Number(kpi?.solde_moyen ?? 0),
     segments,
     acquisitions,

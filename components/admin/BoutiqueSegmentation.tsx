@@ -217,7 +217,7 @@ export default function BoutiqueSegmentation() {
   }
 
   const s = stats ?? {
-    total: 0, en_avance: 0, debiteurs: 0, solde_moyen: 0,
+    total: 0, en_avance: 0, debiteurs: 0, total_avance: 0, total_du: 0, solde_moyen: 0,
     segments: [], acquisitions: [], top_debiteurs: [],
     top_depensiers: [], derniers: [],
   };
@@ -243,14 +243,14 @@ export default function BoutiqueSegmentation() {
         />
         <KpiCard
           label="Clients en avance"
-          sublabel={formatPrice(s.top_depensiers.reduce((a, x) => a + Number(x.total_achats), 0))}
+          sublabel={`${formatPrice(s.total_avance)} d'avance`}
           value={s.en_avance}
           icon={TrendingUp}
           color="bg-emerald-50 text-emerald-600"
         />
         <KpiCard
           label="Clients débiteurs"
-          sublabel={formatPrice(Math.abs(s.top_debiteurs.reduce((a, x) => a + Number(x.solde), 0)))}
+          sublabel={`${formatPrice(s.total_du)} dus`}
           value={s.debiteurs}
           icon={TrendingDown}
           color="bg-red-50 text-red-500"
