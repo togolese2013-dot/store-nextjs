@@ -4012,7 +4012,7 @@ export interface BoutiqueClientStats {
   segments:       { type_client: string; count: number }[];
   acquisitions:   { mois: string; count: number }[];  // last 6 months
   top_debiteurs:  BoutiqueClient[];
-  top_depensiers: { id: number; nom: number; telephone: string | null; type_client: string; total_achats: number }[];
+  top_depensiers: { id: number; nom: string; telephone: string | null; type_client: string; total_achats: number }[];
   derniers:       BoutiqueClient[];
 }
 
@@ -4147,65 +4147,77 @@ export async function deleteBoutiqueClient(id: number): Promise<void> {
 }
 
 export async function getBoutiqueClientsStats(): Promise<BoutiqueClientStats> {
+  await ensureBoutiqueClientsTable();
+  await ensureFacturePaiementsTable();
+
   const [[kpis], [segments], [acquisitions], [topDebiteurs], [topDepensiers], [derniers]] =
     await Promise.all([
-      // KPIs
-      db.query<mysql.RowDataPacket[]>(
-        `SELECT
-           COUNT(*) AS total,
-           SUM(solde > 0) AS en_avance,
-           SUM(solde < 0) AS debiteurs,
-           ROUND(AVG(solde), 2) AS solde_moyen
-         FROM boutique_clients`
-      ),
-      // Segment distribution
-      db.query<mysql.RowDataPacket[]>(
-        `SELECT type_client, COUNT(*) AS count
-         FROM boutique_clients
-         GROUP BY type_client`
-      ),
-      // New acquisitions last 6 months
-      db.query<mysql.RowDataPacket[]>(
-        `SELECT DATE_FORMAT(created_at, '%b') AS mois,
-                COUNT(*) AS count
-         FROM boutique_clients
-         WHERE created_at >= DATE_SUB(NOW(), INTERVAL 6 MONTH)
-         GROUP BY YEAR(created_at), MONTH(created_at), mois
-         ORDER BY YEAR(created_at), MONTH(created_at)`
-      ),
-      // Top debiteurs (solde le plus négatif)
-      db.query<mysql.RowDataPacket[]>(
-        `SELECT id, nom, telephone, type_client, solde
-         FROM boutique_clients
-         WHERE solde < 0
-         ORDER BY solde ASC
-         LIMIT 5`
-      ),
-      // Top dépensiers (solde le plus positif = en avance = ont payé le plus)
-      db.query<mysql.RowDataPacket[]>(
-        `SELECT id, nom, telephone, type_client, solde AS total_achats
-         FROM boutique_clients
-         WHERE solde > 0
-         ORDER BY solde DESC
-         LIMIT 5`
-      ),
-      // Derniers clients ajoutés
-      db.query<mysql.RowDataPacket[]>(
-        `SELECT * FROM boutique_clients ORDER BY created_at DESC LIMIT 8`
-      ),
+      db.query<mysql.RowDataPacket[]>(`SELECT COUNT(*) AS total,
+        SUM(solde > 0) AS en_avance, SUM(solde < 0) AS debiteurs,
+        ROUND(AVG(solde), 2) AS solde_moyen FROM boutique_clients`),
+      db.query<mysql.RowDataPacket[]>(`SELECT type_client, COUNT(*) AS count
+        FROM boutique_clients GROUP BY type_client`),
+      db.query<mysql.RowDataPacket[]>(`SELECT DATE_FORMAT(created_at, '%b') AS mois,
+        COUNT(*) AS count FROM boutique_clients
+        WHERE created_at >= DATE_SUB(NOW(), INTERVAL 6 MONTH)
+        GROUP BY YEAR(created_at), MONTH(created_at), mois
+        ORDER BY YEAR(created_at), MONTH(created_at)`),
+      db.query<mysql.RowDataPacket[]>(`
+        SELECT bc.id, bc.nom, bc.telephone, bc.type_client,
+          -ROUND(GREATEST(0, COALESCE(bc.solde, 0) * -1) + COALESCE(SUM(GREATEST(0,
+            f.total - CASE
+              WHEN f.statut_paiement IN ('paye_total', 'paye') OR f.statut = 'paye' THEN f.total
+              ELSE COALESCE(
+                NULLIF((SELECT SUM(fp.montant) FROM facture_paiements fp WHERE fp.facture_id = f.id), 0),
+                CASE WHEN f.statut_paiement = 'acompte' THEN COALESCE(f.montant_acompte, 0) ELSE 0 END
+              )
+            END
+          )), 0), 2) AS solde
+        FROM boutique_clients bc
+        LEFT JOIN factures f ON (
+          f.statut <> 'annule'
+          AND ((bc.telephone IS NOT NULL AND bc.telephone <> '' AND f.client_tel = bc.telephone)
+            OR UPPER(TRIM(f.client_nom)) = UPPER(TRIM(bc.nom)))
+        )
+        GROUP BY bc.id, bc.nom, bc.telephone, bc.type_client, bc.solde
+        HAVING GREATEST(0, COALESCE(bc.solde, 0) * -1) + COALESCE(SUM(GREATEST(0,
+          f.total - CASE
+            WHEN f.statut_paiement IN ('paye_total', 'paye') OR f.statut = 'paye' THEN f.total
+            ELSE COALESCE(
+              NULLIF((SELECT SUM(fp.montant) FROM facture_paiements fp WHERE fp.facture_id = f.id), 0),
+              CASE WHEN f.statut_paiement = 'acompte' THEN COALESCE(f.montant_acompte, 0) ELSE 0 END
+            )
+          END
+        )), 0) > 0
+        ORDER BY solde ASC LIMIT 5
+      `),
+      db.query<mysql.RowDataPacket[]>(`
+        SELECT bc.id, bc.nom, bc.telephone, bc.type_client,
+          ROUND(SUM(f.total), 2) AS total_achats
+        FROM boutique_clients bc
+        JOIN factures f ON (
+          (bc.telephone IS NOT NULL AND bc.telephone <> '' AND f.client_tel = bc.telephone)
+          OR UPPER(TRIM(f.client_nom)) = UPPER(TRIM(bc.nom))
+        )
+        WHERE f.statut <> 'annule'
+        GROUP BY bc.id, bc.nom, bc.telephone, bc.type_client
+        HAVING SUM(f.total) > 0
+        ORDER BY total_achats DESC LIMIT 5
+      `),
+      db.query<mysql.RowDataPacket[]>(`SELECT * FROM boutique_clients ORDER BY created_at DESC LIMIT 8`),
     ]);
 
   const kpi = kpis[0] as mysql.RowDataPacket;
   return {
-    total:          Number(kpi?.total ?? 0),
-    en_avance:      Number(kpi?.en_avance ?? 0),
-    debiteurs:      Number(kpi?.debiteurs ?? 0),
-    solde_moyen:    Number(kpi?.solde_moyen ?? 0),
-    segments:       segments as { type_client: string; count: number }[],
-    acquisitions:   acquisitions as { mois: string; count: number }[],
-    top_debiteurs:  topDebiteurs as BoutiqueClient[],
-    top_depensiers: topDepensiers as { id: number; nom: number; telephone: string | null; type_client: string; total_achats: number }[],
-    derniers:       derniers as BoutiqueClient[],
+    total: Number(kpi?.total ?? 0),
+    en_avance: Number(kpi?.en_avance ?? 0),
+    debiteurs: Number(kpi?.debiteurs ?? 0),
+    solde_moyen: Number(kpi?.solde_moyen ?? 0),
+    segments: segments as { type_client: string; count: number }[],
+    acquisitions: acquisitions as { mois: string; count: number }[],
+    top_debiteurs: topDebiteurs as BoutiqueClient[],
+    top_depensiers: topDepensiers as { id: number; nom: string; telephone: string | null; type_client: string; total_achats: number }[],
+    derniers: derniers as BoutiqueClient[],
   };
 }
 

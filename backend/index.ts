@@ -210,6 +210,10 @@ app.use(adminEntrepotsRoutes);
 app.use(adminTombolaRoutes);
 app.use(adminBackupRoutes);
 
+app.get("/", (_req, res) => {
+  res.json({ status: "ok", service: "togolese-shop-backend" });
+});
+
 app.listen(PORT, async () => {
   console.log(`[backend] Serveur démarré sur le port ${PORT}`);
   try {
