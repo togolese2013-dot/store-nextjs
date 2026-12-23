@@ -9,7 +9,7 @@ import {
   FolderOpen, Image, ShoppingCart,
   TrendingUp, Archive, FilePlus, DollarSign,
   Truck, Building2, PieChart, FileText, BarChart2,
-  Gift, Mail, UserCheck, ShieldCheck, Activity, Share2, Megaphone, Warehouse, PackageSearch, Ticket, CheckCircle2,
+  Gift, Mail, UserCheck, ShieldCheck, Activity, Share2, Megaphone, Warehouse, PackageSearch, Ticket, CheckCircle2, HandCoins,
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import type { AdminPermissions, ModuleKey } from "@/lib/admin-permissions";
@@ -47,6 +47,7 @@ const MODULES: Record<string, {
     dot:    "bg-amber-300",
     items: [
       { label: "Ventes",         href: "/admin/ventes",                icon: TrendingUp },
+      { label: "Créances",       href: "/admin/creances",              icon: HandCoins },
       // PAUSE LIVRAISON — { label: "Livraisons", href: "/admin/livraisons", icon: Truck },
       { label: "Stock boutique", href: "/admin/stock-boutique",        icon: Archive },
       { label: "Proforma",       href: "/admin/proforma",              icon: FilePlus },
@@ -124,6 +125,7 @@ const ROUTE_TO_MODULE: [string, string][] = [
   ["/admin/livraisons",            "boutique"],
   ["/admin/stock-boutique",        "boutique"],
   ["/admin/ventes",                "boutique"],
+  ["/admin/creances",              "boutique"],
   ["/admin/factures",              "boutique"],
   ["/admin/proforma",              "boutique"],
   ["/admin/finance",               "boutique"],

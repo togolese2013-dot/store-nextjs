@@ -2,8 +2,8 @@ import { getSetting } from "@/lib/admin-db";
 
 const WA_API = "https://graph.facebook.com/v19.0";
 
-function cleanPhone(num: string): string {
-  const digits = num.replace(/[\s+\-()]/g, "");
+export function cleanPhone(num: string): string {
+  const digits = num.replace(/[\s+\-()]/g, "").replace(/^00/, "");
   // Local Togo numbers are 8 digits without the 228 country code — Meta rejects those as-is.
   if (/^\d{8}$/.test(digits)) return `228${digits}`;
   return digits;
@@ -17,7 +17,7 @@ export async function sendWaTemplate({
   templateName: string;
   languageCode?: string;
   bodyParams:   string[];
-}): Promise<{ success: boolean; error?: string }> {
+}): Promise<{ success: boolean; messageId?: string; error?: string }> {
   try {
     const phoneId = await getSetting("wa_phone_number_id");
     const token   = await getSetting("wa_access_token");
@@ -53,7 +53,8 @@ export async function sendWaTemplate({
       const err = await res.json().catch(() => ({}));
       return { success: false, error: (err as any)?.error?.message ?? `HTTP ${res.status}` };
     }
-    return { success: true };
+    const data = await res.json().catch(() => ({})) as { messages?: { id?: string }[] };
+    return { success: true, messageId: data.messages?.[0]?.id };
   } catch (e) {
     return { success: false, error: e instanceof Error ? e.message : "Erreur inconnue" };
   }

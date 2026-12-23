@@ -1,6 +1,6 @@
 import { getAdminSession } from "@/lib/auth";
 import { redirect, notFound } from "next/navigation";
-import { getBoutiqueClientById, getClientFacturesByNom } from "@/lib/admin-db";
+import { getBoutiqueClientById, getBoutiqueClientFactures } from "@/lib/admin-db";
 import ClientDetailPage from "@/components/admin/ClientDetailPage";
 
 interface Props {
@@ -15,7 +15,7 @@ export default async function BoutiqueClientDetailPage({ params }: Props) {
   const client = await getBoutiqueClientById(Number(id));
   if (!client) notFound();
 
-  const factures = await getClientFacturesByNom(client.nom, client.telephone);
+  const factures = await getBoutiqueClientFactures(client);
 
   return <ClientDetailPage client={client} factures={factures} />;
 }

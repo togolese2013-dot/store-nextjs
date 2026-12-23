@@ -1417,12 +1417,7 @@ export async function ensureOrderVente(
     await db.execute("UPDATE orders SET vente_facture_id = ? WHERE id = ?", [factureId, orderId]);
 
     if (order.nom && order.telephone) {
-      await db.execute(
-        `INSERT INTO boutique_clients (nom, telephone, type_client)
-         SELECT ?, ?, 'particulier' FROM DUAL
-         WHERE NOT EXISTS (SELECT 1 FROM boutique_clients WHERE telephone = ?)`,
-        [String(order.nom).trim(), String(order.telephone).trim(), String(order.telephone).trim()]
-      ).catch(() => {});
+      await syncBoutiqueClient(String(order.nom), String(order.telephone)).catch(() => {});
     }
   }
 
@@ -2367,6 +2362,7 @@ export interface Facture {
   mode_paiement:     string | null;
   statut_paiement:   string | null;
   montant_acompte:   number | null;
+  date_echeance?:    string | null;
   statut:            "brouillon" | "valide" | "paye" | "annule";
   note:              string | null;
   source:            string | null;
@@ -2403,7 +2399,7 @@ export async function listFactures(opts: { limit?: number; offset?: number; sear
   return { items: rows as Facture[], total: Number(cnt[0]?.cnt ?? 0) };
 }
 
-async function ensureFacturePaiementsTable() {
+export async function ensureFacturePaiementsTable() {
   return runOnce("facture_paiements", () => db.execute(`
     CREATE TABLE IF NOT EXISTS facture_paiements (
       id            INT AUTO_INCREMENT PRIMARY KEY,
@@ -2484,18 +2480,19 @@ export async function getFactureById(id: number): Promise<Facture | null> {
   return facture;
 }
 
-export async function getClientFacturesByNom(nom: string, tel?: string | null): Promise<Facture[]> {
-  const conditions = ["(f.client_nom = ? OR f.client_nom LIKE ?)"];
-  const params: (string | number | null)[] = [nom, `%${nom}%`];
-  if (tel) { conditions.push("f.client_tel = ?"); params.push(tel); }
+// Purchase history of a boutique client: invoices carrying the client's phone number, plus
+// those attributed to the client by the balance rule (see FACTURE_CLIENT_JOINS_SQL).
+export async function getBoutiqueClientFactures(client: Pick<BoutiqueClient, "id" | "telephone">): Promise<Facture[]> {
+  const key = phoneKey(client.telephone);
   const [rows] = await db.query<mysql.RowDataPacket[]>(
     `SELECT f.*, CASE WHEN f.source = 'site_order' AND f.admin_id IS NULL THEN 'Site web' ELSE COALESCE(au.nom, util.nom) END AS vendeur
      FROM factures f
      LEFT JOIN admin_users au ON au.id = f.admin_id
      LEFT JOIN utilisateurs util ON util.id = f.admin_id
-     WHERE f.client_nom = ?
+     ${FACTURE_CLIENT_JOINS_SQL}
+     WHERE ${FACTURE_CLIENT_ID_SQL} = ? OR (? <> '' AND ${F_PHONE_SQL} = ?)
      ORDER BY f.created_at DESC LIMIT 50`,
-    [nom]
+    [client.id, key.length === 8 ? key : "", key]
   );
   return rows as Facture[];
 }
@@ -2522,12 +2519,7 @@ export async function createFacture(data: {
   );
   // Sync to boutique_clients if client has a name and phone
   if (data.client_nom?.trim() && data.client_tel?.trim()) {
-    await db.execute(
-      `INSERT INTO boutique_clients (nom, telephone, email, type_client)
-       SELECT ?, ?, ?, 'particulier' FROM DUAL
-       WHERE NOT EXISTS (SELECT 1 FROM boutique_clients WHERE telephone = ?)`,
-      [data.client_nom.trim(), data.client_tel.trim(), data.client_email ?? null, data.client_tel.trim()]
-    ).catch(() => {});
+    await syncBoutiqueClient(data.client_nom, data.client_tel, data.client_email).catch(() => {});
   }
   return result.insertId;
 }
@@ -2542,6 +2534,7 @@ export async function createVenteWithStock(data: {
   mode_paiement?:     string;
   statut_paiement?:   string;
   montant_acompte?:   number;
+  date_echeance?:     string | null;
   sous_total:         number;
   remise?:            number;
   total:              number;
@@ -2587,9 +2580,9 @@ export async function createVenteWithStock(data: {
          (reference, client_nom, client_tel, items,
           sous_total, remise, total,
           avec_livraison, adresse_livraison, contact_livraison, lien_localisation,
-          mode_paiement, statut_paiement, montant_acompte,
+          mode_paiement, statut_paiement, montant_acompte, date_echeance,
           statut, note, admin_id)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         reference, data.client_nom, data.client_tel ?? null,
         JSON.stringify(data.items),
@@ -2597,6 +2590,7 @@ export async function createVenteWithStock(data: {
         data.avec_livraison ? 1 : 0,
         data.adresse_livraison ?? null, data.contact_livraison ?? null, data.lien_localisation ?? null,
         data.mode_paiement ?? null, data.statut_paiement ?? null, data.montant_acompte ?? null,
+        data.date_echeance ?? null,
         "valide", data.note ?? null, data.admin_id ?? null,
       ]
     );
@@ -2654,12 +2648,7 @@ export async function createVenteWithStock(data: {
 
     // Sync client to boutique_clients after successful sale
     if (data.client_nom?.trim() && data.client_tel?.trim()) {
-      await db.execute(
-        `INSERT INTO boutique_clients (nom, telephone, type_client)
-         SELECT ?, ?, 'particulier' FROM DUAL
-         WHERE NOT EXISTS (SELECT 1 FROM boutique_clients WHERE telephone = ?)`,
-        [data.client_nom.trim(), data.client_tel.trim(), data.client_tel.trim()]
-      ).catch(() => {});
+      await syncBoutiqueClient(data.client_nom, data.client_tel).catch(() => {});
     }
 
     // Insert payment history entry for initial payment
@@ -3112,7 +3101,7 @@ export async function listFinanceEntries(opts: {
 
 // Cached column check for finance_entries
 let _finCols: { mode_paiement: boolean; admin_id: boolean; compte_destination: boolean; admin_nom: boolean } | null = null;
-async function financeEntrieCols() {
+export async function financeEntrieCols() {
   if (_finCols) return _finCols;
   const [rows] = await db.execute<mysql.RowDataPacket[]>(
     `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
@@ -3227,9 +3216,12 @@ export async function getFinanceStats(): Promise<FinanceStats> {
   };
 }
 
+let _lastFinanceRef = 0;
 function genFinanceRef(type: string) {
+  // References are unique in DB: two entries created in the same millisecond must differ
+  _lastFinanceRef = Math.max(Date.now(), _lastFinanceRef + 1);
   const prefix = type === "depense" ? "DEP" : type === "caisse" ? "CAI" : type === "transfert" ? "TRF" : "ENT";
-  return `${prefix}-${Date.now()}`;
+  return `${prefix}-${_lastFinanceRef}`;
 }
 
 export async function createFinanceEntry(data: {
@@ -3242,7 +3234,7 @@ export async function createFinanceEntry(data: {
   date_entree:         string;
   admin_id?:           number;
   admin_nom?:          string;
-}): Promise<number> {
+}, executor: Pick<mysql.Connection, "execute"> = db): Promise<number> {
   const cols      = await financeEntrieCols();
   const reference = genFinanceRef(data.type);
 
@@ -3257,7 +3249,7 @@ export async function createFinanceEntry(data: {
   if (cols.admin_id)           { colNames.push("admin_id");           colVals.push(data.admin_id  ?? null); }
   if (cols.admin_nom)          { colNames.push("admin_nom");          colVals.push(data.admin_nom ?? null); }
 
-  const [result] = await db.execute<mysql.ResultSetHeader>(
+  const [result] = await executor.execute<mysql.ResultSetHeader>(
     `INSERT INTO finance_entries (${colNames.join(", ")}) VALUES (${colNames.map(() => "?").join(", ")})`,
     colVals
   );
@@ -4009,10 +4001,52 @@ export interface BoutiqueClient {
 const BC_PHONE_SQL = "RIGHT(REGEXP_REPLACE(COALESCE(bc.telephone, ''), '[^0-9]', ''), 8)";
 const F_PHONE_SQL  = "RIGHT(REGEXP_REPLACE(COALESCE(f.client_tel, ''), '[^0-9]', ''), 8)";
 
+// JS counterpart of BC_PHONE_SQL / F_PHONE_SQL.
+export function phoneKey(telephone: string | null | undefined): string {
+  return (telephone ?? "").replace(/[^0-9]/g, "").slice(-8);
+}
+
+// Id of a client already using this phone number, whatever its formatting.
+export async function findBoutiqueClientIdByPhone(telephone: string): Promise<number | null> {
+  const key = phoneKey(telephone);
+  const [rows] = await db.execute<mysql.RowDataPacket[]>(
+    key
+      ? `SELECT bc.id FROM boutique_clients bc WHERE ${BC_PHONE_SQL} = ? ORDER BY bc.id LIMIT 1`
+      : "SELECT bc.id FROM boutique_clients bc WHERE bc.telephone = ? ORDER BY bc.id LIMIT 1",
+    [key || telephone.trim()]
+  );
+  return rows[0] ? Number(rows[0].id) : null;
+}
+
+export function isSamePhone(a: string | null | undefined, b: string | null | undefined): boolean {
+  return phoneKey(a) === phoneKey(b) && (phoneKey(a) !== "" || (a ?? "").trim() === (b ?? "").trim());
+}
+
+// Adds the buyer to boutique_clients unless a client already uses this phone number.
+async function syncBoutiqueClient(nom: string, telephone: string, email?: string | null): Promise<void> {
+  if (await findBoutiqueClientIdByPhone(telephone)) return;
+  await db.execute(
+    "INSERT INTO boutique_clients (nom, telephone, email, type_client) VALUES (?, ?, ?, 'particulier')",
+    [nom.trim(), telephone.trim(), email ?? null]
+  );
+}
+
 // Per boutique client: total purchases and amount still due on non-cancelled invoices.
 // Each invoice is attributed to exactly one client so duplicates never double-count:
 // phone match first (lowest id when several cards share the number), otherwise a name
 // match only when that name is unique. Ambiguous invoices are left unattributed.
+// Lookups are pre-aggregated once and hash-joined instead of being re-run per invoice.
+const FACTURE_CLIENT_JOINS_SQL = `
+    LEFT JOIN (
+      SELECT ${BC_PHONE_SQL} AS tel8, MIN(bc.id) AS id
+      FROM boutique_clients bc GROUP BY tel8 HAVING LENGTH(tel8) = 8
+    ) by_phone ON by_phone.tel8 = ${F_PHONE_SQL}
+    LEFT JOIN (
+      SELECT UPPER(TRIM(bc.nom)) AS nom_key, MIN(bc.id) AS id
+      FROM boutique_clients bc GROUP BY nom_key HAVING COUNT(*) = 1
+    ) by_name ON by_name.nom_key = UPPER(TRIM(f.client_nom))`;
+const FACTURE_CLIENT_ID_SQL = "COALESCE(by_phone.id, by_name.id)";
+
 const CLIENT_FACTURES_SQL = `
   SELECT a.client_id, SUM(a.total) AS total_achats, SUM(a.reste) AS reste_du
   FROM (
@@ -4024,17 +4058,12 @@ const CLIENT_FACTURES_SQL = `
           CASE WHEN f.statut_paiement = 'acompte' THEN COALESCE(f.montant_acompte, 0) ELSE 0 END
         )
       END) AS reste,
-      COALESCE(
-        (SELECT MIN(bc.id) FROM boutique_clients bc
-          WHERE LENGTH(${F_PHONE_SQL}) = 8 AND ${BC_PHONE_SQL} = ${F_PHONE_SQL}),
-        (SELECT MIN(bc.id) FROM boutique_clients bc
-          WHERE UPPER(TRIM(bc.nom)) = UPPER(TRIM(f.client_nom))
-          HAVING COUNT(*) = 1)
-      ) AS client_id
+      ${FACTURE_CLIENT_ID_SQL} AS client_id
     FROM factures f
     LEFT JOIN (
       SELECT facture_id, SUM(montant) AS paye FROM facture_paiements GROUP BY facture_id
     ) fp ON fp.facture_id = f.id
+    ${FACTURE_CLIENT_JOINS_SQL}
     WHERE f.statut <> 'annule'
   ) a
   WHERE a.client_id IS NOT NULL

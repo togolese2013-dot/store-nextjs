@@ -26,6 +26,10 @@ export default function WhatsAppAPISettingsForm({ settings }: { settings: Record
   const [venteTemplateFull,     setVenteTemplateFull]     = useState(settings.wa_boutique_vente_template_full    ?? "");
   const [venteTemplateAcompte,  setVenteTemplateAcompte]  = useState(settings.wa_boutique_vente_template_acompte ?? "");
 
+  // Relances des créances boutique
+  const [relanceRappel, setRelanceRappel] = useState(settings.wa_relance_template_rappel ?? "");
+  const [relanceRetard, setRelanceRetard] = useState(settings.wa_relance_template_retard ?? "");
+
   // Confirmation livraison commandes site
   const [deliveryEnabled,  setDeliveryEnabled]  = useState(settings.wa_delivery_template_enabled === "1");
   const [deliveryTemplate, setDeliveryTemplate] = useState(settings.wa_delivery_template ?? "");
@@ -58,6 +62,8 @@ export default function WhatsAppAPISettingsForm({ settings }: { settings: Record
         wa_boutique_vente_enabled:          venteEnabled ? "1" : "0",
         wa_boutique_vente_template_full:    venteTemplateFull,
         wa_boutique_vente_template_acompte: venteTemplateAcompte,
+        wa_relance_template_rappel: relanceRappel.trim(),
+        wa_relance_template_retard: relanceRetard.trim(),
         wa_delivery_template_enabled: deliveryEnabled ? "1" : "0",
         wa_delivery_template:         deliveryTemplate,
       }),
@@ -281,6 +287,33 @@ export default function WhatsAppAPISettingsForm({ settings }: { settings: Record
               </div>
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Relances des créances */}
+      <div className="bg-white rounded-2xl border border-slate-100 p-6 space-y-5">
+        <h2 className="font-display font-700 text-slate-900 border-b border-slate-100 pb-3">
+          Relances des créances
+        </h2>
+        <p className="text-xs text-slate-500">
+          Laissez vide tant que Meta n&apos;a pas approuvé le modèle : la relance s&apos;ouvrira dans votre WhatsApp, prête à envoyer.
+        </p>
+        <div>
+          <label htmlFor="relance-rappel" className={labelCls}>Template — Rappel avant échéance</label>
+          <input id="relance-rappel" type="text" value={relanceRappel} onChange={e => setRelanceRappel(e.target.value)}
+            placeholder="ex : rappel_echeance" className={inputCls} />
+        </div>
+        <div>
+          <label htmlFor="relance-retard" className={labelCls}>Template — Retard de paiement</label>
+          <input id="relance-retard" type="text" value={relanceRetard} onChange={e => setRelanceRetard(e.target.value)}
+            placeholder="ex : relance_retard" className={inputCls} />
+        </div>
+        <div className="bg-slate-50 rounded-xl p-3 text-xs text-slate-500 space-y-1 font-mono">
+          <p className="font-sans font-semibold text-slate-600 mb-1.5">Variables des deux modèles :</p>
+          <p><span className="text-emerald-600">{"{{1}}"}</span> → Nom du client</p>
+          <p><span className="text-emerald-600">{"{{2}}"}</span> → Montant dû</p>
+          <p><span className="text-emerald-600">{"{{3}}"}</span> → Date(s) d&apos;échéance</p>
+          <p><span className="text-emerald-600">{"{{4}}"}</span> → Référence(s) facture</p>
         </div>
       </div>
 

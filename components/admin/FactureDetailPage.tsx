@@ -45,12 +45,6 @@ function formatDateShort(d: string) {
   return new Date(d).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
 }
 
-function addDays(d: string, days: number) {
-  const date = new Date(d);
-  date.setDate(date.getDate() + days);
-  return date.toISOString();
-}
-
 function modeLabel(value: string | null) {
   return MODES_PAIEMENT.find(m => m.value === value)?.label ?? value ?? "—";
 }
@@ -92,7 +86,8 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
   const isPaidFull  = facture.statut_paiement === "paye_total" || facture.statut_paiement === "paye";
   const montantPaye = isPaidFull
     ? baseAmount
-    : Number(facture.montant_acompte ?? 0);
+    // Same rule as the server: recorded payments first, else the deposit of older invoices
+    : (!isSiteOrder && paiements.reduce((sum, p) => sum + Number(p.montant), 0)) || Number(facture.montant_acompte ?? 0);
   const resteAPayer = Math.max(0, baseAmount - montantPaye);
   const pct = baseAmount > 0 ? Math.round((montantPaye / baseAmount) * 100) : 0;
 
@@ -116,7 +111,31 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
       setPayModal(m => m ? { ...m, error: "Montant invalide." } : m);
       return;
     }
+    if (!isSiteOrder && amount > resteAPayer) {
+      setPayModal(m => m ? { ...m, error: `Montant supérieur au reste à payer (${formatPrice(resteAPayer)}).` } : m);
+      return;
+    }
     setPayModal(m => m ? { ...m, saving: true, error: "" } : m);
+
+    // Boutique invoices: the server computes the balance and saves everything in one transaction
+    if (!isSiteOrder) {
+      try {
+        const res  = await fetch(`/api/admin/creances/${facture.id}/paiement`, {
+          method:  "POST",
+          headers: { "Content-Type": "application/json" },
+          body:    JSON.stringify({ montant: amount, mode_paiement: payModal.mode, reste_attendu: resteAPayer }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setPayModal(m => m ? { ...m, saving: false, error: data.error ?? "Erreur serveur" } : m);
+          return;
+        }
+        window.location.reload();
+      } catch {
+        setPayModal(m => m ? { ...m, saving: false, error: "Erreur réseau, réessayez." } : m);
+      }
+      return;
+    }
 
     const newTotal   = montantPaye + amount;
     const nowPaidFull = newTotal >= Number(facture.total);
@@ -410,12 +429,14 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
                   <span className="text-slate-500">Date création</span>
                   <span className="font-semibold text-slate-900">{formatDate(facture.created_at)}</span>
                 </div>
-                <div className="flex justify-between pt-2.5">
-                  <span className="text-slate-500">Date échéance</span>
-                  <span className="font-semibold text-slate-900">
-                    {formatDateShort(addDays(facture.created_at, 30))}
-                  </span>
-                </div>
+                {!isPaidFull && (
+                  <div className="flex justify-between pt-2.5">
+                    <span className="text-slate-500">Date échéance</span>
+                    <span className="font-semibold text-slate-900">
+                      {facture.date_echeance ? formatDateShort(facture.date_echeance) : "Non définie"}
+                    </span>
+                  </div>
+                )}
                 {facture.mode_paiement && (
                   <div className="flex justify-between pt-2.5">
                     <span className="text-slate-500">Mode de paiement</span>

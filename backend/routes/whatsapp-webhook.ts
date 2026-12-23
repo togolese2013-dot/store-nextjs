@@ -1,6 +1,7 @@
 import express from "express";
 import { db } from "@/lib/db";
 import { getSetting } from "@/lib/admin-db";
+import { updateRelanceStatut } from "@/lib/creances";
 import { emitAdminEvent } from "../lib/admin-events";
 
 const router = express.Router();
@@ -58,6 +59,8 @@ router.post("/api/webhooks/whatsapp", async (req, res) => {
     if (value?.statuses?.length) {
       for (const s of value.statuses as Record<string, unknown>[]) {
         console.log("[WA][status]", JSON.stringify(s));
+        const error = (s.errors as { title?: string }[] | undefined)?.[0]?.title ?? null;
+        if (await updateRelanceStatut(String(s.id ?? ""), String(s.status ?? ""), error)) emitAdminEvent("creance");
       }
     }
 

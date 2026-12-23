@@ -3,9 +3,9 @@ import { getSession } from "../../lib/auth";
 import {
   listBoutiqueClients, countBoutiqueClients, createBoutiqueClient,
   getBoutiqueClientsStats, updateBoutiqueClient, deleteBoutiqueClient,
-  getBoutiqueClientById, getClientFacturesByNom,
+  getBoutiqueClientById, getBoutiqueClientFactures,
+  findBoutiqueClientIdByPhone, isSamePhone,
 } from "@/lib/admin-db";
-import { db } from "@/lib/db";
 
 const router = express.Router();
 
@@ -50,7 +50,7 @@ router.get("/api/admin/boutique-clients/:id", async (req, res) => {
   try {
     const client = await getBoutiqueClientById(Number(req.params.id));
     if (!client) return res.status(404).json({ error: "Client introuvable." });
-    const factures = await getClientFacturesByNom(client.nom, client.telephone);
+    const factures = await getBoutiqueClientFactures(client);
     res.json({ client, factures });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
@@ -62,8 +62,7 @@ router.post("/api/admin/boutique-clients", async (req, res) => {
   if (!session) return res.status(401).json({ error: "Non autorisé." });
   if (!req.body.nom?.trim()) return res.status(400).json({ error: "Nom requis." });
   if (!req.body.telephone?.trim()) return res.status(400).json({ error: "Téléphone requis." });
-  const [[existing]] = await db.execute<any[]>("SELECT id FROM boutique_clients WHERE telephone = ? LIMIT 1", [req.body.telephone.trim()]);
-  if (existing) return res.status(400).json({ error: "Un client avec ce numéro existe déjà." });
+  if (await findBoutiqueClientIdByPhone(req.body.telephone)) return res.status(400).json({ error: "Un client avec ce numéro existe déjà." });
   const id = await createBoutiqueClient(req.body);
   res.json({ success: true, id });
 });
@@ -72,11 +71,12 @@ router.patch("/api/admin/boutique-clients/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé." });
   if (req.body.telephone?.trim()) {
-    const [[existing]] = await db.execute<any[]>(
-      "SELECT id FROM boutique_clients WHERE telephone = ? AND id != ? LIMIT 1",
-      [req.body.telephone.trim(), Number(req.params.id)]
-    );
-    if (existing) return res.status(400).json({ error: "Un client avec ce numéro existe déjà." });
+    const client = await getBoutiqueClientById(Number(req.params.id));
+    if (!client) return res.status(404).json({ error: "Client introuvable." });
+    // Only check a number that actually changes, so remaining duplicates stay editable.
+    if (!isSamePhone(client.telephone, req.body.telephone) && await findBoutiqueClientIdByPhone(req.body.telephone)) {
+      return res.status(400).json({ error: "Un client avec ce numéro existe déjà." });
+    }
   }
   await updateBoutiqueClient(Number(req.params.id), req.body);
   res.json({ success: true });

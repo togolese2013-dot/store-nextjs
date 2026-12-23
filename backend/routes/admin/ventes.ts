@@ -10,6 +10,7 @@ import {
   getFinanceStats, getStockBoutiqueStats,
   backfillEntrepotBoutiqueFinance,
 } from "@/lib/admin-db";
+import { CreanceError, ensureCreancesSchema, parseEcheance } from "@/lib/creances";
 
 const router = express.Router();
 
@@ -58,7 +59,11 @@ router.post("/api/admin/ventes/factures", async (req, res) => {
     if (!body.client_nom || !body.items?.length) {
       return res.status(400).json({ error: "client_nom et items sont requis." });
     }
-    const { id, reference } = await createVenteWithStock({ ...body, admin_id: session.id });
+    // Credit sales need a due date, so that they can be followed up in "Créances"
+    const isCredit      = ["acompte", "non_paye"].includes(body.statut_paiement);
+    const date_echeance = isCredit ? parseEcheance(body.date_echeance) : null;
+    await ensureCreancesSchema();
+    const { id, reference } = await createVenteWithStock({ ...body, date_echeance, admin_id: session.id });
     emitAdminEvent("vente");
     if (body.client_tel) {
       const rawItems = typeof body.items === "string" ? JSON.parse(body.items) : body.items ?? [];
@@ -78,6 +83,7 @@ router.post("/api/admin/ventes/factures", async (req, res) => {
     }
     res.json({ ok: true, id });
   } catch (err) {
+    if (err instanceof CreanceError) return res.status(err.status).json({ error: err.message });
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });

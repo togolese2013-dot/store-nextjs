@@ -15,6 +15,7 @@ import type { Facture, Livraison, BoutiqueStockItem } from "@/lib/admin-db";
 import { formatPrice } from "@/lib/utils";
 import BoutiqueDocPrint from "@/components/admin/BoutiqueDocPrint";
 import { useAdminSSE } from "@/components/admin/useAdminSSE";
+import EcheancePicker, { dateInDays } from "@/components/admin/EcheancePicker";
 
 /* ─── Types ─── */
 
@@ -61,6 +62,7 @@ interface NewVenteModal {
   modePaiement:     string;
   statutPaiement:   string;
   montantAcompte:   string;
+  dateEcheance:     string;
   remiseGlobale:    string;
   note:             string;
   saving:           boolean;
@@ -160,6 +162,7 @@ const emptyModal = (): NewVenteModal => ({
   modePaiement:     "especes",
   statutPaiement:   "paye_total",
   montantAcompte:   "",
+  dateEcheance:     dateInDays(15),
   remiseGlobale:    "",
   note:             "",
   saving:           false,
@@ -200,6 +203,23 @@ export default function VentesManager({
   const [showSuggestions,   setShowSuggestions]   = useState(false);
   const [isNewClient,       setIsNewClient]       = useState(false);
   const clientRef = useRef<HTMLDivElement>(null);
+
+  /* ── Dette du client choisi ── */
+  type Dette = { montant: number; factures: number; jours_retard: number; depuis: string | null };
+  const [dette, setDette] = useState<Dette | null>(null);
+  const clientTel = modal?.clientTel ?? "";
+  useEffect(() => {
+    setDette(null);
+    if (clientTel.replace(/\D/g, "").length < 8) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      fetch(`/api/admin/creances/client?tel=${encodeURIComponent(clientTel)}`, { signal: controller.signal })
+        .then(res => (res.ok ? res.json() : null))
+        .then((d: Dette | null) => { if (d && d.montant > 0) setDette(d); })
+        .catch(() => { /* the alert is informative: never block the sale */ });
+    }, 300);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [clientTel]);
 
   /* ── Panier (articles de la vente) ── */
   const [items,          setItems]          = useState<VenteItem[]>([]);
@@ -374,7 +394,6 @@ export default function VentesManager({
   async function submitVente() {
     if (!modal) return;
     if (submittingRef.current) return;
-    submittingRef.current = true;
     if (!modal.clientNom.trim()) {
       setModal(m => m ? { ...m, error: "Le nom du client est requis." } : m);
       return;
@@ -387,7 +406,13 @@ export default function VentesManager({
       setModal(m => m ? { ...m, error: "Saisissez le montant de l'acompte." } : m);
       return;
     }
+    const isCredit = modal.statutPaiement !== "paye_total";
+    if (isCredit && !modal.dateEcheance) {
+      setModal(m => m ? { ...m, error: "Choisissez une date d'échéance." } : m);
+      return;
+    }
 
+    submittingRef.current = true;
     setModal(m => m ? { ...m, saving: true, error: "" } : m);
 
     const payload = {
@@ -400,6 +425,7 @@ export default function VentesManager({
       mode_paiement:     modal.modePaiement,
       statut_paiement:   modal.statutPaiement,
       montant_acompte:   modal.statutPaiement === "acompte" ? Number(modal.montantAcompte) : undefined,
+      date_echeance:     isCredit ? modal.dateEcheance : undefined,
       sous_total:        sousTotal,
       remise:            remise > 0 ? remise : undefined,
       total:             totalVente,
@@ -1072,6 +1098,19 @@ export default function VentesManager({
                       </div>
                     )}
 
+                    {dette && (
+                      <div role="status" className="flex items-start gap-2 px-3 py-2.5 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <p>
+                          <span className="font-bold">Ce client doit déjà {formatPrice(dette.montant)}</span>
+                          {dette.factures > 1 && ` sur ${dette.factures} factures`}
+                          {dette.jours_retard > 0
+                            ? `, avec ${dette.jours_retard} j de retard.`
+                            : dette.depuis && `, depuis le ${dette.depuis.split("-").reverse().join("/")}.`}
+                        </p>
+                      </div>
+                    )}
+
                   </div>
                 </div>
 
@@ -1168,6 +1207,13 @@ export default function VentesManager({
                           <span className="font-bold">{formatPrice(resteAPayer)}</span>
                         </div>
                       )}
+                    </div>
+                  )}
+
+                  {modal.statutPaiement !== "paye_total" && (
+                    <div className="mt-3">
+                      <p className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Échéance du solde *</p>
+                      <EcheancePicker value={modal.dateEcheance} onChange={date => setModal(m => m ? { ...m, dateEcheance: date } : m)} />
                     </div>
                   )}
                 </div>

@@ -17,6 +17,8 @@ import adminVariantsRoutes  from "./routes/admin/variants";
 import adminStockRoutes     from "./routes/admin/stock";
 import adminStockBoutiqueRoutes from "./routes/admin/stock-boutique";
 import adminVentesRoutes    from "./routes/admin/ventes";
+import adminCreancesRoutes  from "./routes/admin/creances";
+import { ensureCreancesSchema } from "@/lib/creances";
 import adminLivraisonsRoutes from "./routes/admin/livraisons";
 import adminFinanceRoutes   from "./routes/admin/finance";
 import adminClientsRoutes   from "./routes/admin/clients";
@@ -171,6 +173,7 @@ app.use(adminVariantsRoutes);
 app.use(adminStockRoutes);
 app.use(adminStockBoutiqueRoutes);
 app.use(adminVentesRoutes);
+app.use(adminCreancesRoutes);
 app.use(adminLivraisonsRoutes);
 app.use(adminFinanceRoutes);
 app.use(adminClientsRoutes);
@@ -288,6 +291,12 @@ try {
     console.log("[backend] entrepots table OK");
   } catch (e) {
     console.error("[backend] ensureEntrepotsTable failed:", e);
+  }
+  try {
+    await ensureCreancesSchema();
+    console.log("[backend] creances schema OK");
+  } catch (e) {
+    console.error("[backend] ensureCreancesSchema failed:", e);
   }
   recoverMixByYasEntries();
   startReviewNotifier();
