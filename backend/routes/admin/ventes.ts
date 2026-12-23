@@ -252,6 +252,7 @@ router.delete("/api/admin/ventes/factures/:id", async (req, res) => {
 router.get("/api/admin/ventes/devis", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé." });
+  if (!can(session, "proforma")) return res.status(403).json({ error: "Accès refusé." });
   try {
     const search = (req.query.q as string)      || undefined;
     const statut = (req.query.statut as string) || undefined;
@@ -267,6 +268,7 @@ router.get("/api/admin/ventes/devis", async (req, res) => {
 router.post("/api/admin/ventes/devis", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé." });
+  if (!can(session, "proforma")) return res.status(403).json({ error: "Accès refusé." });
   try {
     const body = req.body;
     if (!body.client_nom || !body.items?.length) {

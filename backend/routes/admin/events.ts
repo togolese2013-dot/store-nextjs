@@ -1,5 +1,5 @@
 import express from "express";
-import { getSession } from "../../lib/auth";
+import { getSession, sessionCan } from "../../lib/auth";
 import { adminEmitter } from "../../lib/admin-events";
 
 const router = express.Router();
@@ -23,7 +23,11 @@ router.get("/api/admin/sse", async (req, res) => {
   sseSetup(res);
   res.write(`data: ${JSON.stringify({ type: "connected" })}\n\n`);
 
+  // Incoming WhatsApp messages carry the customer's text
+  const canReadMessages = sessionCan(session, "boutique", "whatsapp");
+
   const handler = (event: Record<string, unknown>) => {
+    if (event.type === "message" && !canReadMessages) return;
     try { res.write(`data: ${JSON.stringify(event)}\n\n`); } catch { /* client gone */ }
   };
 

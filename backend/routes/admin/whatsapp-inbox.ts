@@ -1,6 +1,6 @@
 import express from "express";
 import mysql from "mysql2/promise";
-import { getSession } from "../../lib/auth";
+import { getSession, sessionCan } from "../../lib/auth";
 import { db } from "@/lib/db";
 import { getSetting } from "@/lib/admin-db";
 import { sendWaText, sendWaImage, sendWaAudio, uploadWaMedia } from "../../lib/whatsapp";
@@ -94,6 +94,7 @@ router.post("/api/admin/whatsapp/webhook", async (req, res) => {
 router.get("/api/admin/whatsapp/threads", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé" });
+  if (!sessionCan(session, "boutique", "whatsapp")) return res.status(403).json({ error: "Accès refusé" });
   try {
     const [rows] = await db.execute<mysql.RowDataPacket[]>(`
       SELECT
@@ -119,7 +120,8 @@ router.get("/api/admin/whatsapp/threads", async (req, res) => {
       ORDER BY last_at DESC
       LIMIT 200
     `);
-    res.json({ threads: rows });
+    // MySQL sends SUM() as text
+    res.json({ threads: rows.map(r => ({ ...r, unread: Number(r.unread ?? 0) })) });
   } catch (err) {
     console.error("[whatsapp/threads]", err);
     res.status(500).json({ error: "Erreur serveur" });
@@ -130,6 +132,7 @@ router.get("/api/admin/whatsapp/threads", async (req, res) => {
 router.get("/api/admin/whatsapp/threads/:phone", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé" });
+  if (!sessionCan(session, "boutique", "whatsapp")) return res.status(403).json({ error: "Accès refusé" });
   const { phone } = req.params;
   try {
     const [rows] = await db.execute<mysql.RowDataPacket[]>(
@@ -155,6 +158,7 @@ router.get("/api/admin/whatsapp/threads/:phone", async (req, res) => {
 router.get("/api/admin/whatsapp/media/:mediaId", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).end();
+  if (!sessionCan(session, "boutique", "whatsapp")) return res.status(403).end();
   try {
     const token = await getSetting("wa_access_token");
     if (!token) return res.status(503).end();
@@ -188,6 +192,7 @@ router.get("/api/admin/whatsapp/media/:mediaId", async (req, res) => {
 router.post("/api/admin/whatsapp/threads/:phone/send", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé" });
+  if (!sessionCan(session, "boutique", "whatsapp")) return res.status(403).json({ error: "Accès refusé" });
   const { phone } = req.params;
   const { body }  = req.body as { body?: string };
   if (!body?.trim()) return res.status(400).json({ error: "Message vide" });
@@ -208,6 +213,7 @@ router.post("/api/admin/whatsapp/threads/:phone/send", async (req, res) => {
 router.post("/api/admin/whatsapp/threads/:phone/send-image", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé" });
+  if (!sessionCan(session, "boutique", "whatsapp")) return res.status(403).json({ error: "Accès refusé" });
   const { phone } = req.params;
 
   // Raw buffer — client envoie Content-Type: image/*
@@ -239,6 +245,7 @@ router.post("/api/admin/whatsapp/threads/:phone/send-image", async (req, res) =>
 router.post("/api/admin/whatsapp/threads/:phone/send-audio", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé" });
+  if (!sessionCan(session, "boutique", "whatsapp")) return res.status(403).json({ error: "Accès refusé" });
   const { phone } = req.params;
 
   const chunks: Buffer[] = [];
@@ -268,6 +275,7 @@ router.post("/api/admin/whatsapp/threads/:phone/send-audio", async (req, res) =>
 router.delete("/api/admin/whatsapp/threads/:phone", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé" });
+  if (!sessionCan(session, "boutique", "whatsapp")) return res.status(403).json({ error: "Accès refusé" });
   const { phone } = req.params;
   try {
     await db.execute("DELETE FROM wa_messages WHERE telephone = ?", [phone]);

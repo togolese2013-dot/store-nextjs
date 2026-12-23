@@ -1,4 +1,6 @@
 import { getAdminSession } from "@/lib/auth";
+import { hasPageAccess } from "@/lib/admin-permissions";
+import AccessDenied from "@/components/admin/AccessDenied";
 import { redirect } from "next/navigation";
 import PageHeader from "@/components/admin/PageHeader";
 import Link from "next/link";
@@ -44,6 +46,10 @@ function timeAgo(iso: string): string {
 export default async function WhatsappConversationsPage() {
   const session = await getAdminSession();
   if (!session) redirect("/admin/login");
+  // These pages read Séréna directly, so the signed session is what protects them
+  if (!["super_admin", "admin"].includes(session.role) && !hasPageAccess(session.role, session.permissions, "crm", "serena")) {
+    return <AccessDenied title="Conversations Séréna" permission="Conversations Séréna" />;
+  }
 
   const conversations = await fetchConversations();
   const configured = !!(process.env.SERENA_API_URL && process.env.SERENA_API_KEY);

@@ -45,6 +45,7 @@ export const ADMIN_MODULES: Record<ModuleKey, ModuleDef> = {
       { id: "boutique-clients",      label: "Clients boutique" },
       { id: "boutique-segmentation", label: "Segmentation" },
       { id: "whatsapp",              label: "WhatsApp" },
+      { id: "whatsapp-campagne",     label: "Campagnes WhatsApp" },
       { id: "delete_vente",          label: "Supprimer une vente" },
       { id: "create_vente",          label: "Créer une vente" },
       { id: "edit_vente",            label: "Modifier une vente" },

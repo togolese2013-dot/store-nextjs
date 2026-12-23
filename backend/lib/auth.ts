@@ -1,6 +1,6 @@
 import { jwtVerify, SignJWT } from "jose";
 import type { Request, Response } from "express";
-import type { AdminPermissions } from "@/lib/admin-permissions";
+import { hasPageAccess, type AdminPermissions, type ModuleKey } from "@/lib/admin-permissions";
 import { getTokenVersion } from "@/lib/admin-db";
 
 export type { AdminPermissions };
@@ -79,6 +79,13 @@ export async function getSession(req: Request): Promise<AdminPayload | null> {
   }
 
   return payload;
+}
+
+export const isAdminRole = (session: AdminPayload) => ["super_admin", "admin"].includes(session.role);
+
+/** Admins may open everything, team members only what was ticked for them. */
+export function sessionCan(session: AdminPayload, module: ModuleKey, page: string): boolean {
+  return isAdminRole(session) || hasPageAccess(session.role, session.permissions, module, page);
 }
 
 export function setAuthCookie(res: Response, token: string) {

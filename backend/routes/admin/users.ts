@@ -19,9 +19,10 @@ async function requireSuperAdmin(req: express.Request, res: express.Response) {
   if (!session) { res.status(401).json({ error: "Non autorisé." }); return null; }
 
   if (session.role !== "super_admin") {
-    // JWT role may be stale — verify against DB
+    // JWT role may be stale — verify against DB. Team members ("staff") live in
+    // another table: their id says nothing about the admin with the same number.
     try {
-      const dbUser = await getAdminById(session.id);
+      const dbUser = session.role === "staff" ? null : await getAdminById(session.id);
       if (!dbUser || dbUser.role !== "super_admin") {
         res.status(403).json({ error: "Accès réservé au super admin." });
         return null;
@@ -81,7 +82,7 @@ router.patch("/api/admin/users/:id", async (req, res) => {
   if (!session) return res.status(401).json({ error: "Non autorisé." });
 
   const targetId = Number(req.params.id);
-  const isSelf   = session.id === targetId;
+  const isSelf   = session.role !== "staff" && session.id === targetId;
   const isSuperAdmin = session.role === "super_admin";
 
   if (!isSuperAdmin && !isSelf) return res.status(403).json({ error: "Accès refusé." });

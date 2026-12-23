@@ -1,4 +1,6 @@
 import { getAdminSession } from "@/lib/auth";
+import { hasPageAccess } from "@/lib/admin-permissions";
+import AccessDenied from "@/components/admin/AccessDenied";
 import { redirect, notFound } from "next/navigation";
 import PageHeader from "@/components/admin/PageHeader";
 import Link from "next/link";
@@ -38,6 +40,10 @@ export default async function ConversationPage({
 }) {
   const session = await getAdminSession();
   if (!session) redirect("/admin/login");
+  // These pages read Séréna directly, so the signed session is what protects them
+  if (!["super_admin", "admin"].includes(session.role) && !hasPageAccess(session.role, session.permissions, "crm", "serena")) {
+    return <AccessDenied title="Conversations Séréna" permission="Conversations Séréna" />;
+  }
 
   const { telefono } = await params;
   const decoded = decodeURIComponent(telefono);

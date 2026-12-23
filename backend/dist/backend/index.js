@@ -4738,6 +4738,18 @@ init_db();
 
 // lib/auth.ts
 var import_jose = require("jose");
+
+// ../lib/admin-permissions.ts
+function hasPageAccess(role, permissions, module2, pageId) {
+  if (role === "super_admin") return true;
+  if (!permissions) return false;
+  const perm = permissions[module2];
+  if (!perm) return false;
+  if (perm === "all") return true;
+  return perm.some((p) => pageId === p || pageId.startsWith(p + "/"));
+}
+
+// lib/auth.ts
 init_admin_db();
 var jwtSecret = process.env.JWT_SECRET;
 if (!jwtSecret) {
@@ -4785,6 +4797,10 @@ async function getSession(req) {
     return payload;
   }
   return payload;
+}
+var isAdminRole = (session) => ["super_admin", "admin"].includes(session.role);
+function sessionCan(session, module2, page) {
+  return isAdminRole(session) || hasPageAccess(session.role, session.permissions, module2, page);
 }
 function setAuthCookie(res, token) {
   const domain = cookieDomain();
@@ -5109,16 +5125,6 @@ var import_events = require("events");
 var adminEmitter = globalThis.__adminEmitter ?? (globalThis.__adminEmitter = new import_events.EventEmitter().setMaxListeners(200));
 function emitAdminEvent(type, payload) {
   adminEmitter.emit("admin", { type, ts: Date.now(), ...payload ?? {} });
-}
-
-// ../lib/admin-permissions.ts
-function hasPageAccess(role, permissions, module2, pageId) {
-  if (role === "super_admin") return true;
-  if (!permissions) return false;
-  const perm = permissions[module2];
-  if (!perm) return false;
-  if (perm === "all") return true;
-  return perm.some((p) => pageId === p || pageId.startsWith(p + "/"));
 }
 
 // routes/admin/products.ts
@@ -7359,6 +7365,7 @@ router6.delete("/api/admin/ventes/factures/:id", async (req, res) => {
 router6.get("/api/admin/ventes/devis", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+  if (!can(session, "proforma")) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
   try {
     const search = req.query.q || void 0;
     const statut = req.query.statut || void 0;
@@ -7373,6 +7380,7 @@ router6.get("/api/admin/ventes/devis", async (req, res) => {
 router6.post("/api/admin/ventes/devis", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+  if (!can(session, "proforma")) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
   try {
     const body = req.body;
     if (!body.client_nom || !body.items?.length) {
@@ -8510,7 +8518,9 @@ router19.get("/api/admin/sse", async (req, res) => {
   res.write(`data: ${JSON.stringify({ type: "connected" })}
 
 `);
+  const canReadMessages = sessionCan(session, "boutique", "whatsapp");
   const handler = (event) => {
+    if (event.type === "message" && !canReadMessages) return;
     try {
       res.write(`data: ${JSON.stringify(event)}
 
@@ -8563,7 +8573,7 @@ async function requireSuperAdmin(req, res) {
   }
   if (session.role !== "super_admin") {
     try {
-      const dbUser = await getAdminById(session.id);
+      const dbUser = session.role === "staff" ? null : await getAdminById(session.id);
       if (!dbUser || dbUser.role !== "super_admin") {
         res.status(403).json({ error: "Acc\xE8s r\xE9serv\xE9 au super admin." });
         return null;
@@ -8611,7 +8621,7 @@ router20.patch("/api/admin/users/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const targetId = Number(req.params.id);
-  const isSelf = session.id === targetId;
+  const isSelf = session.role !== "staff" && session.id === targetId;
   const isSuperAdmin = session.role === "super_admin";
   if (!isSuperAdmin && !isSelf) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
   try {
@@ -11574,6 +11584,7 @@ router34.post("/api/admin/whatsapp/webhook", async (req, res) => {
 router34.get("/api/admin/whatsapp/threads", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9" });
+  if (!sessionCan(session, "boutique", "whatsapp")) return res.status(403).json({ error: "Acc\xE8s refus\xE9" });
   try {
     const [rows] = await db.execute(`
       SELECT
@@ -11599,7 +11610,7 @@ router34.get("/api/admin/whatsapp/threads", async (req, res) => {
       ORDER BY last_at DESC
       LIMIT 200
     `);
-    res.json({ threads: rows });
+    res.json({ threads: rows.map((r) => ({ ...r, unread: Number(r.unread ?? 0) })) });
   } catch (err) {
     console.error("[whatsapp/threads]", err);
     res.status(500).json({ error: "Erreur serveur" });
@@ -11608,6 +11619,7 @@ router34.get("/api/admin/whatsapp/threads", async (req, res) => {
 router34.get("/api/admin/whatsapp/threads/:phone", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9" });
+  if (!sessionCan(session, "boutique", "whatsapp")) return res.status(403).json({ error: "Acc\xE8s refus\xE9" });
   const { phone } = req.params;
   try {
     const [rows] = await db.execute(
@@ -11632,6 +11644,7 @@ router34.get("/api/admin/whatsapp/threads/:phone", async (req, res) => {
 router34.get("/api/admin/whatsapp/media/:mediaId", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).end();
+  if (!sessionCan(session, "boutique", "whatsapp")) return res.status(403).end();
   try {
     const token = await getSetting("wa_access_token");
     if (!token) return res.status(503).end();
@@ -11658,6 +11671,7 @@ router34.get("/api/admin/whatsapp/media/:mediaId", async (req, res) => {
 router34.post("/api/admin/whatsapp/threads/:phone/send", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9" });
+  if (!sessionCan(session, "boutique", "whatsapp")) return res.status(403).json({ error: "Acc\xE8s refus\xE9" });
   const { phone } = req.params;
   const { body } = req.body;
   if (!body?.trim()) return res.status(400).json({ error: "Message vide" });
@@ -11675,6 +11689,7 @@ router34.post("/api/admin/whatsapp/threads/:phone/send", async (req, res) => {
 router34.post("/api/admin/whatsapp/threads/:phone/send-image", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9" });
+  if (!sessionCan(session, "boutique", "whatsapp")) return res.status(403).json({ error: "Acc\xE8s refus\xE9" });
   const { phone } = req.params;
   const chunks = [];
   req.on("data", (c) => chunks.push(c));
@@ -11699,6 +11714,7 @@ router34.post("/api/admin/whatsapp/threads/:phone/send-image", async (req, res) 
 router34.post("/api/admin/whatsapp/threads/:phone/send-audio", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9" });
+  if (!sessionCan(session, "boutique", "whatsapp")) return res.status(403).json({ error: "Acc\xE8s refus\xE9" });
   const { phone } = req.params;
   const chunks = [];
   req.on("data", (c) => chunks.push(c));
@@ -11722,6 +11738,7 @@ router34.post("/api/admin/whatsapp/threads/:phone/send-audio", async (req, res) 
 router34.delete("/api/admin/whatsapp/threads/:phone", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9" });
+  if (!sessionCan(session, "boutique", "whatsapp")) return res.status(403).json({ error: "Acc\xE8s refus\xE9" });
   const { phone } = req.params;
   try {
     await db.execute("DELETE FROM wa_messages WHERE telephone = ?", [phone]);
@@ -12586,6 +12603,7 @@ function formatTgPhone(num) {
 router41.get("/api/admin/whatsapp-campagne/test-credentials", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+  if (!isAdminRole(session)) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
   const { getSetting: getSetting2 } = await Promise.resolve().then(() => (init_admin_db(), admin_db_exports));
   const phoneId = await getSetting2("wa_phone_number_id");
   const token = await getSetting2("wa_access_token");
@@ -12594,11 +12612,12 @@ router41.get("/api/admin/whatsapp-campagne/test-credentials", async (req, res) =
     headers: { Authorization: `Bearer ${token}` }
   });
   const data = await r.json();
-  res.json({ status: r.status, phoneId, tokenPreview: token.slice(0, 20) + "...", data });
+  res.json({ status: r.status, phoneId, data });
 });
 router41.get("/api/admin/whatsapp-campagne/preview", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+  if (!sessionCan(session, "boutique", "whatsapp-campagne")) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
   const clientIds = req.query.ids ?? "";
   try {
     let count = 0;
@@ -12626,6 +12645,7 @@ router41.post("/api/admin/whatsapp-campagne/send", async (req, res) => {
   console.log("[campagne] POST /send received, body:", JSON.stringify(req.body).slice(0, 200));
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+  if (!sessionCan(session, "boutique", "whatsapp-campagne")) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
   const { message, client_ids, image_url } = req.body;
   if (!message?.trim()) return res.status(400).json({ error: "Message requis." });
   try {

@@ -1,5 +1,5 @@
 import express from "express";
-import { getSession } from "../../lib/auth";
+import { getSession, isAdminRole, sessionCan } from "../../lib/auth";
 import { db as pool } from "@/lib/db";
 import { sendWaText, sendWaImage, uploadWaMedia } from "../../lib/whatsapp";
 
@@ -17,6 +17,7 @@ function formatTgPhone(num: string): string {
 router.get("/api/admin/whatsapp-campagne/test-credentials", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé." });
+  if (!isAdminRole(session)) return res.status(403).json({ error: "Accès refusé." });
   const { getSetting } = await import("@/lib/admin-db");
   const phoneId = await getSetting("wa_phone_number_id");
   const token   = await getSetting("wa_access_token");
@@ -25,13 +26,14 @@ router.get("/api/admin/whatsapp-campagne/test-credentials", async (req, res) => 
     headers: { Authorization: `Bearer ${token}` },
   });
   const data = await r.json();
-  res.json({ status: r.status, phoneId, tokenPreview: token.slice(0, 20) + "...", data });
+  res.json({ status: r.status, phoneId, data });
 });
 
 // Preview — count recipients
 router.get("/api/admin/whatsapp-campagne/preview", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé." });
+  if (!sessionCan(session, "boutique", "whatsapp-campagne")) return res.status(403).json({ error: "Accès refusé." });
 
   const clientIds = (req.query.ids as string) ?? "";
 
@@ -63,6 +65,7 @@ router.post("/api/admin/whatsapp-campagne/send", async (req, res) => {
   console.log("[campagne] POST /send received, body:", JSON.stringify(req.body).slice(0, 200));
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé." });
+  if (!sessionCan(session, "boutique", "whatsapp-campagne")) return res.status(403).json({ error: "Accès refusé." });
 
   const { message, client_ids, image_url } = req.body as {
     message:     string;
