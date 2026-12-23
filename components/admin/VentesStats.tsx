@@ -45,17 +45,16 @@ export function Courbe({ values, className }: { values: number[]; className: str
 }
 
 /** Daily balances around a zero line: a day in deficit goes down. */
-export function Barres({ jours, values, title, format = formatPrice }: {
-  jours: { jour: string }[]; values: number[]; title: string; format?: Format;
-}) {
+function Barres({ jours }: { jours: VentesJour[] }) {
+  const values = jours.map(solde);
   const max = Math.max(...values, 0), min = Math.min(...values, 0);
   const range = max - min || 1;
   return (
     <div role="img" className="mt-4 flex-1 flex flex-col"
-      aria-label={`${title} : ${jours.map((j, i) => `${day(j.jour, "long")} ${format(values[i])}`).join(", ")}`}>
+      aria-label={`Solde des 7 derniers jours : ${jours.map((j, i) => `${day(j.jour, "long")} ${formatPrice(values[i])}`).join(", ")}`}>
       <div className="flex gap-1.5 flex-1 min-h-14">
         {jours.map((j, i) => (
-          <div key={j.jour} title={`${day(j.jour, "long")} : ${format(values[i])}`} className="relative flex-1">
+          <div key={j.jour} title={`${day(j.jour, "long")} : ${formatPrice(values[i])}`} className="relative flex-1">
             <div className={`absolute inset-x-0 min-h-[2px] rounded-[3px] ${values[i] < 0 ? "bg-red-300" : i === jours.length - 1 ? "bg-emerald-200" : "bg-emerald-500/70"}`}
               style={{ top: `${((max - Math.max(values[i], 0)) / range) * 100}%`, height: `${(Math.abs(values[i]) / range) * 100}%` }} />
           </div>
@@ -93,7 +92,7 @@ export default function VentesStats({ stats }: { stats: VentesStatsData }) {
         <p className="text-sm text-emerald-100">Solde du jour</p>
         <p className="mt-0.5 text-3xl font-bold tabular-nums whitespace-nowrap">{formatPrice(solde(today))}</p>
         <p className="mt-1 text-xs text-emerald-100">{ecart === 0 ? "Comme hier" : `${signed(ecart)} par rapport à hier`}</p>
-        <Barres jours={jours} values={jours.map(solde)} title="Solde des 7 derniers jours" />
+        <Barres jours={jours} />
       </div>
 
       <div className="grid grid-cols-2 gap-2 sm:gap-3">

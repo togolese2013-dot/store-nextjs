@@ -2572,24 +2572,33 @@ async function getStockBoutiqueStats() {
     SELECT
       (SELECT COUNT(*) FROM produits)                                             AS total_produits,
       COALESCE(SUM(s.quantite * s.prix), 0)                                       AS valeur_boutique,
+      COALESCE(SUM(CASE WHEN a.produit_id IS NULL AND s.recent = 0 THEN s.quantite * s.prix ELSE 0 END), 0) AS valeur_dormante,
       SUM(CASE WHEN s.quantite > 0 AND s.quantite <= s.seuil THEN 1 ELSE 0 END)   AS stock_faible,
       SUM(CASE WHEN s.quantite = 0 THEN 1 ELSE 0 END)                             AS epuises
     FROM (
-      SELECT bs.quantite, p.prix_unitaire AS prix, bs.seuil_alerte AS seuil
+      SELECT p.id AS produit_id, bs.quantite, p.prix_unitaire AS prix, bs.seuil_alerte AS seuil,
+             p.date_creation >= NOW() - INTERVAL 60 DAY AS recent
       FROM boutique_stock bs
       JOIN produits p ON p.id = bs.produit_id
       WHERE p.entrepot_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM product_variants pv WHERE pv.produit_id = p.id)
       UNION ALL
-      SELECT pv.stock_boutique, CASE WHEN pv.prix > 0 THEN pv.prix ELSE p.prix_unitaire END, 5
+      SELECT p.id, pv.stock_boutique, CASE WHEN pv.prix > 0 THEN pv.prix ELSE p.prix_unitaire END, 5,
+             p.date_creation >= NOW() - INTERVAL 60 DAY
       FROM product_variants pv
       JOIN produits p ON p.id = pv.produit_id
     ) s
+    -- Movements are recorded by product, so all the variants of a product share the same activity
+    LEFT JOIN (
+      SELECT DISTINCT produit_id FROM boutique_mouvements
+      WHERE type IN ('entree','sortie') AND created_at >= NOW() - INTERVAL 60 DAY
+    ) a ON a.produit_id = s.produit_id
   `);
   const r = rows[0] ?? {};
   return {
     total_produits: Number(r.total_produits ?? 0),
     valeur_boutique: Number(r.valeur_boutique ?? 0),
+    valeur_dormante: Number(r.valeur_dormante ?? 0),
     stock_faible: Number(r.stock_faible ?? 0),
     epuises: Number(r.epuises ?? 0)
   };
