@@ -4,8 +4,8 @@ import { useState, useCallback, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import {
   TrendingUp, Truck, Plus, Search,
-  Eye, Trash2, Printer, Loader2, ChevronLeft, ChevronRight,
-  X, Check, AlertTriangle, Pencil, PackageCheck,
+  Loader2, ChevronLeft, ChevronRight,
+  X, Check, AlertTriangle,
   CreditCard, Banknote, Smartphone, Building2, Package,
   ShoppingCart, Minus, MapPin, UserCheck,
 } from "lucide-react";
@@ -15,6 +15,7 @@ import type { AnnulationPreview } from "@/lib/ventes";
 import { formatPrice } from "@/lib/utils";
 import BoutiqueDocPrint from "@/components/admin/BoutiqueDocPrint";
 import { useAdminSSE } from "@/components/admin/useAdminSSE";
+import VentesTable from "@/components/admin/VentesTable";
 import VentesStats, { type VentesStatsData } from "@/components/admin/VentesStats";
 import VentesFilterBar, { fromAddress, hasFilters, toParams } from "@/components/admin/VentesFilterBar";
 import type { VentesFilters } from "@/components/admin/VentesFilterBar";
@@ -129,21 +130,6 @@ function statutBadge(statut: string, list: { value: string; label: string; color
       {s?.label ?? statut}
     </span>
   );
-}
-
-function formatDate(d: string) {
-  const dt = new Date(d);
-  return (
-    dt.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }) +
-    " " +
-    dt.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })
-  );
-}
-
-function getStatutDisplay(f: Facture): { label: string; color: string } {
-  if (f.statut === "annule")   return { label: "Annulé",    color: "bg-red-100 text-red-700" };
-  if (f.statut === "brouillon") return { label: "Brouillon", color: "bg-slate-100 text-slate-600" };
-  return { label: "Validé", color: "bg-green-50 text-green-700 border border-green-200" };
 }
 
 const LIMIT = 50;
@@ -666,182 +652,36 @@ export default function VentesManager({
         </p>
       )}
 
-      {/* ── Table ── */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200">
-        {loading ? (
-          <div className="py-20 flex flex-col items-center gap-3 text-slate-400">
-            <Loader2 className="w-8 h-8 animate-spin" />
-            <p className="text-sm font-semibold">Chargement…</p>
-          </div>
-        ) : rows.length === 0 ? (
-          <div className="py-20 flex flex-col items-center gap-3 text-slate-400">
-            <Package className="w-10 h-10 opacity-30" />
-            <p className="font-semibold">Aucun élément trouvé</p>
-          </div>
-        ) : (
-          <>
-            {/* ── Mobile cards (md:hidden) ── */}
-            <div className="md:hidden divide-y divide-slate-100">
-              {(rows as Facture[]).map(f => {
-                const s = getStatutDisplay(f);
-                const totalFacture = f.source === "site_order"
-                  ? Math.max(0, (f.sous_total ?? f.total) - (f.coupon_remise ?? 0))
-                  : f.total;
-                const reste = (f.statut_paiement === "paye_total" || f.statut_paiement === "paye")
-                  ? 0
-                  : f.statut_paiement === "acompte" && f.montant_acompte != null
-                    ? totalFacture - f.montant_acompte
-                    : totalFacture;
-                return (
-                  <div
-                    key={f.id}
-                    className="px-4 py-3.5 bg-white active:bg-slate-50 cursor-pointer"
-                    onClick={() => handleView(f)}
-                  >
-                    {/* Row 1 : reference + commande/livraison badge + status */}
-                    <div className="flex items-center gap-2 mb-1.5 flex-wrap">
-                      <span className="font-mono text-xs font-bold text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-md">
-                        {f.reference}
-                      </span>
-                      {f.source === "site_order" ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-violet-50 text-violet-600 text-[10px] font-bold rounded-full border border-violet-100">
-                          <Truck className="w-3 h-3" /> Commande
-                        </span>
-                      ) : f.avec_livraison === 1 ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-indigo-50 text-indigo-600 text-[10px] font-bold rounded-full border border-indigo-100">
-                          <Truck className="w-3 h-3" /> Livraison
-                        </span>
-                      ) : null}
-                      <span className={`ml-auto inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold ${s.color}`}>
-                        {s.label}
-                      </span>
-                    </div>
-
-                    {/* Row 2 : client name */}
-                    <div className="font-semibold text-slate-900 text-sm mb-0.5">{f.client_nom}</div>
-
-                    {/* Row 3 : phone · date+time · vendeur */}
-                    <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 text-xs text-slate-500 mb-2">
-                      {f.client_tel && <span>{f.client_tel}</span>}
-                      {f.client_tel && <span>·</span>}
-                      <span>{formatDate(f.created_at)}</span>
-                      {f.vendeur && <><span>·</span><span className="text-slate-400">par <span className="font-semibold text-slate-500">{f.vendeur}</span></span></>}
-                    </div>
-
-                    {/* Row 4 : montant + actions */}
-                    <div className="flex items-center justify-between" onClick={e => e.stopPropagation()}>
-                      <span className={`text-sm font-bold ${reste > 0 ? "text-red-600" : "text-emerald-600"}`}>
-                        {reste > 0 ? `Reste : ${formatPrice(reste)}` : `Total : ${formatPrice(totalFacture)}`}
-                      </span>
-                      <div className="flex items-center gap-0.5">
-                        <button onClick={() => handleView(f)} title="Voir" className="p-2 rounded-xl hover:bg-slate-100 text-slate-400 hover:text-indigo-600 transition-colors"><Eye className="w-4 h-4" /></button>
-                        {canEdit && f.statut !== "annule" && <button onClick={() => handleEdit(f)} title="Modifier" className="p-2 rounded-xl hover:bg-amber-50 text-slate-400 hover:text-amber-600 transition-colors"><Pencil className="w-4 h-4" /></button>}
-                        {f.source === "site_order" && f.order_id && f.order_status !== "delivered" && f.order_status !== "cancelled" && (
-                          <button onClick={() => handleMarkDelivered(f.order_id!)} title="Valider livraison" className="p-2 rounded-xl hover:bg-green-50 text-slate-400 hover:text-green-600 transition-colors"><PackageCheck className="w-4 h-4" /></button>
-                        )}
-                        <button onClick={() => handlePrint(f)} title="Imprimer" className="p-2 rounded-xl hover:bg-slate-100 text-slate-400 hover:text-slate-700 transition-colors"><Printer className="w-4 h-4" /></button>
-                        {canDelete && f.source !== "site_order" && (
-                          <button onClick={() => handleDelete(f)} title="Supprimer" className="p-2 rounded-xl hover:bg-red-50 text-slate-400 hover:text-red-600 transition-colors"><Trash2 className="w-4 h-4" /></button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* ── Desktop table (hidden on mobile) ── */}
-            <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-slate-50 border-b border-slate-100">
-                  <tr>
-                    <th className="text-left px-5 py-3.5 font-semibold text-slate-600 text-xs uppercase tracking-wider">Date</th>
-                    <th className="text-left px-5 py-3.5 font-semibold text-slate-600 text-xs uppercase tracking-wider">Référence</th>
-                    <th className="text-left px-5 py-3.5 font-semibold text-slate-600 text-xs uppercase tracking-wider">Client</th>
-                    <th className="text-right px-5 py-3.5 font-semibold text-slate-600 text-xs uppercase tracking-wider hidden lg:table-cell">Montant</th>
-                    <th className="text-center px-5 py-3.5 font-semibold text-slate-600 text-xs uppercase tracking-wider">Statut</th>
-                    <th className="text-center px-5 py-3.5 font-semibold text-slate-600 text-xs uppercase tracking-wider">Paiement</th>
-                    <th className="text-left px-5 py-3.5 font-semibold text-slate-600 text-xs uppercase tracking-wider hidden lg:table-cell">Vendeur</th>
-                    <th className="px-5 py-3.5 text-center font-semibold text-slate-600 text-xs uppercase tracking-wider">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-50">
-                  {(rows as Facture[]).map(f => {
-                    const s = getStatutDisplay(f);
-                    return (
-                      <tr
-                        key={f.id}
-                        className="hover:bg-slate-50 transition-colors group cursor-pointer"
-                        onClick={() => handleView(f)}
-                      >
-                        <td className="px-5 py-4 text-slate-500 text-xs">{formatDate(f.created_at)}</td>
-                        <td className="px-5 py-4">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-mono text-xs font-bold text-indigo-700 bg-indigo-50 px-2 py-1 rounded-md">{f.reference.replace(/-\d{4}$/, "")}</span>
-                            {f.source === "site_order" ? (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-violet-50 text-violet-600 text-[10px] font-bold rounded-full border border-violet-100">
-                                <Truck className="w-3 h-3" /> Commande
-                              </span>
-                            ) : f.avec_livraison === 1 ? (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-indigo-50 text-indigo-600 text-[10px] font-bold rounded-full border border-indigo-100">
-                                <Truck className="w-3 h-3" /> Livraison
-                              </span>
-                            ) : null}
-                          </div>
-                        </td>
-                        <td className="px-5 py-4">
-                          <div className="font-semibold text-slate-900">{f.client_nom}</div>
-                        </td>
-                        <td className="px-5 py-4 text-right font-semibold text-slate-900 hidden lg:table-cell">
-                          {formatPrice(f.source === "site_order" ? Math.max(0, (f.sous_total ?? f.total) - (f.coupon_remise ?? 0)) : f.total)}
-                        </td>
-                        <td className="px-5 py-4 text-center">
-                          <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold ${s.color}`}>{s.label}</span>
-                        </td>
-                        <td className="px-5 py-4 text-center">
-                          {(f.statut_paiement === "paye_total" || f.statut_paiement === "paye") ? (
-                            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700">Complet</span>
-                          ) : f.statut_paiement === "acompte" && f.montant_acompte != null && f.total > 0 ? (
-                            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-700">
-                              {Math.round((f.montant_acompte / f.total) * 100)}%
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-500">—</span>
-                          )}
-                        </td>
-                        <td className="px-5 py-4 text-slate-600 text-xs hidden lg:table-cell">{f.vendeur ?? "—"}</td>
-                        <td className="px-5 py-4" onClick={e => e.stopPropagation()}>
-                          <div className="flex items-center justify-end gap-0.5 opacity-60 group-hover:opacity-100 transition-opacity">
-                            <button onClick={() => handleView(f)} title="Voir" className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-indigo-600 transition-colors"><Eye className="w-4 h-4" /></button>
-                            {canEdit && f.statut !== "annule" && <button onClick={() => handleEdit(f)} title="Modifier" className="p-1.5 rounded-lg hover:bg-amber-50 text-slate-500 hover:text-amber-600 transition-colors"><Pencil className="w-4 h-4" /></button>}
-                            <button onClick={() => handlePrint(f)} title="Imprimer" className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors"><Printer className="w-4 h-4" /></button>
-                            {f.source === "site_order" && f.order_id && f.order_status !== "delivered" && f.order_status !== "cancelled" && (
-                              <button onClick={() => handleMarkDelivered(f.order_id!)} title="Valider la livraison" className="p-1.5 rounded-lg hover:bg-green-50 text-slate-500 hover:text-green-600 transition-colors"><PackageCheck className="w-4 h-4" /></button>
-                            )}
-                            {canDelete && f.source !== "site_order" && (
-                              <button onClick={() => handleDelete(f)} title="Supprimer" className="p-1.5 rounded-lg hover:bg-red-50 text-slate-500 hover:text-red-600 transition-colors"><Trash2 className="w-4 h-4" /></button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            {totalPages > 1 && (
-              <div className="flex items-center justify-between px-5 py-4 border-t border-slate-100">
-                <p className="text-sm text-slate-500">Page {currentPage} sur {totalPages} · {currentTotal} résultats</p>
-                <div className="flex gap-2">
-                  <button disabled={offset === 0} onClick={() => paginate(offset - LIMIT)} className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 transition-all"><ChevronLeft className="w-4 h-4" /></button>
-                  <button disabled={offset + LIMIT >= currentTotal} onClick={() => paginate(offset + LIMIT)} className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 transition-all"><ChevronRight className="w-4 h-4" /></button>
-                </div>
+      {/* ── List ── */}
+      {loading || factures.length === 0 ? (
+        <div className="bg-white rounded-[12px] shadow-sm py-20 flex flex-col items-center gap-3 text-slate-500">
+          {loading
+            ? <><Loader2 className="w-8 h-8 animate-spin" /><p className="text-sm font-semibold">Chargement…</p></>
+            : <><Package className="w-10 h-10 opacity-30" /><p className="font-semibold">Aucune vente trouvée</p></>}
+        </div>
+      ) : (
+        <>
+          <VentesTable
+            ventes={factures}
+            canEdit={canEdit}
+            canDelete={canDelete}
+            onView={handleView}
+            onEdit={handleEdit}
+            onPrint={handlePrint}
+            onDelete={handleDelete}
+            onDelivered={handleMarkDelivered}
+          />
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between">
+              <p className="text-sm text-slate-600">Page {currentPage} sur {totalPages} · {currentTotal} résultats</p>
+              <div className="flex gap-2">
+                <button aria-label="Page précédente" disabled={offset === 0} onClick={() => paginate(offset - LIMIT)} className="w-10 h-10 inline-flex items-center justify-center rounded-[10px] bg-slate-200/70 text-slate-700 hover:bg-slate-200 disabled:opacity-40 transition-colors"><ChevronLeft className="w-4 h-4" /></button>
+                <button aria-label="Page suivante" disabled={offset + LIMIT >= currentTotal} onClick={() => paginate(offset + LIMIT)} className="w-10 h-10 inline-flex items-center justify-center rounded-[10px] bg-slate-200/70 text-slate-700 hover:bg-slate-200 disabled:opacity-40 transition-colors"><ChevronRight className="w-4 h-4" /></button>
               </div>
-            )}
-          </>
-        )}
-      </div>
+            </div>
+          )}
+        </>
+      )}
 
       {/* ════════════════════════════════════
           MODAL NOUVELLE VENTE
