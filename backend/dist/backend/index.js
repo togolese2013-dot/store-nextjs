@@ -747,6 +747,7 @@ __export(admin_db_exports, {
   getBoutiqueClientById: () => getBoutiqueClientById,
   getBoutiqueClientFactures: () => getBoutiqueClientFactures,
   getBoutiqueClientsStats: () => getBoutiqueClientsStats,
+  getBoutiqueJours: () => getBoutiqueJours,
   getCRMStats: () => getCRMStats,
   getClientById: () => getClientById,
   getClientByPhone: () => getClientByPhone,
@@ -787,6 +788,7 @@ __export(admin_db_exports, {
   getUtilisateurByUsername: () => getUtilisateurByUsername,
   getUtilisateurPermissions: () => getUtilisateurPermissions,
   getVentesStats: () => getVentesStats,
+  hasOwnBoutiqueStock: () => hasOwnBoutiqueStock,
   incrementTokenVersion: () => incrementTokenVersion,
   invalidateVentesStats: () => invalidateVentesStats,
   isSamePhone: () => isSamePhone,
@@ -2568,12 +2570,21 @@ async function getStockBoutiqueStats() {
   await ensureBoutiqueStockPopulated();
   const [rows] = await db.execute(`
     SELECT
-      (SELECT COUNT(*) FROM produits)                                                        AS total_produits,
-      COALESCE(SUM(bs.quantite * p.prix_unitaire), 0)                                      AS valeur_boutique,
-      SUM(CASE WHEN bs.quantite > 0 AND bs.quantite <= bs.seuil_alerte THEN 1 ELSE 0 END) AS stock_faible,
-      SUM(CASE WHEN bs.quantite = 0 THEN 1 ELSE 0 END)                                     AS epuises
-    FROM boutique_stock bs
-    JOIN produits p ON p.id = bs.produit_id
+      (SELECT COUNT(*) FROM produits)                                             AS total_produits,
+      COALESCE(SUM(s.quantite * s.prix), 0)                                       AS valeur_boutique,
+      SUM(CASE WHEN s.quantite > 0 AND s.quantite <= s.seuil THEN 1 ELSE 0 END)   AS stock_faible,
+      SUM(CASE WHEN s.quantite = 0 THEN 1 ELSE 0 END)                             AS epuises
+    FROM (
+      SELECT bs.quantite, p.prix_unitaire AS prix, bs.seuil_alerte AS seuil
+      FROM boutique_stock bs
+      JOIN produits p ON p.id = bs.produit_id
+      WHERE p.entrepot_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM product_variants pv WHERE pv.produit_id = p.id)
+      UNION ALL
+      SELECT pv.stock_boutique, CASE WHEN pv.prix > 0 THEN pv.prix ELSE p.prix_unitaire END, 5
+      FROM product_variants pv
+      JOIN produits p ON p.id = pv.produit_id
+    ) s
   `);
   const r = rows[0] ?? {};
   return {
@@ -2582,6 +2593,40 @@ async function getStockBoutiqueStats() {
     stock_faible: Number(r.stock_faible ?? 0),
     epuises: Number(r.epuises ?? 0)
   };
+}
+async function getBoutiqueJours() {
+  const jours = Array.from({ length: 7 }, (_, i) => ({
+    jour: new Date(Date.now() - (6 - i) * 864e5).toISOString().slice(0, 10),
+    entrees: 0,
+    sorties: 0
+  }));
+  const [rows] = await db.execute(
+    `SELECT DATEDIFF(CURDATE(), bm.created_at) AS ago,
+            SUM(CASE WHEN bm.type = 'entree' THEN bm.quantite ELSE 0 END)               AS entrees,
+            SUM(CASE WHEN bm.type IN ('sortie','retrait') THEN bm.quantite ELSE 0 END)  AS sorties
+     FROM boutique_mouvements bm
+     JOIN produits p ON p.id = bm.produit_id
+     WHERE bm.created_at >= CURDATE() - INTERVAL 6 DAY AND bm.created_at < CURDATE() + INTERVAL 1 DAY
+       AND p.entrepot_id IS NULL
+     GROUP BY ago`
+  );
+  for (const r of rows) {
+    const day = jours[6 - Number(r.ago)];
+    if (day) {
+      day.entrees = Number(r.entrees);
+      day.sorties = Number(r.sorties);
+    }
+  }
+  return jours;
+}
+async function hasOwnBoutiqueStock(produitId) {
+  const [rows] = await db.execute(
+    `SELECT 1 FROM produits p
+     WHERE p.id = ? AND p.entrepot_id IS NULL
+       AND NOT EXISTS (SELECT 1 FROM product_variants pv WHERE pv.produit_id = p.id)`,
+    [produitId]
+  );
+  return rows.length > 0;
 }
 async function getStockBoutiqueList(opts) {
   const { search, filter = "all", limit = 50, offset = 0 } = opts;
@@ -2608,6 +2653,7 @@ async function getStockBoutiqueList(opts) {
             COALESCE(c.nom,'') AS categorie_nom,
             CASE WHEN p.entrepot_id IS NOT NULL THEN 999 ELSE COALESCE(bs.quantite,0) END AS quantite,
             COALESCE(bs.seuil_alerte,5) AS seuil_alerte,
+            p.entrepot_id IS NOT NULL AS externe,
             e.nom AS entrepot_nom
      FROM produits p
      LEFT JOIN boutique_stock bs ON bs.produit_id = p.id
@@ -2659,8 +2705,9 @@ async function getStockBoutiqueList(opts) {
     remise: Number(r.remise ?? 0),
     quantite: Number(r.quantite),
     seuil_alerte: Number(r.seuil_alerte),
-    valeur: Number(r.quantite) * Number(r.prix_unitaire),
-    entrepot_nom: r.entrepot_nom ?? void 0
+    valeur: r.externe ? 0 : Number(r.quantite) * Number(r.prix_unitaire),
+    entrepot_nom: r.entrepot_nom ?? void 0,
+    externe: Boolean(r.externe)
   });
   const all = [
     ...rows1.map(mapRow),
@@ -6254,14 +6301,15 @@ router5.get("/api/admin/stock-boutique", async (req, res) => {
     const filter = req.query.filter || "all";
     const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 50));
     const offset = Math.max(0, Number(req.query.offset) || 0);
-    const [stats, { items, total }, movements, prodCount] = await Promise.all([
+    const [stats, { items, total }, movements, jours, prodCount] = await Promise.all([
       getStockBoutiqueStats(),
       getStockBoutiqueList({ search: q, filter, limit, offset }),
       getRecentBoutiqueMovements(20),
+      getBoutiqueJours(),
       db.execute("SELECT COUNT(*) AS cnt FROM produits")
     ]);
     stats.total_produits = Number(prodCount[0][0]?.cnt ?? stats.total_produits);
-    res.json({ stats, items, total, movements });
+    res.json({ stats, items, total, movements, jours });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Erreur serveur";
     if (message.includes("doesn't exist") || message.includes("ER_NO_SUCH_TABLE")) {
@@ -6286,6 +6334,9 @@ router5.post("/api/admin/stock-boutique/mouvement", async (req, res) => {
     }
     if (Number(quantite) <= 0) {
       return res.status(400).json({ error: "La quantit\xE9 doit \xEAtre sup\xE9rieure \xE0 0." });
+    }
+    if (!await hasOwnBoutiqueStock(Number(produit_id))) {
+      return res.status(400).json({ error: "Ce produit a des variantes ou vient d'un fournisseur : son stock ne se modifie pas ici." });
     }
     await createBoutiqueMouvement({
       produit_id: Number(produit_id),

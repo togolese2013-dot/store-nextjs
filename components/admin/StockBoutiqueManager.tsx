@@ -1,28 +1,47 @@
 "use client";
 
-import { useState, useCallback, useRef } from "react";
-import Image from "next/image";
-import {
-  Filter, Package, TrendingDown, AlertTriangle, XCircle,
-  ArrowDownLeft, ArrowUpRight, X, Check, Loader2,
-  ChevronLeft, ChevronRight,
-} from "lucide-react";
-import type { BoutiqueStockItem, BoutiqueStats, BoutiqueMouvement } from "@/lib/admin-db";
-import { formatPrice } from "@/lib/utils";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertTriangle, ArrowDownLeft, Check, ChevronLeft, ChevronRight, Loader2, Package, Search, X } from "lucide-react";
+import type { BoutiqueJour, BoutiqueMouvement, BoutiqueStats, BoutiqueStockItem } from "@/lib/admin-db";
 import PageHeader from "@/components/admin/PageHeader";
-import TabBar     from "@/components/admin/TabBar";
-import { MOBILE_CARDS } from "./mobileCards";
+import StockBoutiqueStats from "@/components/admin/StockBoutiqueStats";
+import StockBoutiqueTable, { canWithdraw } from "@/components/admin/StockBoutiqueTable";
+import { CONTROL, FIELD, Select } from "@/components/admin/VentesFilterBar";
 
-/* ─── Props ─── */
 interface Props {
   initialStats:     BoutiqueStats;
+  initialJours:     BoutiqueJour[];
   initialItems:     BoutiqueStockItem[];
   initialTotal:     number;
   initialMovements: BoutiqueMouvement[];
   canAjustement?:   boolean;
 }
 
-/* ─── Constants ─── */
+interface Entree {
+  id:           number;
+  nom_produit:  string;
+  reference:    string;
+  quantite:     number;
+  motif:        string | null;
+  ref_commande: string | null;
+  created_at:   string;
+}
+
+type Tab    = "stock" | "entrees";
+type Filter = "all" | "faible" | "epuise";
+interface View { tab: Tab; q: string; filter: Filter; offset: number }
+
+interface Retrait {
+  products: BoutiqueStockItem[] | null; // null while loading
+  product:  BoutiqueStockItem | null;
+  search:   string;
+  qty:      string;
+  motif:    string;
+  ref:      string;
+  saving:   boolean;
+  error:    string;
+}
+
 const MOTIFS = [
   "Défaut produit",
   "Demande client",
@@ -34,756 +53,375 @@ const MOTIFS = [
 ];
 
 const LIMIT = 50;
+const LOAD_ERROR = "Le stock n'a pas pu être chargé. Vérifiez la connexion puis réessayez.";
 
-type MainTab    = "stock" | "entrees";
-type FilterTab  = "all" | "faible" | "epuise";
-type ModalMode  = "retrait" | "entree" | null;
+const units     = (n: number) => `${n} unité${n > 1 ? "s" : ""}`;
+const normalize = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 
-interface EntreeItem {
-  id:           number;
-  produit_id:   number;
-  nom_produit:  string;
-  reference:    string;
-  quantite:     number;
-  motif:        string | null;
-  ref_commande: string | null;
-  created_at:   string;
+/** Day and time in Lomé, identical on the server and in the browser. */
+function moment(value: string) {
+  const date = new Date(value), timeZone = "Africa/Lome";
+  const iso  = (d: Date) => d.toISOString().slice(0, 10); // Lomé is on UTC all year
+  const jour = iso(date) === iso(new Date()) ? "Aujourd'hui"
+    : iso(date) === iso(new Date(Date.now() - 864e5)) ? "Hier"
+    : date.toLocaleDateString("fr-FR", { timeZone });
+  return { jour, heure: date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone }) };
 }
 
-/* ─── Component ─── */
+/** An adjustment holds the new stock level, the other movements a number of units. */
+function quantity(m: BoutiqueMouvement) {
+  if (m.type === "ajustement") return { label: `Stock fixé à ${m.quantite}`, color: "text-slate-700" };
+  return m.type === "entree" ? { label: `+ ${m.quantite}`, color: "text-emerald-700" } : { label: `− ${m.quantite}`, color: "text-red-700" };
+}
+
 export default function StockBoutiqueManager({
-  initialStats,
-  initialItems,
-  initialTotal,
-  initialMovements,
-  canAjustement = true,
+  initialStats, initialJours, initialItems, initialTotal, initialMovements, canAjustement = true,
 }: Props) {
-  /* ── State principal ── */
-  const [stats,     setStats]     = useState<BoutiqueStats>(initialStats);
-  const [items,     setItems]     = useState<BoutiqueStockItem[]>(initialItems);
+  const [stats,     setStats]     = useState(initialStats);
+  const [jours,     setJours]     = useState(initialJours);
+  const [items,     setItems]     = useState(initialItems);
+  const [movements, setMovements] = useState(initialMovements);
+  const [entrees,   setEntrees]   = useState<Entree[]>([]);
   const [total,     setTotal]     = useState(initialTotal);
-  const [movements, setMovements] = useState<BoutiqueMouvement[]>(initialMovements);
+  const [view,      setView]      = useState<View>({ tab: "stock", q: "", filter: "all", offset: 0 });
+  const [loading,   setLoading]   = useState(false);
+  const [listError, setListError] = useState("");
+  const [flash,     setFlash]     = useState("");
+  const [retrait,   setRetrait]   = useState<Retrait | null>(null);
 
-  /* ── Onglet principal ── */
-  const [mainTab,    setMainTab]    = useState<MainTab>("stock");
-
-  /* ── Filtres stock ── */
-  const [search,        setSearch]        = useState("");
-  const [filterTab,     setFilterTab]     = useState<FilterTab>("all");
-  const [pendingFilter, setPendingFilter] = useState<FilterTab>("all");
-  const [offset,        setOffset]        = useState(0);
-  const [loading,       setLoading]       = useState(false);
-
-  /* ── Entrées boutique ── */
-  const [entrees,        setEntrees]        = useState<EntreeItem[]>([]);
-  const [entreesTotal,   setEntreesTotal]   = useState(0);
-  const [entreesOffset,  setEntreesOffset]  = useState(0);
-  const [entreesSearch,  setEntreesSearch]  = useState("");
-  const [entreesLoading, setEntreesLoading] = useState(false);
-
-  /* ── Modal mouvement ── */
-  const [modalMode,       setModalMode]       = useState<ModalMode>(null);
-  const [modalProduct,    setModalProduct]    = useState<BoutiqueStockItem | null>(null);
-  const [modalQty,        setModalQty]        = useState("1");
-  const [modalMotif,      setModalMotif]      = useState(MOTIFS[0]);
-  const [modalRef,        setModalRef]        = useState("");
-  const [modalSaving,     setModalSaving]     = useState(false);
-  const [modalError,      setModalError]      = useState("");
-
-  /* ── Flash ── */
-  const [flash, setFlash] = useState("");
   function showFlash(msg: string) { setFlash(msg); setTimeout(() => setFlash(""), 3500); }
 
-  /* ── Fetch data (AbortController cancels stale in-flight requests) ── */
-  const fetchAbortRef = useRef<AbortController | null>(null);
-  const fetchData = useCallback(async (opts: {
-    q?: string; filter?: FilterTab; off?: number;
-  } = {}) => {
-    // Cancel any previous in-flight request
-    fetchAbortRef.current?.abort();
-    fetchAbortRef.current = new AbortController();
-    const { signal } = fetchAbortRef.current;
+  /* ── List: a newer request replaces the one under way ── */
+  const pending = useRef<AbortController | null>(null);
+  const timer   = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => { clearTimeout(timer.current); pending.current?.abort(); }, []);
 
+  const load = useCallback(async (v: View) => {
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
     setLoading(true);
-    const params = new URLSearchParams();
-    if (opts.q)      params.set("q",      opts.q);
-    if (opts.filter && opts.filter !== "all") params.set("filter", opts.filter);
-    if (opts.off)    params.set("offset", String(opts.off));
-    params.set("limit", String(LIMIT));
-
+    setListError("");
+    const params = new URLSearchParams({ limit: String(LIMIT), offset: String(v.offset) });
+    if (v.q) params.set("q", v.q);
+    if (v.tab === "stock" && v.filter !== "all") params.set("filter", v.filter);
     try {
-      const res  = await fetch(`/api/admin/stock-boutique?${params}`, { signal });
+      const res  = await fetch(`/api/admin/stock-boutique${v.tab === "entrees" ? "/entrees" : ""}?${params}`, { signal: controller.signal });
+      if (!res.ok) throw new Error(String(res.status));
       const data = await res.json();
-      if (res.ok) {
-        setStats(data.stats);
-        setItems(data.items);
-        setTotal(data.total);
-        setMovements(data.movements);
-      }
-    } catch (err) {
-      if ((err as { name?: string }).name === "AbortError") return; // superseded by newer request
+      setTotal(data.total);
+      if (v.tab === "entrees") setEntrees(data.items);
+      else { setItems(data.items); setStats(data.stats); setJours(data.jours); setMovements(data.movements); }
+    } catch {
+      if (controller.signal.aborted) return;
+      setListError(LOAD_ERROR);
     }
     setLoading(false);
   }, []);
 
-  function applyFilter(tab: FilterTab) {
-    setFilterTab(tab);
-    setOffset(0);
-    fetchData({ q: search, filter: tab, off: 0 });
+  /** Any change but the page number goes back to the first page. */
+  function show(patch: Partial<View>, delay = 0) {
+    const next = { ...view, offset: 0, ...patch };
+    setView(next);
+    setLoading(true); // hides the rows of the previous view straight away
+    pending.current?.abort();
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => load(next), delay);
   }
 
-  function applySearch(q: string) {
-    setSearch(q);
-    setOffset(0);
-    fetchData({ q, filter: filterTab, off: 0 });
-  }
-
-  function paginate(newOffset: number) {
-    setOffset(newOffset);
-    fetchData({ q: search, filter: filterTab, off: newOffset });
-  }
-
-  /* ── Fetch entrées boutique ── */
-  const fetchEntrees = useCallback(async (q = "", off = 0) => {
-    setEntreesLoading(true);
-    const params = new URLSearchParams();
-    if (q)   params.set("q",      q);
-    if (off) params.set("offset", String(off));
-    params.set("limit", "50");
-    const res  = await fetch(`/api/admin/stock-boutique/entrees?${params}`);
-    const data = await res.json();
-    if (res.ok) { setEntrees(data.items); setEntreesTotal(data.total); }
-    setEntreesLoading(false);
-  }, []);
-
-  function switchMainTab(tab: MainTab) {
-    setMainTab(tab);
-    if (tab === "entrees" && entrees.length === 0) fetchEntrees();
-  }
-
-  /* ── Modal open ── */
-  function openModal(mode: ModalMode, product?: BoutiqueStockItem) {
-    setModalMode(mode);
-    setModalProduct(product ?? null);
-    setModalQty("1");
-    setModalMotif(MOTIFS[0]);
-    setModalRef("");
-    setModalError("");
-  }
-
-  function closeModal() {
-    setModalMode(null);
-    setModalProduct(null);
-    setModalError("");
-  }
-
-  /* ── Submit mouvement ── */
-  async function submitMouvement() {
-    if (!modalProduct) { setModalError("Sélectionnez un produit."); return; }
-    const qty = Number(modalQty);
-    if (!qty || qty <= 0) { setModalError("La quantité doit être > 0."); return; }
-
-    setModalSaving(true);
-    setModalError("");
-
-    const res = await fetch("/api/admin/stock-boutique/mouvement", {
-      method:  "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        produit_id:   modalProduct.produit_id,
-        type:         modalMode === "retrait" ? "retrait" : "entree",
-        quantite:     qty,
-        motif:        modalMotif,
-        ref_commande: modalRef || undefined,
-      }),
-    });
-
-    const data = await res.json();
-    if (res.ok) {
-      closeModal();
-      showFlash(modalMode === "retrait"
-        ? `Retrait de ${qty} unité(s) enregistré ✓`
-        : `Entrée de ${qty} unité(s) enregistrée ✓`
-      );
-      fetchData({ q: search, filter: filterTab, off: offset });
-    } else {
-      setModalError(data.error ?? "Erreur lors de l'enregistrement.");
+  /* ── Withdrawal ── */
+  async function openRetrait(product: BoutiqueStockItem | null = null) {
+    setRetrait({ products: null, product, search: "", qty: "1", motif: MOTIFS[0], ref: "", saving: false, error: "" });
+    try {
+      const res = await fetch("/api/admin/stock-boutique?limit=500&filter=disponible");
+      if (!res.ok) throw new Error(String(res.status));
+      const data: { items: BoutiqueStockItem[] } = await res.json();
+      setRetrait(r => r && { ...r, products: data.items.filter(canWithdraw) });
+    } catch {
+      setRetrait(r => r && { ...r, products: [], error: "La liste des produits n'a pas pu être chargée." });
     }
-    setModalSaving(false);
   }
 
-  /* ── Helpers UI ── */
-  function stockColor(item: BoutiqueStockItem) {
-    if (item.quantite === 0)                        return "text-red-600 font-bold";
-    if (item.quantite <= item.seuil_alerte)         return "text-amber-500 font-semibold";
-    return "text-emerald-600 font-semibold";
+  const closeRetrait = useCallback(() => setRetrait(r => (r?.saving ? r : null)), []);
+  const isOpen = retrait !== null;
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") closeRetrait(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [isOpen, closeRetrait]);
+
+  const qty      = Number(retrait?.qty);
+  const validQty = Number.isInteger(qty) && qty > 0;
+  const tooMany  = !!retrait?.product && qty > retrait.product.quantite;
+
+  async function submitRetrait(e: React.FormEvent) {
+    e.preventDefault();
+    if (!retrait?.product || !validQty || tooMany || retrait.saving) return;
+    setRetrait({ ...retrait, saving: true, error: "" });
+    let error = "Erreur réseau : vérifiez le stock avant de recommencer.";
+    try {
+      const res = await fetch("/api/admin/stock-boutique/mouvement", {
+        method:  "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          produit_id: retrait.product.produit_id, type: "retrait", quantite: qty,
+          motif: retrait.motif, ref_commande: retrait.ref.trim() || undefined,
+        }),
+      });
+      if (res.ok) {
+        setRetrait(null);
+        showFlash(`Retrait de ${units(qty)} enregistré ✓`);
+        load(view);
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      error = data.error ?? "Le retrait n'a pas été enregistré.";
+    } catch { /* network error: message above */ }
+    setRetrait(r => r && { ...r, saving: false, error });
   }
 
-  function stockBadge(item: BoutiqueStockItem) {
-    if (item.quantite === 0)
-      return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700">Épuisé</span>;
-    if (item.quantite <= item.seuil_alerte)
-      return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-700">Faible</span>;
-    return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">OK</span>;
-  }
+  const matches = (retrait?.products ?? []).filter(p => {
+    const q = normalize(retrait?.search.trim() ?? "");
+    return normalize(p.nom).includes(q) || normalize(p.reference).includes(q);
+  });
 
+  const isStock     = view.tab === "stock";
+  const filtered    = view.q !== "" || (isStock && view.filter !== "all");
+  const empty       = isStock ? items.length === 0 : entrees.length === 0;
   const totalPages  = Math.ceil(total / LIMIT);
-  const currentPage = Math.floor(offset / LIMIT) + 1;
+  const pageButton  = "w-10 h-10 inline-flex items-center justify-center rounded-[10px] bg-slate-200/70 text-slate-700 hover:bg-slate-200 disabled:opacity-40 transition-colors";
+  const label       = "block mb-1.5 text-sm font-semibold text-slate-700";
+  const alertBox    = "flex items-center gap-2 px-4 py-3 bg-red-100 rounded-[10px] text-red-800 text-sm";
 
-  /* ──────────────── RENDER ──────────────── */
   return (
-    <div className="space-y-6">
-
-      {/* ── Flash ── */}
+    <div className="space-y-5">
       {flash && (
-        <div className="fixed top-4 right-4 z-50 bg-emerald-600 text-white px-5 py-3 rounded-2xl shadow-lg text-sm font-semibold animate-in fade-in slide-in-from-top-2">
-          {flash}
-        </div>
+        <div role="status" className="fixed top-4 right-4 z-50 bg-emerald-800 text-white px-5 py-3 rounded-[12px] shadow-lg text-sm font-semibold">{flash}</div>
       )}
 
       <PageHeader
-        title="Stock Boutique"
-        subtitle="Suivi des quantités disponibles à la vente"
-        accent="amber"
-        searchValue={search}
-        onSearchChange={v => applySearch(v)}
-        onSearch={e => { e.preventDefault(); applySearch(search); }}
-        searchPlaceholder="Rechercher un produit…"
-        onRefresh={() => fetchData({ q: search, filter: filterTab, off: offset })}
-        refreshLoading={loading}
+        title="Stock boutique"
+        searchValue={view.q}
+        onSearchChange={q => show({ q }, 250)}
+        onSearch={e => { e.preventDefault(); show({}); }}
+        searchPlaceholder="Nom ou référence"
         ctaLabel="Retrait"
         ctaIcon={ArrowDownLeft}
-        onCtaClick={canAjustement ? () => openModal("retrait") : undefined}
+        onCtaClick={canAjustement ? () => openRetrait() : undefined}
       />
 
-      {/* ══════════════════════════════════════
-          KPI CARDS
-      ══════════════════════════════════════ */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Total produits */}
-        <div className="bg-white rounded-2xl border border-slate-100 p-5">
-          <p className="text-[11px] font-bold uppercase tracking-widest text-slate-400 mb-2">Total produits</p>
-          <p className="text-2xl font-bold text-slate-900">{stats.total_produits}</p>
-        </div>
+      <StockBoutiqueStats stats={stats} jours={jours} onFilter={filter => show({ tab: "stock", q: "", filter })} />
 
-        {/* Valeur boutique */}
-        <div className="bg-white rounded-2xl border border-slate-100 p-5">
-          <p className="text-[11px] font-bold uppercase tracking-widest text-slate-400 mb-2">Valeur boutique</p>
-          <p className="text-2xl font-bold text-slate-900">
-            {formatPrice(stats.valeur_boutique)}
-          </p>
-        </div>
-
-        {/* Stock faible */}
-        <div className="bg-white rounded-2xl border border-slate-100 p-5">
-          <div className="flex items-center justify-between mb-2">
-            <p className="text-[11px] font-bold uppercase tracking-widest text-slate-400">Stock faible</p>
-            {stats.stock_faible > 0 && (
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-700">Alerte</span>
-            )}
-          </div>
-          <p className={`text-2xl font-bold ${stats.stock_faible > 0 ? "text-amber-600" : "text-slate-900"}`}>
-            {stats.stock_faible}
-          </p>
-        </div>
-
-        {/* Épuisés */}
-        <div className="bg-white rounded-2xl border border-slate-100 p-5">
-          <div className="flex items-center justify-between mb-2">
-            <p className="text-[11px] font-bold uppercase tracking-widest text-slate-400">Épuisés</p>
-            {stats.epuises > 0 && (
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700">Critique</span>
-            )}
-          </div>
-          <p className={`text-2xl font-bold ${stats.epuises > 0 ? "text-red-600" : "text-slate-900"}`}>
-            {stats.epuises}
-          </p>
-        </div>
-      </div>
-
-      {/* ══════════════════════════════════════
-          ONGLETS + FILTRE — une seule ligne
-      ══════════════════════════════════════ */}
-      <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 sm:gap-0 border-b border-slate-100">
-
-        {/* Onglets principaux */}
-        <div className="flex">
-          {([
-            { key: "stock",   label: "Stock boutique" },
-            { key: "entrees", label: "Entrée boutique" },
-          ] as const).map(tab => (
-            <button
-              key={tab.key}
-              onClick={() => switchMainTab(tab.key)}
-              className={`flex-1 sm:flex-none px-4 py-2.5 text-sm font-semibold border-b-2 -mb-px transition-colors ${
-                mainTab === tab.key
-                  ? "border-amber-500 text-amber-600"
-                  : "border-transparent text-slate-500 hover:text-slate-700"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Filtre stock — select + OK */}
-        {mainTab === "stock" && (
-          <div className="flex items-center gap-2 pb-1">
-            <div className="relative flex-1 sm:flex-none">
-              <select
-                value={pendingFilter}
-                onChange={e => setPendingFilter(e.target.value as FilterTab)}
-                className="appearance-none w-full sm:w-auto pl-3 pr-7 py-1.5 text-sm rounded-xl border border-amber-400 text-slate-700 font-medium bg-white focus:outline-none focus:ring-2 focus:ring-amber-300 cursor-pointer"
-              >
-                <option value="all">Tous ({total})</option>
-                <option value="faible">Stock faible ({stats.stock_faible})</option>
-                <option value="epuise">Épuisés ({stats.epuises})</option>
-              </select>
-              <svg className="absolute right-2 top-1/2 -translate-y-1/2 w-3 h-3 text-slate-400 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-              </svg>
-            </div>
-            <button
-              onClick={() => applyFilter(pendingFilter)}
-              className="px-4 py-1.5 rounded-xl bg-slate-800 text-white text-sm font-bold hover:bg-slate-700 transition-colors"
-            >
-              OK
-            </button>
-          </div>
-        )}
-
-      </div>
-
-      {/* ══════════════════════════════════════
-          TABLE ENTRÉES BOUTIQUE
-      ══════════════════════════════════════ */}
-      {mainTab === "entrees" && (
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
-            <input
-              type="text"
-              value={entreesSearch}
-              onChange={e => { setEntreesSearch(e.target.value); fetchEntrees(e.target.value, 0); setEntreesOffset(0); }}
-              placeholder="Rechercher un produit…"
-              className="px-3 py-2 text-sm bg-slate-50 rounded-xl border border-slate-200 focus:border-amber-400 outline-none w-64"
-            />
-            <button onClick={() => fetchEntrees(entreesSearch, entreesOffset)} className="p-2 rounded-xl hover:bg-slate-100 text-slate-400 transition-colors">
-              <Loader2 className={`w-4 h-4 ${entreesLoading ? "animate-spin" : ""}`} />
-            </button>
-          </div>
-          {entreesLoading ? (
-            <div className="py-16 flex flex-col items-center gap-3 text-slate-400">
-              <Loader2 className="w-8 h-8 animate-spin" />
-              <p className="text-sm font-semibold">Chargement…</p>
-            </div>
-          ) : entrees.length === 0 ? (
-            <div className="py-16 flex flex-col items-center gap-3 text-slate-400">
-              <ArrowUpRight className="w-10 h-10 opacity-20" />
-              <p className="font-semibold text-sm">Aucune entrée boutique</p>
-              <p className="text-xs">Les sorties du stock magasin vers la boutique apparaîtront ici</p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className={`${MOBILE_CARDS} w-full text-sm`}>
-                <thead className="bg-slate-50 border-b border-slate-100">
-                  <tr>
-                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Produit</th>
-                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Référence</th>
-                    <th className="text-right px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Qté entrée</th>
-                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Motif</th>
-                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Date</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-50">
-                  {entrees.map(e => (
-                    <tr key={e.id} className="hover:bg-slate-50 transition-colors">
-                      <td data-primary className="px-5 py-4">
-                        <p className="font-semibold text-slate-800">{e.nom_produit}</p>
-                      </td>
-                      <td data-label="Référence" className="px-5 py-4">
-                        <span className="font-mono text-xs text-slate-500 bg-slate-50 px-2 py-0.5 rounded-md">{e.reference}</span>
-                      </td>
-                      <td data-label="Qté entrée" className="px-5 py-4 text-right">
-                        <span className="text-lg font-display font-800 text-emerald-600">+{e.quantite}</span>
-                      </td>
-                      <td data-label="Motif" className="px-5 py-4 text-slate-500 text-xs">{e.motif ?? "—"}</td>
-                      <td data-label="Date" className="px-5 py-4 text-slate-500 text-xs">
-                        {new Date(e.created_at).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {entreesTotal > 50 && (
-                <div className="flex items-center justify-between px-5 py-4 border-t border-slate-100">
-                  <p className="text-sm text-slate-500">{entreesTotal} entrées</p>
-                  <div className="flex gap-2">
-                    <button disabled={entreesOffset === 0} onClick={() => { const o = entreesOffset - 50; setEntreesOffset(o); fetchEntrees(entreesSearch, o); }}
-                      className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 transition-all">
-                      <ChevronLeft className="w-4 h-4" />
-                    </button>
-                    <button disabled={entreesOffset + 50 >= entreesTotal} onClick={() => { const o = entreesOffset + 50; setEntreesOffset(o); fetchEntrees(entreesSearch, o); }}
-                      className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 transition-all">
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ══════════════════════════════════════
-          TABLE PRODUITS (stock)
-      ══════════════════════════════════════ */}
-      {mainTab === "stock" && <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-        {loading ? (
-          <div className="py-20 flex flex-col items-center gap-3 text-slate-400">
-            <Loader2 className="w-8 h-8 animate-spin" />
-            <p className="text-sm font-semibold">Chargement…</p>
-          </div>
-        ) : items.length === 0 ? (
-          <div className="py-20 flex flex-col items-center gap-3 text-slate-400">
-            <Package className="w-10 h-10 opacity-30" />
-            <p className="font-semibold">Aucun produit trouvé</p>
-          </div>
-        ) : (
-          <>
-            <div className="overflow-x-auto">
-              <table className={`${MOBILE_CARDS} w-full text-sm`}>
-                <thead className="bg-slate-50 border-b border-slate-100">
-                  <tr>
-                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Produit</th>
-                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Catégorie</th>
-                    <th className="text-right px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Prix unit.</th>
-                    <th className="text-right px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Stock (u.)</th>
-                    <th className="text-center px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Statut</th>
-                    <th className="text-right px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Valeur</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-50">
-                  {items.map(item => {
-                    const imgSrc = item.image_url
-                      ? item.image_url.startsWith("http") ? item.image_url : `/uploads/${item.image_url}`
-                      : null;
-                    return (
-                      <tr key={item.produit_id} className="hover:bg-slate-50 transition-colors group">
-                        {/* Produit */}
-                        <td data-primary className="px-5 py-4">
-                          <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-lg bg-slate-100 overflow-hidden relative shrink-0">
-                              {imgSrc ? (
-                                <Image src={imgSrc} alt={item.nom} fill className="object-contain p-1" sizes="40px" />
-                              ) : (
-                                <div className="absolute inset-0 flex items-center justify-center text-slate-300">
-                                  <Package className="w-5 h-5" strokeWidth={1} />
-                                </div>
-                              )}
-                            </div>
-                            <div>
-                              <p className="font-semibold text-slate-900 line-clamp-2 lg:line-clamp-1">{item.nom}</p>
-                              <p className="text-xs text-slate-400 font-mono">{item.reference}</p>
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* Catégorie */}
-                        <td data-label="Catégorie" className="px-5 py-4 text-slate-500 text-sm">
-                          {item.categorie_nom || <span className="text-slate-300">—</span>}
-                        </td>
-
-                        {/* Prix */}
-                        <td data-label="Prix unit." className="px-5 py-4 text-right font-display font-700 text-slate-700">
-                          {formatPrice(item.prix_unitaire)}
-                        </td>
-
-                        {/* Stock */}
-                        <td data-label="Stock (u.)" className="px-5 py-4 text-right">
-                          <span className={`text-lg font-display font-800 ${stockColor(item)}`}>
-                            {item.quantite}
-                          </span>
-                        </td>
-
-                        {/* Statut badge */}
-                        <td data-label="Statut" className="px-5 py-4 text-center">
-                          {stockBadge(item)}
-                        </td>
-
-                        {/* Valeur */}
-                        <td data-label="Valeur" className="px-5 py-4 text-right text-slate-600 font-semibold">
-                          {formatPrice(item.valeur)}
-                        </td>
-
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Pagination */}
-            {totalPages > 1 && (
-              <div className="flex items-center justify-between px-5 py-4 border-t border-slate-100">
-                <p className="text-sm text-slate-500">
-                  Page {currentPage} sur {totalPages} · {total} produits
-                </p>
-                <div className="flex gap-2">
-                  <button
-                    disabled={offset === 0}
-                    onClick={() => paginate(offset - LIMIT)}
-                    className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 transition-all"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    disabled={offset + LIMIT >= total}
-                    onClick={() => paginate(offset + LIMIT)}
-                    className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 transition-all"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            )}
-          </>
-        )}
-      </div>}
-
-      {/* ══════════════════════════════════════
-          JOURNAL DES MOUVEMENTS RÉCENTS
-      ══════════════════════════════════════ */}
-      {mainTab === "stock" && movements.length > 0 && (
-        <div className="bg-white rounded-2xl border border-slate-100 overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-100">
-            <h2 className="font-bold text-slate-800 text-sm">Mouvements récents</h2>
-          </div>
-          <div className="divide-y divide-slate-50">
-            {movements.map(mv => (
-              <div key={mv.id} className="flex items-center gap-4 px-5 py-3">
-                <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                  mv.type === "entree"
-                    ? "bg-emerald-100 text-emerald-600"
-                    : mv.type === "retrait"
-                    ? "bg-red-100 text-red-600"
-                    : "bg-slate-100 text-slate-500"
-                }`}>
-                  {mv.type === "entree"
-                    ? <ArrowUpRight className="w-3.5 h-3.5" />
-                    : mv.type === "retrait"
-                    ? <ArrowDownLeft className="w-3.5 h-3.5" />
-                    : <TrendingDown className="w-3.5 h-3.5" />}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-semibold text-slate-800 truncate">{mv.nom_produit}</p>
-                  <p className="text-xs text-slate-400">
-                    {mv.type === "entree" ? "Entrée" : mv.type === "retrait" ? "Retrait client" : mv.type.charAt(0).toUpperCase() + mv.type.slice(1)}
-                    {mv.motif ? ` · ${mv.motif}` : ""}
-                    {mv.ref_commande ? ` · Réf. ${mv.ref_commande}` : ""}
-                    {mv.admin_nom ? ` · ${mv.admin_nom}` : ""}
-                  </p>
-                </div>
-                <div className={`text-sm font-bold shrink-0 ${mv.type === "entree" ? "text-emerald-600" : "text-red-600"}`}>
-                  {mv.type === "entree" ? "+" : "−"}{mv.quantite} u.
-                </div>
-                <div className="text-xs text-slate-400 shrink-0 hidden sm:block">
-                  {new Date(mv.created_at).toLocaleDateString("fr-FR", {
-                    day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit",
-                  })}
-                </div>
-              </div>
+      {/* ── View and filter ── */}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <div role="group" aria-label="Affichage" className="h-10 p-1 inline-flex rounded-[10px] bg-slate-200/70 text-sm">
+            {([["stock", "Stock"], ["entrees", "Entrées"]] as const).map(([tab, name]) => (
+              <button key={tab} type="button" aria-pressed={view.tab === tab} onClick={() => view.tab !== tab && show({ tab })}
+                className={`px-3.5 rounded-[8px] font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${view.tab === tab ? "bg-white text-emerald-800 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>
+                {name}
+              </button>
             ))}
           </div>
+          {isStock && (
+            <Select aria-label="Niveau de stock" value={view.filter} onChange={e => show({ filter: e.target.value as Filter })}>
+              <option value="all">Tous les stocks</option>
+              <option value="faible">Stock faible ({stats.stock_faible})</option>
+              <option value="epuise">Épuisés ({stats.epuises})</option>
+            </Select>
+          )}
         </div>
+        {filtered && (
+          <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
+            {!loading && !listError && <p role="status"><strong className="text-slate-900">{total}</strong> résultat{total > 1 ? "s" : ""}</p>}
+            <button type="button" onClick={() => show({ q: "", filter: "all" })} className="h-8 px-2 font-semibold text-slate-500 underline underline-offset-2 hover:text-slate-800">Effacer</button>
+          </div>
+        )}
+      </div>
+
+      {listError && (
+        <p role="alert" className={alertBox}>
+          <AlertTriangle className="w-4 h-4 shrink-0" /> {listError}
+          <button type="button" onClick={() => load(view)} className="ml-auto shrink-0 font-semibold underline underline-offset-2">Réessayer</button>
+        </p>
       )}
 
-      {/* ══════════════════════════════════════
-          MODAL RETRAIT / ENTRÉE
-      ══════════════════════════════════════ */}
-      {modalMode && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          {/* Backdrop */}
-          <div
-            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
-            onClick={closeModal}
-          />
-
-          {/* Panel */}
-          <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-5 max-h-[calc(100dvh-2rem)] overflow-y-auto">
-            {/* Header modal */}
+      {/* ── List ── */}
+      {loading || (empty && !listError) ? (
+        <div className="bg-white rounded-[12px] shadow-sm py-20 flex flex-col items-center gap-3 text-slate-500">
+          {loading
+            ? <><Loader2 className="w-8 h-8 animate-spin" /><p className="text-sm font-semibold">Chargement…</p></>
+            : <><Package className="w-10 h-10 opacity-30" /><p className="font-semibold">{isStock ? "Aucun produit trouvé" : "Aucune entrée trouvée"}</p></>}
+        </div>
+      ) : !listError && (
+        <>
+          {isStock ? <StockBoutiqueTable items={items} onWithdraw={canAjustement ? openRetrait : undefined} /> : <EntreesTable entrees={entrees} />}
+          {totalPages > 1 && (
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center ${
-                  modalMode === "retrait" ? "bg-red-100 text-red-600" : "bg-emerald-100 text-emerald-600"
-                }`}>
-                  {modalMode === "retrait"
-                    ? <ArrowDownLeft className="w-5 h-5" />
-                    : <ArrowUpRight className="w-5 h-5" />}
-                </div>
-                <div>
-                  <h3 className="font-bold text-slate-900">
-                    {modalMode === "retrait" ? "Retrait stock" : "Entrée stock"}
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    {modalMode === "retrait"
-                      ? "Retour client ou produit retiré"
-                      : "Réapprovisionnement boutique"}
-                  </p>
-                </div>
+              <p className="text-sm text-slate-600">Page {view.offset / LIMIT + 1} sur {totalPages} · {total} résultats</p>
+              <div className="flex gap-2">
+                <button type="button" aria-label="Page précédente" disabled={view.offset === 0} onClick={() => show({ offset: view.offset - LIMIT })} className={pageButton}><ChevronLeft className="w-4 h-4" /></button>
+                <button type="button" aria-label="Page suivante" disabled={view.offset + LIMIT >= total} onClick={() => show({ offset: view.offset + LIMIT })} className={pageButton}><ChevronRight className="w-4 h-4" /></button>
               </div>
-              <button
-                onClick={closeModal}
-                className="p-2 rounded-xl hover:bg-slate-100 text-slate-400 transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ── Latest movements ── */}
+      {isStock && movements.length > 0 && (
+        <section className="bg-white rounded-[12px] shadow-sm px-4 py-3.5">
+          <h2 className="mb-2 text-sm font-bold text-slate-900">Mouvements récents</h2>
+          <ul className="divide-y divide-slate-100">
+            {movements.map(m => {
+              const when = moment(m.created_at), q = quantity(m);
+              return (
+                <li key={m.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-slate-900 break-words leading-snug">{m.nom_produit}</p>
+                    <p className="mt-0.5 text-xs text-slate-600 break-words">
+                      {[m.type === "retrait" ? "Retrait" : "", m.motif, m.ref_commande, `${when.jour} ${when.heure}`, m.admin_nom].filter(Boolean).join(" · ")}
+                    </p>
+                  </div>
+                  <span className={`shrink-0 font-bold tabular-nums ${q.color}`}>{q.label}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      {/* ── Withdrawal window ── */}
+      {retrait && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-slate-900/50" onClick={closeRetrait} />
+          <form onSubmit={submitRetrait} role="dialog" aria-modal="true" aria-labelledby="retrait-stock"
+            className="relative bg-white rounded-[12px] shadow-xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-4 border-b border-slate-200">
+              <div className="min-w-0">
+                <h3 id="retrait-stock" className="font-bold text-slate-900 text-lg">Retirer du stock</h3>
+                <p className="mt-0.5 text-sm text-slate-600">Retour client ou produit retiré de la vente</p>
+              </div>
+              <button type="button" aria-label="Fermer" onClick={closeRetrait} className="w-10 h-10 -mt-1.5 -mr-2 shrink-0 inline-flex items-center justify-center rounded-[10px] hover:bg-slate-100 text-slate-600 transition-colors"><X className="w-5 h-5" /></button>
             </div>
 
-            {/* Sélection produit */}
-            <div>
-              <label className="block text-xs font-bold text-slate-500 mb-1.5">Produit *</label>
-              {modalProduct ? (
-                <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200">
-                  <Package className="w-4 h-4 text-slate-400 shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <p className="font-semibold text-slate-800 text-sm truncate">{modalProduct.nom}</p>
-                    <p className="text-xs text-slate-400 font-mono">{modalProduct.reference}</p>
+            <div className="p-5 space-y-5">
+              {retrait.product ? (
+                <div className="flex items-center justify-between gap-3 p-3 rounded-[10px] bg-slate-100">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-slate-900 text-sm break-words leading-snug">{retrait.product.nom}</p>
+                    <p className="mt-0.5 text-xs text-slate-600">{retrait.product.reference} · {units(retrait.product.quantite)} en stock</p>
                   </div>
-                  <div className="text-right shrink-0">
-                    <p className="text-xs text-slate-500">Stock actuel</p>
-                    <p className={`font-bold text-sm ${stockColor(modalProduct)}`}>{modalProduct.quantite} u.</p>
-                  </div>
-                  <button
-                    onClick={() => setModalProduct(null)}
-                    className="p-1 rounded-lg hover:bg-slate-200 text-slate-400 transition-colors"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
+                  <button type="button" onClick={() => setRetrait({ ...retrait, product: null })} className="shrink-0 text-sm font-semibold text-slate-600 underline underline-offset-2 hover:text-slate-900">Changer</button>
                 </div>
               ) : (
-                <select
-                  className="w-full px-3 py-2.5 text-sm bg-white rounded-xl border border-slate-200 focus:border-amber-400 outline-none transition-all"
-                  value=""
-                  onChange={e => {
-                    const found = items.find(i => i.produit_id === Number(e.target.value));
-                    if (found) setModalProduct(found);
-                  }}
-                >
-                  <option value="" disabled>— Sélectionner un produit —</option>
-                  {items.map(i => (
-                    <option key={i.produit_id} value={i.produit_id}>
-                      {i.nom} — {i.quantite} u. en stock
-                    </option>
-                  ))}
-                </select>
+                <div>
+                  <label htmlFor="retrait-produit" className={label}>Produit</label>
+                  <div className="relative">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
+                    <input id="retrait-produit" type="text" autoFocus autoComplete="off" value={retrait.search} placeholder="Nom ou référence"
+                      onChange={e => setRetrait({ ...retrait, search: e.target.value })} className={`${FIELD} w-full pl-9 max-sm:text-base`} />
+                  </div>
+                  <div className="mt-2 max-h-56 overflow-y-auto rounded-[10px] bg-slate-50">
+                    {retrait.products === null
+                      ? <p className="flex items-center gap-2 p-3 text-sm text-slate-600"><Loader2 className="w-4 h-4 animate-spin" /> Chargement…</p>
+                      : matches.length === 0
+                        ? <p className="p-3 text-sm text-slate-600">Aucun produit en stock à ce nom. Les variantes et les produits externes ne se retirent pas ici.</p>
+                        : matches.map(p => (
+                          <button key={p.produit_id} type="button" onClick={() => setRetrait({ ...retrait, product: p })}
+                            className="w-full flex items-center justify-between gap-3 px-3 py-2.5 text-left text-sm hover:bg-emerald-100 focus:outline-none focus-visible:bg-emerald-100">
+                            <span className="min-w-0"><span className="block font-semibold text-slate-900 break-words leading-snug">{p.nom}</span><span className="text-xs text-slate-600">{p.reference}</span></span>
+                            <span className="shrink-0 font-bold text-slate-900 tabular-nums">{p.quantite}</span>
+                          </button>
+                        ))}
+                  </div>
+                </div>
               )}
-            </div>
 
-            {/* Quantité */}
-            <div>
-              <label className="block text-xs font-bold text-slate-500 mb-1.5">
-                Quantité (unités) *
-              </label>
-              <input
-                type="number"
-                min="1"
-                value={modalQty}
-                onChange={e => setModalQty(e.target.value)}
-                className="w-full px-3 py-2.5 text-sm bg-white rounded-xl border border-slate-200 focus:border-amber-400 outline-none transition-all font-display font-700 text-lg"
-                placeholder="0"
-              />
-            </div>
-
-            {/* Motif (retrait uniquement) */}
-            {modalMode === "retrait" && (
               <div>
-                <label className="block text-xs font-bold text-slate-500 mb-1.5">Motif du retrait *</label>
-                <select
-                  value={modalMotif}
-                  onChange={e => setModalMotif(e.target.value)}
-                  className="w-full px-3 py-2.5 text-sm bg-white rounded-xl border border-slate-200 focus:border-amber-400 outline-none transition-all"
-                >
-                  {MOTIFS.map(m => (
-                    <option key={m} value={m}>{m}</option>
-                  ))}
-                </select>
+                <label htmlFor="retrait-quantite" className={label}>Quantité</label>
+                <input id="retrait-quantite" type="number" inputMode="numeric" min={1} step={1} value={retrait.qty}
+                  onChange={e => setRetrait({ ...retrait, qty: e.target.value })} aria-describedby="retrait-reste" className={`${FIELD} w-full max-sm:text-base`} />
+                <p id="retrait-reste" aria-live="polite" className={`mt-1.5 text-sm ${tooMany ? "font-semibold text-red-700" : "text-slate-600"}`}>
+                  {retrait.product && (tooMany ? `Il n'y a que ${units(retrait.product.quantite)} en stock.`
+                    : validQty ? `Il restera ${units(retrait.product.quantite - qty)}.` : "Indiquez une quantité entière.")}
+                </p>
               </div>
-            )}
 
-            {/* Référence commande */}
-            <div>
-              <label className="block text-xs font-bold text-slate-500 mb-1.5">
-                Référence commande
-                <span className="font-normal text-slate-400 ml-1">(optionnel)</span>
-              </label>
-              <input
-                type="text"
-                value={modalRef}
-                onChange={e => setModalRef(e.target.value)}
-                placeholder="CMD-20250101-XXXX"
-                className="w-full px-3 py-2.5 text-sm bg-white rounded-xl border border-slate-200 focus:border-amber-400 outline-none transition-all font-mono"
-              />
+              <div>
+                <label htmlFor="retrait-motif" className={label}>Motif</label>
+                <Select id="retrait-motif" value={retrait.motif} onChange={e => setRetrait({ ...retrait, motif: e.target.value })} className="w-full">
+                  {MOTIFS.map(m => <option key={m} value={m}>{m}</option>)}
+                </Select>
+              </div>
+
+              <div>
+                <label htmlFor="retrait-ref" className={label}>Référence de commande <span className="font-normal text-slate-500">(facultatif)</span></label>
+                <input id="retrait-ref" type="text" value={retrait.ref} onChange={e => setRetrait({ ...retrait, ref: e.target.value })} className={`${FIELD} w-full max-sm:text-base`} />
+              </div>
+
+              {retrait.error && <p role="alert" className={alertBox}><AlertTriangle className="w-4 h-4 shrink-0" /> {retrait.error}</p>}
+
+              <div className="flex gap-2">
+                <button type="submit" disabled={!retrait.product || !validQty || tooMany || retrait.saving}
+                  className={`${CONTROL} h-11 flex-1 inline-flex items-center justify-center gap-2 bg-emerald-800 text-white font-semibold hover:bg-emerald-900 disabled:opacity-50`}>
+                  {retrait.saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />} Retirer
+                </button>
+                <button type="button" onClick={closeRetrait} disabled={retrait.saving} className={`${FIELD} h-11 font-semibold`}>Annuler</button>
+              </div>
             </div>
-
-            {/* Erreur */}
-            {modalError && (
-              <div className="flex items-center gap-2 px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                {modalError}
-              </div>
-            )}
-
-            {/* Résumé */}
-            {modalProduct && Number(modalQty) > 0 && (
-              <div className={`px-4 py-3 rounded-xl text-sm font-semibold ${
-                modalMode === "retrait" ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700"
-              }`}>
-                {modalMode === "retrait" ? (
-                  <>
-                    Stock après retrait :{" "}
-                    <span className="font-bold">
-                      {Math.max(0, modalProduct.quantite - Number(modalQty))} u.
-                    </span>
-                    {" "}(−{modalQty} u.)
-                  </>
-                ) : (
-                  <>
-                    Stock après entrée :{" "}
-                    <span className="font-bold">
-                      {modalProduct.quantite + Number(modalQty)} u.
-                    </span>
-                    {" "}(+{modalQty} u.)
-                  </>
-                )}
-              </div>
-            )}
-
-            {/* Boutons */}
-            <div className="flex gap-3 pt-1">
-              <button
-                onClick={submitMouvement}
-                disabled={modalSaving || !modalProduct || !Number(modalQty)}
-                className={`flex-1 flex items-center justify-center gap-2 py-3 rounded-2xl font-bold text-sm transition-all disabled:opacity-50 ${
-                  modalMode === "retrait"
-                    ? "bg-red-600 text-white hover:bg-red-700"
-                    : "bg-emerald-600 text-white hover:bg-emerald-700"
-                }`}
-              >
-                {modalSaving
-                  ? <Loader2 className="w-4 h-4 animate-spin" />
-                  : <Check className="w-4 h-4" />}
-                {modalMode === "retrait" ? "Confirmer le retrait" : "Confirmer l'entrée"}
-              </button>
-              <button
-                onClick={closeModal}
-                className="px-5 py-3 rounded-2xl border border-slate-200 text-slate-600 text-sm font-semibold hover:bg-slate-50 transition-colors"
-              >
-                Annuler
-              </button>
-            </div>
-          </div>
+          </form>
         </div>
       )}
     </div>
+  );
+}
+
+function EntreesTable({ entrees }: { entrees: Entree[] }) {
+  const cell = "px-2.5 2xl:px-4 py-3 align-top", second = "mt-0.5 text-[13px] text-slate-600";
+  return (
+    <>
+      <div className="xl:hidden grid md:grid-cols-2 gap-2">
+        {entrees.map(e => {
+          const when = moment(e.created_at);
+          return (
+            <div key={e.id} className="min-w-0 bg-white rounded-[12px] shadow-sm p-3.5">
+              <p className="text-xs text-slate-600">{when.jour} {when.heure} · {e.reference}</p>
+              <div className="mt-2 flex items-baseline justify-between gap-3">
+                <span className="min-w-0 break-words leading-snug font-semibold text-slate-900">{e.nom_produit}</span>
+                <span className="shrink-0 text-lg font-bold text-emerald-700 tabular-nums">+ {e.quantite}</span>
+              </div>
+              <p className="mt-0.5 text-xs text-slate-600 break-words">{[e.motif, e.ref_commande].filter(Boolean).join(" · ")}</p>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="hidden xl:block bg-white rounded-[12px] shadow-sm overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-200/70 text-slate-700">
+            <tr>
+              {["Date", "Produit", "Quantité", "Motif"].map(h => (
+                <th key={h} scope="col" className={`px-2.5 2xl:px-4 py-3 text-[13px] font-semibold whitespace-nowrap ${h === "Quantité" ? "text-right" : "text-left"}`}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {entrees.map(e => {
+              const when = moment(e.created_at);
+              return (
+                <tr key={e.id} className="hover:bg-slate-50 transition-colors">
+                  <td className={`${cell} whitespace-nowrap`}><p className="font-medium text-slate-900">{when.jour}</p><p className={second}>{when.heure}</p></td>
+                  <td className={cell}><p className="font-semibold text-slate-900 break-words leading-snug">{e.nom_produit}</p><p className={second}>{e.reference}</p></td>
+                  <td className={`${cell} text-right text-base font-bold text-emerald-700 tabular-nums whitespace-nowrap`}>+ {e.quantite}</td>
+                  <td className={cell}><p className="text-slate-700">{e.motif ?? "—"}</p><p className={second}>{e.ref_commande}</p></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }

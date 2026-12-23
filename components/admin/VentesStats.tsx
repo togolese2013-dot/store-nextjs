@@ -18,21 +18,22 @@ export interface VentesStatsData {
 
 const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? "s" : ""}`;
 const solde  = (j: VentesJour) => j.ventes + j.rentrees - j.depenses;
-const signed = (n: number) => `${n > 0 ? "+" : "−"} ${formatPrice(Math.abs(n))}`;
+type Format  = (n: number) => string;
+const signed = (n: number, format: Format = formatPrice) => `${n > 0 ? "+" : "−"} ${format(Math.abs(n))}`;
 const day    = (iso: string, weekday: "narrow" | "long") =>
   new Date(`${iso}T00:00:00Z`).toLocaleDateString("fr-FR", { weekday, timeZone: "UTC" });
 
-/** Change since yesterday; `goodUp` tells whether an increase is good news. */
-function Ecart({ value, goodUp }: { value: number; goodUp: boolean }) {
+/** Change since yesterday; `goodUp` tells whether an increase is good news (left out: neither). */
+export function Ecart({ value, goodUp, format }: { value: number; goodUp?: boolean; format?: Format }) {
   if (value === 0) return <p className="mt-1 text-xs text-slate-500">Comme hier</p>;
   return (
     <p className="mt-1 text-xs text-slate-500">
-      <span className={`font-semibold tabular-nums whitespace-nowrap ${value > 0 === goodUp ? "text-emerald-700" : "text-red-700"}`}>{signed(value)}</span> / hier
+      <span className={`font-semibold tabular-nums whitespace-nowrap ${goodUp === undefined ? "text-slate-700" : value > 0 === goodUp ? "text-emerald-700" : "text-red-700"}`}>{signed(value, format)}</span> / hier
     </p>
   );
 }
 
-function Courbe({ values, className }: { values: number[]; className: string }) {
+export function Courbe({ values, className }: { values: number[]; className: string }) {
   const max = Math.max(...values, 0), min = Math.min(...values, 0);
   if (max === min) return null;
   const points = values.map((v, i) => `${(i / (values.length - 1)) * 100},${22 - ((v - min) / (max - min)) * 20}`).join(" ");
@@ -44,16 +45,17 @@ function Courbe({ values, className }: { values: number[]; className: string }) 
 }
 
 /** Daily balances around a zero line: a day in deficit goes down. */
-function Barres({ jours }: { jours: VentesJour[] }) {
-  const values = jours.map(solde);
+export function Barres({ jours, values, title, format = formatPrice }: {
+  jours: { jour: string }[]; values: number[]; title: string; format?: Format;
+}) {
   const max = Math.max(...values, 0), min = Math.min(...values, 0);
   const range = max - min || 1;
   return (
     <div role="img" className="mt-4 flex-1 flex flex-col"
-      aria-label={`Solde des 7 derniers jours : ${jours.map((j, i) => `${day(j.jour, "long")} ${formatPrice(values[i])}`).join(", ")}`}>
+      aria-label={`${title} : ${jours.map((j, i) => `${day(j.jour, "long")} ${format(values[i])}`).join(", ")}`}>
       <div className="flex gap-1.5 flex-1 min-h-14">
         {jours.map((j, i) => (
-          <div key={j.jour} title={`${day(j.jour, "long")} : ${formatPrice(values[i])}`} className="relative flex-1">
+          <div key={j.jour} title={`${day(j.jour, "long")} : ${format(values[i])}`} className="relative flex-1">
             <div className={`absolute inset-x-0 min-h-[2px] rounded-[3px] ${values[i] < 0 ? "bg-red-300" : i === jours.length - 1 ? "bg-emerald-200" : "bg-emerald-500/70"}`}
               style={{ top: `${((max - Math.max(values[i], 0)) / range) * 100}%`, height: `${(Math.abs(values[i]) / range) * 100}%` }} />
           </div>
@@ -66,15 +68,15 @@ function Barres({ jours }: { jours: VentesJour[] }) {
   );
 }
 
-function Carte({ title, icon: Icon, value, children }: {
-  title: string; icon: React.ElementType; value: string; children: React.ReactNode;
+export function Carte({ title, icon: Icon, value, color = "text-slate-900", children }: {
+  title: string; icon: React.ElementType; value: string; color?: string; children: React.ReactNode;
 }) {
   return (
     <div className="min-w-0 bg-white rounded-[12px] p-3 sm:p-4 shadow-sm">
       <p className="flex items-center justify-between gap-1 text-xs font-medium text-slate-500">
         {title} <Icon className="w-4 h-4 shrink-0 text-slate-400" />
       </p>
-      <p className="mt-1 text-base sm:text-xl font-bold text-slate-900 tabular-nums whitespace-nowrap">{value}</p>
+      <p className={`mt-1 text-base sm:text-xl font-bold ${color} tabular-nums whitespace-nowrap`}>{value}</p>
       {children}
     </div>
   );
@@ -91,7 +93,7 @@ export default function VentesStats({ stats }: { stats: VentesStatsData }) {
         <p className="text-sm text-emerald-100">Solde du jour</p>
         <p className="mt-0.5 text-3xl font-bold tabular-nums whitespace-nowrap">{formatPrice(solde(today))}</p>
         <p className="mt-1 text-xs text-emerald-100">{ecart === 0 ? "Comme hier" : `${signed(ecart)} par rapport à hier`}</p>
-        <Barres jours={jours} />
+        <Barres jours={jours} values={jours.map(solde)} title="Solde des 7 derniers jours" />
       </div>
 
       <div className="grid grid-cols-2 gap-2 sm:gap-3">

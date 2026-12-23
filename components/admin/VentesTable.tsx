@@ -23,8 +23,8 @@ const MODES: Record<string, string> = {
   moov_money: "Moov Money", moov_direct: "Moov Money", virement_bancaire: "Virement", virement: "Virement",
 };
 
-const GREEN = "bg-emerald-100 text-emerald-800", AMBER = "bg-amber-100 text-amber-800";
-const RED   = "bg-red-100 text-red-800",         GREY  = "bg-slate-200/70 text-slate-700";
+export const GREEN = "bg-emerald-100 text-emerald-800", AMBER = "bg-amber-100 text-amber-800";
+export const RED   = "bg-red-100 text-red-800",         GREY  = "bg-slate-200/70 text-slate-700";
 
 /** Everything a row shows, worked out once for the table and the phone cards. */
 function describe(f: Facture) {
@@ -63,11 +63,11 @@ function describe(f: Facture) {
   };
 }
 
-function Tag({ label, color }: { label: string; color: string }) {
+export function Tag({ label, color }: { label: string; color: string }) {
   return <span className={`inline-flex px-2 py-0.5 rounded-[8px] text-xs font-semibold whitespace-nowrap ${color}`}>{label}</span>;
 }
 
-const ICON_BUTTON = "w-9 h-9 inline-flex items-center justify-center rounded-[10px] text-slate-600 hover:bg-slate-200/70 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 aria-expanded:bg-emerald-800 aria-expanded:text-white";
+export const ICON_BUTTON = "w-9 h-9 inline-flex items-center justify-center rounded-[10px] text-slate-600 hover:bg-slate-200/70 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 aria-expanded:bg-emerald-800 aria-expanded:text-white";
 const HEADERS = ["Date", "Référence", "Client", "Montant", "Statut", "Paiement", "Vendeur", "Actions"];
 const MENU_WIDTH = 264;
 

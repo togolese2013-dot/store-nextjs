@@ -2018,6 +2018,8 @@ export interface BoutiqueStockItem {
   seuil_alerte:  number;
   valeur:        number;
   entrepot_nom?: string;
+  /** Kept by a supplier: `quantite` is then only a "can be sold" placeholder, not a real stock */
+  externe:       boolean;
 }
 
 export interface BoutiqueStats {
@@ -2026,6 +2028,9 @@ export interface BoutiqueStats {
   stock_faible:    number;
   epuises:         number;
 }
+
+/** Units that came in and went out of the shop on one day */
+export interface BoutiqueJour { jour: string; entrees: number; sorties: number }
 
 export interface BoutiqueMouvement {
   id:           number;
@@ -2103,14 +2108,24 @@ async function ensureBoutiqueStockPopulated(): Promise<void> {
 
 export async function getStockBoutiqueStats(): Promise<BoutiqueStats> {
   await ensureBoutiqueStockPopulated();
+  // Same rows as getStockBoutiqueList: one per variant, and no supplier product
   const [rows] = await db.execute<mysql.RowDataPacket[]>(`
     SELECT
-      (SELECT COUNT(*) FROM produits)                                                        AS total_produits,
-      COALESCE(SUM(bs.quantite * p.prix_unitaire), 0)                                      AS valeur_boutique,
-      SUM(CASE WHEN bs.quantite > 0 AND bs.quantite <= bs.seuil_alerte THEN 1 ELSE 0 END) AS stock_faible,
-      SUM(CASE WHEN bs.quantite = 0 THEN 1 ELSE 0 END)                                     AS epuises
-    FROM boutique_stock bs
-    JOIN produits p ON p.id = bs.produit_id
+      (SELECT COUNT(*) FROM produits)                                             AS total_produits,
+      COALESCE(SUM(s.quantite * s.prix), 0)                                       AS valeur_boutique,
+      SUM(CASE WHEN s.quantite > 0 AND s.quantite <= s.seuil THEN 1 ELSE 0 END)   AS stock_faible,
+      SUM(CASE WHEN s.quantite = 0 THEN 1 ELSE 0 END)                             AS epuises
+    FROM (
+      SELECT bs.quantite, p.prix_unitaire AS prix, bs.seuil_alerte AS seuil
+      FROM boutique_stock bs
+      JOIN produits p ON p.id = bs.produit_id
+      WHERE p.entrepot_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM product_variants pv WHERE pv.produit_id = p.id)
+      UNION ALL
+      SELECT pv.stock_boutique, CASE WHEN pv.prix > 0 THEN pv.prix ELSE p.prix_unitaire END, 5
+      FROM product_variants pv
+      JOIN produits p ON p.id = pv.produit_id
+    ) s
   `);
   const r = rows[0] ?? {};
   return {
@@ -2119,6 +2134,41 @@ export async function getStockBoutiqueStats(): Promise<BoutiqueStats> {
     stock_faible:    Number(r.stock_faible    ?? 0),
     epuises:         Number(r.epuises         ?? 0),
   };
+}
+
+/** Units in and out of the shop over the last 7 days, oldest first. */
+export async function getBoutiqueJours(): Promise<BoutiqueJour[]> {
+  const jours: BoutiqueJour[] = Array.from({ length: 7 }, (_, i) => ({
+    jour: new Date(Date.now() - (6 - i) * 864e5).toISOString().slice(0, 10), entrees: 0, sorties: 0,
+  }));
+  // Adjustments are left out: they hold the new stock level, not a number of units moved.
+  // Supplier products are too: their sales take nothing out of the shop.
+  const [rows] = await db.execute<mysql.RowDataPacket[]>(
+    `SELECT DATEDIFF(CURDATE(), bm.created_at) AS ago,
+            SUM(CASE WHEN bm.type = 'entree' THEN bm.quantite ELSE 0 END)               AS entrees,
+            SUM(CASE WHEN bm.type IN ('sortie','retrait') THEN bm.quantite ELSE 0 END)  AS sorties
+     FROM boutique_mouvements bm
+     JOIN produits p ON p.id = bm.produit_id
+     WHERE bm.created_at >= CURDATE() - INTERVAL 6 DAY AND bm.created_at < CURDATE() + INTERVAL 1 DAY
+       AND p.entrepot_id IS NULL
+     GROUP BY ago`
+  );
+  for (const r of rows) {
+    const day = jours[6 - Number(r.ago)];
+    if (day) { day.entrees = Number(r.entrees); day.sorties = Number(r.sorties); }
+  }
+  return jours;
+}
+
+/** Units are only tracked by product here: a variant or a supplier product has its stock elsewhere. */
+export async function hasOwnBoutiqueStock(produitId: number): Promise<boolean> {
+  const [rows] = await db.execute<mysql.RowDataPacket[]>(
+    `SELECT 1 FROM produits p
+     WHERE p.id = ? AND p.entrepot_id IS NULL
+       AND NOT EXISTS (SELECT 1 FROM product_variants pv WHERE pv.produit_id = p.id)`,
+    [produitId]
+  );
+  return rows.length > 0;
 }
 
 export async function getStockBoutiqueList(opts: {
@@ -2153,6 +2203,7 @@ export async function getStockBoutiqueList(opts: {
             COALESCE(c.nom,'') AS categorie_nom,
             CASE WHEN p.entrepot_id IS NOT NULL THEN 999 ELSE COALESCE(bs.quantite,0) END AS quantite,
             COALESCE(bs.seuil_alerte,5) AS seuil_alerte,
+            p.entrepot_id IS NOT NULL AS externe,
             e.nom AS entrepot_nom
      FROM produits p
      LEFT JOIN boutique_stock bs ON bs.produit_id = p.id
@@ -2208,8 +2259,9 @@ export async function getStockBoutiqueList(opts: {
     remise:        Number(r.remise ?? 0),
     quantite:      Number(r.quantite),
     seuil_alerte:  Number(r.seuil_alerte),
-    valeur:        Number(r.quantite) * Number(r.prix_unitaire),
+    valeur:        r.externe ? 0 : Number(r.quantite) * Number(r.prix_unitaire),
     entrepot_nom:  r.entrepot_nom ?? undefined,
+    externe:       Boolean(r.externe),
   });
 
   const all = [

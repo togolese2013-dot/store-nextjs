@@ -44,11 +44,11 @@ const PAIEMENTS: Record<string, string> = { complet: "Payé en totalité", acomp
 const STATUTS:   Record<string, string> = { valide: "Validé", brouillon: "Brouillon", annule: "Annulé" };
 
 // Exact radii: the theme makes the named ones (rounded-lg, rounded-xl…) much rounder
-const CONTROL = "h-10 px-3.5 rounded-[10px] text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600";
-const FIELD   = `${CONTROL} bg-slate-200/70 text-slate-700 hover:bg-slate-200`;
+export const CONTROL = "h-10 px-3.5 rounded-[10px] text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600";
+export const FIELD   = `${CONTROL} bg-slate-200/70 text-slate-700 hover:bg-slate-200`;
 
 /** Native list with its own arrow: the browser's one sticks to the right edge. */
-function Select({ className = "", ...props }: React.SelectHTMLAttributes<HTMLSelectElement>) {
+export function Select({ className = "", ...props }: React.SelectHTMLAttributes<HTMLSelectElement>) {
   return (
     <span className={`relative inline-block ${className}`}>
       <select {...props} className={`${FIELD} w-full appearance-none pr-9 font-normal`} />

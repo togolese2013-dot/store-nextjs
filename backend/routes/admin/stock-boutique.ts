@@ -3,7 +3,7 @@ import { getSession } from "../../lib/auth";
 import { hasPageAccess } from "@/lib/admin-permissions";
 import {
   getStockBoutiqueStats, getStockBoutiqueList, getRecentBoutiqueMovements,
-  createBoutiqueMouvement,
+  createBoutiqueMouvement, getBoutiqueJours, hasOwnBoutiqueStock,
 } from "@/lib/admin-db";
 import { db } from "@/lib/db";
 import type mysql from "mysql2/promise";
@@ -19,14 +19,15 @@ router.get("/api/admin/stock-boutique", async (req, res) => {
     const limit  = Math.min(500, Math.max(1, Number(req.query.limit) || 50));
     const offset = Math.max(0, Number(req.query.offset) || 0);
 
-    const [stats, { items, total }, movements, prodCount] = await Promise.all([
+    const [stats, { items, total }, movements, jours, prodCount] = await Promise.all([
       getStockBoutiqueStats(),
       getStockBoutiqueList({ search: q, filter, limit, offset }),
       getRecentBoutiqueMovements(20),
+      getBoutiqueJours(),
       (db as import("mysql2/promise").Pool).execute<mysql.RowDataPacket[]>("SELECT COUNT(*) AS cnt FROM produits"),
     ]);
     stats.total_produits = Number((prodCount[0] as mysql.RowDataPacket[])[0]?.cnt ?? stats.total_produits);
-    res.json({ stats, items, total, movements });
+    res.json({ stats, items, total, movements, jours });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Erreur serveur";
     if (message.includes("doesn't exist") || message.includes("ER_NO_SUCH_TABLE")) {
@@ -53,6 +54,9 @@ router.post("/api/admin/stock-boutique/mouvement", async (req, res) => {
     }
     if (Number(quantite) <= 0) {
       return res.status(400).json({ error: "La quantité doit être supérieure à 0." });
+    }
+    if (!await hasOwnBoutiqueStock(Number(produit_id))) {
+      return res.status(400).json({ error: "Ce produit a des variantes ou vient d'un fournisseur : son stock ne se modifie pas ici." });
     }
     await createBoutiqueMouvement({
       produit_id:   Number(produit_id),

@@ -2,6 +2,7 @@ import {
   getStockBoutiqueStats,
   getStockBoutiqueList,
   getRecentBoutiqueMovements,
+  getBoutiqueJours,
 } from "@/lib/admin-db";
 import StockBoutiqueManager from "@/components/admin/StockBoutiqueManager";
 import { adminCan } from "@/lib/admin-session";
@@ -17,13 +18,15 @@ export default async function StockBoutiquePage() {
   let items:       Awaited<ReturnType<typeof getStockBoutiqueList>>["items"] = [];
   let total        = 0;
   let movements:   Awaited<ReturnType<typeof getRecentBoutiqueMovements>> = [];
+  let jours:       Awaited<ReturnType<typeof getBoutiqueJours>> = [];
   let migrationNeeded = false;
 
   try {
-    [{ items, total }, stats, movements] = await Promise.all([
+    [{ items, total }, stats, movements, jours] = await Promise.all([
       getStockBoutiqueList({ limit: 50, offset: 0 }),
       getStockBoutiqueStats(),
       getRecentBoutiqueMovements(20),
+      getBoutiqueJours(),
     ]);
   } catch {
     migrationNeeded = true;
@@ -52,6 +55,7 @@ export default async function StockBoutiquePage() {
   return (
     <StockBoutiqueManager
       initialStats={stats}
+      initialJours={jours}
       initialItems={items}
       initialTotal={total}
       initialMovements={movements}
