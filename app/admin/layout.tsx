@@ -29,6 +29,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     <AdminShell
       nom={session.nom}
       role={role}
+      poste={session.poste ?? null}
       permissions={permissions}
     >
       {children}

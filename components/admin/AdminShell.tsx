@@ -13,12 +13,13 @@ import type { AdminPermissions } from "@/lib/admin-permissions";
 interface Props {
   nom:         string;
   role:        string;
+  poste:       string | null;
   permissions: AdminPermissions | null;
   children:    React.ReactNode;
 }
 
 /* ── Inner shell — consumes SSE context ─────────────────────────────────── */
-function AdminShellContent({ nom, role, permissions, children }: Props) {
+function AdminShellContent({ nom, role, poste, permissions, children }: Props) {
   const pathname    = usePathname();
   const router      = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -58,6 +59,7 @@ function AdminShellContent({ nom, role, permissions, children }: Props) {
       <AdminSidebar
         nom={nom}
         role={role}
+        poste={poste}
         permissions={permissions}
         mobileOpen={mobileOpen}
         setMobileOpen={setMobileOpen}
