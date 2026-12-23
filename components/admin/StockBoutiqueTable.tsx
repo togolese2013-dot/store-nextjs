@@ -4,7 +4,8 @@ import Image from "next/image";
 import { ArrowDownLeft, Package } from "lucide-react";
 import type { BoutiqueStockItem } from "@/lib/admin-db";
 import { formatPrice } from "@/lib/utils";
-import { AMBER, GREEN, GREY, ICON_BUTTON, RED, Tag } from "@/components/admin/VentesTable";
+import { AMBER, GREEN, GREY, RED, Tag } from "@/components/admin/VentesTable";
+import { ICON_BUTTON } from "@/components/admin/RowMenu";
 
 /** Variants and supplier products have their stock elsewhere: nothing can be taken out here. */
 export const canWithdraw = (item: BoutiqueStockItem) => !item.externe && !item.variant_id && item.quantite > 0;

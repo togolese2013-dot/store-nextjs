@@ -1,648 +1,225 @@
 "use client";
 
-import { useState, useCallback } from "react";
-import {
-  TrendingUp, TrendingDown, Wallet, Banknote, Smartphone,
-  ArrowLeftRight, Pencil, Trash2, X, Plus,
-  Loader2, User, CreditCard, Lock,
-} from "lucide-react";
-import type { FinanceEntry, FinanceStats } from "@/lib/admin-db";
-import PageHeader from "@/components/admin/PageHeader";
-import TabBar     from "@/components/admin/TabBar";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertTriangle, ArrowLeftRight, ChevronLeft, ChevronRight, Loader2, Wallet } from "lucide-react";
+import type { FinanceEntry, FinanceStats as Soldes } from "@/lib/admin-db";
+import type { FinanceListType, FinanceMois } from "@/lib/finance";
+import { CATEGORIES_DEPENSE, SANS_CATEGORIE } from "@/lib/finance-categories";
+import { formatPrice } from "@/lib/utils";
 import ClotureCaisse from "@/components/admin/ClotureCaisse";
-import { MOBILE_CARDS } from "./mobileCards";
+import FilterBar, { CONTROL, FIELD } from "@/components/admin/FilterBar";
+import { EcritureModal, SuppressionModal, TransfertModal } from "@/components/admin/FinanceModals";
+import FinanceStats from "@/components/admin/FinanceStats";
+import FinanceTable, { COMPTES } from "@/components/admin/FinanceTable";
+import PageHeader from "@/components/admin/PageHeader";
 
-// ─── helpers ──────────────────────────────────────────────────────────────────
-
-function fmtNum(n: number) {
-  return new Intl.NumberFormat("fr-FR").format(Math.round(n));
+export interface FinanceData {
+  items:        FinanceEntry[];
+  total:        number;
+  montant:      number;
+  stats:        Soldes;
+  mois:         FinanceMois;
+  utilisateurs: string[];
 }
-
-function fmtDate(dateEntree: string, createdAt?: string) {
-  const dateOnly = new Date(dateEntree + (dateEntree.includes("T") || dateEntree.includes(" ") ? "" : "T12:00:00"));
-  const timeRef  = createdAt ? new Date(createdAt.includes("T") ? createdAt : createdAt.replace(" ", "T")) : null;
-  const date = dateOnly.toLocaleDateString("fr-FR");
-  const time = timeRef ? timeRef.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : null;
-  return time ? `${date} ${time}` : date;
-}
-
-// ─── Mode paiement config ─────────────────────────────────────────────────────
-
-const MODES = [
-  { value: "especes",           label: "Espèces",           icon: Banknote,       color: "text-emerald-600" },
-  { value: "moov_money",        label: "Moov Money",        icon: Smartphone,     color: "text-blue-600"    },
-  { value: "mix_by_yas",        label: "Mix by Yas",        icon: CreditCard,     color: "text-amber-600"   },
-  { value: "virement_bancaire", label: "Virement bancaire", icon: ArrowLeftRight, color: "text-slate-600"   },
-] as const;
-
-type ModePaiement = typeof MODES[number]["value"];
-
-function modeLabel(v: string | null | undefined) {
-  return MODES.find(m => m.value === v)?.label ?? "Espèces";
-}
-
-// ─── Stat Card ────────────────────────────────────────────────────────────────
-
-function StatCard({
-  title, amount, badge, badgeColor, icon: Icon, iconColor,
-}: {
-  title:      string;
-  amount:     number;
-  badge:      string;
-  badgeColor: string;
-  icon:       React.ElementType;
-  iconColor:  string;
-}) {
-  return (
-    <div className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
-      <div className="flex items-start justify-between mb-1">
-        <p className="text-xs font-bold text-slate-400 uppercase tracking-wider leading-tight">{title}</p>
-        <Icon className={`w-8 h-8 ${iconColor} opacity-20`} />
-      </div>
-      <p className="text-2xl font-bold text-slate-900 tabular-nums">
-        {fmtNum(amount)}{" "}
-        <span className="text-base font-semibold text-emerald-500">FCFA</span>
-      </p>
-      <div className="mt-3">
-        <span className={`inline-flex px-2.5 py-1 rounded-full text-xs font-semibold ${badgeColor}`}>
-          {badge}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-// ─── Modal Écriture (Dépense / Rentrée) ──────────────────────────────────────
-
-type ModalType = "depense" | "rentree";
-
-interface EntryModalProps {
-  initialType: ModalType;
-  entry?:      FinanceEntry | null;
-  onClose:     () => void;
-  onSaved:     () => void;
-}
-
-function EntryModal({ initialType, entry, onClose, onSaved }: EntryModalProps) {
-  const isEdit = !!entry;
-
-  const [modalType,    setModalType]    = useState<ModalType>(initialType);
-  const [modePaiement, setModePaiement] = useState<ModePaiement>(
-    (entry?.mode_paiement as ModePaiement) ?? "especes"
-  );
-  const [description, setDescription] = useState(entry?.description ?? "");
-  const [montant,     setMontant]     = useState(entry ? String(entry.montant) : "");
-  const [saving,      setSaving]      = useState(false);
-  const [error,       setError]       = useState("");
-
-  const isDepense  = modalType === "depense";
-  const accentBg   = isDepense ? "bg-red-600 hover:bg-red-700"   : "bg-emerald-600 hover:bg-emerald-700";
-  const accentRing = isDepense ? "focus:ring-red-300"             : "focus:ring-emerald-300";
-  const title      = isEdit
-    ? (isDepense ? "Modifier la dépense" : "Modifier la rentrée")
-    : "Nouvelle écriture";
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!montant) { setError("Montant requis."); return; }
-    setSaving(true); setError("");
-    try {
-      const body = {
-        type:          modalType,
-        mode_paiement: modePaiement,
-        description:   description || null,
-        montant:       Number(montant),
-        // A correction keeps the original day, otherwise the totals of both days would change
-        ...(isEdit ? {} : { date_entree: new Date().toISOString().slice(0, 10) }),
-      };
-      const res = isEdit
-        ? await fetch(`/api/admin/finance/${entry!.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
-        : await fetch("/api/admin/finance",               { method: "POST",  headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      if (!res.ok) { const d = await res.json(); setError(d.error ?? "Erreur"); return; }
-      onSaved();
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto">
-        <div className="flex items-center justify-between px-6 py-5 border-b border-slate-100">
-          <h2 className="font-bold text-lg text-slate-900">{title}</h2>
-          <button onClick={onClose} className="p-2 rounded-xl hover:bg-slate-100 text-slate-400 transition-colors">
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <form onSubmit={submit} className="p-6 space-y-4">
-          {/* Type selector — hidden in edit mode */}
-          {!isEdit && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 mb-2">Type d&apos;écriture</label>
-              <div className="grid grid-cols-2 gap-2">
-                <button type="button" onClick={() => setModalType("depense")}
-                  className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border-2 text-sm font-semibold transition-all ${
-                    isDepense ? "border-red-500 bg-red-50 text-red-700" : "border-slate-200 text-slate-500 hover:border-slate-300"
-                  }`}>
-                  <TrendingDown className="w-4 h-4" /> Dépense
-                </button>
-                <button type="button" onClick={() => setModalType("rentree")}
-                  className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border-2 text-sm font-semibold transition-all ${
-                    !isDepense ? "border-emerald-500 bg-emerald-50 text-emerald-700" : "border-slate-200 text-slate-500 hover:border-slate-300"
-                  }`}>
-                  <TrendingUp className="w-4 h-4" /> Rentrée
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Mode paiement */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-500 mb-1.5">Mode de paiement</label>
-            <select value={modePaiement} onChange={e => setModePaiement(e.target.value as ModePaiement)}
-              className={`w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 ${accentRing} bg-white`}>
-              {MODES.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
-            </select>
-          </div>
-
-          {/* Montant */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-500 mb-1.5">Montant (FCFA) *</label>
-            <input type="number" min="0" step="1" value={montant}
-              onChange={e => setMontant(e.target.value)} required placeholder="0"
-              className={`w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 ${accentRing}`} />
-          </div>
-
-          {/* Description */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-500 mb-1.5">Description</label>
-            <textarea value={description} onChange={e => setDescription(e.target.value)} rows={2}
-              className={`w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 ${accentRing} resize-none`} />
-          </div>
-
-          {error && <p className="text-sm text-red-500">{error}</p>}
-
-          <div className="flex gap-3 pt-1">
-            <button type="button" onClick={onClose}
-              className="flex-1 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50 transition-colors">
-              Annuler
-            </button>
-            <button type="submit" disabled={saving}
-              className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-bold text-white transition-colors disabled:opacity-50 ${accentBg}`}>
-              {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-              {saving ? "Enregistrement…" : isEdit ? "Modifier" : "Enregistrer"}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
-}
-
-// ─── Modal Transfert entre comptes ───────────────────────────────────────────
-
-interface TransfertModalProps {
-  onClose:  () => void;
-  onSaved:  () => void;
-}
-
-function TransfertModal({ onClose, onSaved }: TransfertModalProps) {
-  const [source,      setSource]      = useState<ModePaiement>("especes");
-  const [destination, setDestination] = useState<ModePaiement>("moov_money");
-  const [montant,     setMontant]     = useState("");
-  const [description, setDescription] = useState("");
-  const [saving,      setSaving]      = useState(false);
-  const [error,       setError]       = useState("");
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!montant) { setError("Montant requis."); return; }
-    if (source === destination) { setError("Le compte source et destination doivent être différents."); return; }
-    setSaving(true); setError("");
-    try {
-      const res = await fetch("/api/admin/finance", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          type:               "transfert",
-          mode_paiement:      source,
-          compte_destination: destination,
-          description:        description || `Transfert ${modeLabel(source)} → ${modeLabel(destination)}`,
-          montant:            Number(montant),
-          date_entree:        new Date().toISOString().slice(0, 10),
-        }),
-      });
-      if (!res.ok) { const d = await res.json(); setError(d.error ?? "Erreur"); return; }
-      onSaved();
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto">
-        <div className="flex items-center justify-between px-6 py-5 border-b border-slate-100">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-blue-100 flex items-center justify-center">
-              <ArrowLeftRight className="w-4 h-4 text-blue-600" />
-            </div>
-            <h2 className="font-bold text-lg text-slate-900">Transfert entre comptes</h2>
-          </div>
-          <button onClick={onClose} className="p-2 rounded-xl hover:bg-slate-100 text-slate-400 transition-colors">
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <form onSubmit={submit} className="p-6 space-y-4">
-          {/* Compte source */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-500 mb-2">Compte source (débit)</label>
-            <div className="grid grid-cols-2 gap-2">
-              {MODES.map(m => (
-                <button key={m.value} type="button" onClick={() => setSource(m.value)}
-                  className={`flex items-center gap-2 px-3 py-2.5 rounded-xl border-2 text-sm font-semibold transition-all text-left ${
-                    source === m.value
-                      ? "border-red-500 bg-red-50 text-red-700"
-                      : "border-slate-200 text-slate-500 hover:border-slate-300"
-                  }`}>
-                  <m.icon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{m.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Compte destination */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-500 mb-2">Compte destination (crédit)</label>
-            <div className="grid grid-cols-2 gap-2">
-              {MODES.map(m => (
-                <button key={m.value} type="button" onClick={() => setDestination(m.value)}
-                  className={`flex items-center gap-2 px-3 py-2.5 rounded-xl border-2 text-sm font-semibold transition-all text-left ${
-                    destination === m.value
-                      ? "border-emerald-500 bg-emerald-50 text-emerald-700"
-                      : "border-slate-200 text-slate-500 hover:border-slate-300"
-                  }`}>
-                  <m.icon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{m.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Montant */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-500 mb-1.5">Montant (FCFA) *</label>
-            <input type="number" min="0" step="1" value={montant}
-              onChange={e => setMontant(e.target.value)} required placeholder="0"
-              className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300" />
-          </div>
-
-          {/* Description */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-500 mb-1.5">Note (optionnel)</label>
-            <input value={description} onChange={e => setDescription(e.target.value)}
-              placeholder={`Transfert ${modeLabel(source)} → ${modeLabel(destination)}`}
-              className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300" />
-          </div>
-
-          {error && <p className="text-sm text-red-500">{error}</p>}
-
-          <div className="flex gap-3 pt-1">
-            <button type="button" onClick={onClose}
-              className="flex-1 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50 transition-colors">
-              Annuler
-            </button>
-            <button type="submit" disabled={saving}
-              className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-sm font-bold text-white transition-colors disabled:opacity-50">
-              {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-              {saving ? "Enregistrement…" : "Valider le transfert"}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
-}
-
-// ─── Delete confirm ───────────────────────────────────────────────────────────
-
-function DeleteModal({ onConfirm, onClose }: { onConfirm: () => void; onClose: () => void }) {
-  const [loading, setLoading] = useState(false);
-  async function go() { setLoading(true); await onConfirm(); setLoading(false); }
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm p-6 space-y-4 text-center max-h-[calc(100dvh-2rem)] overflow-y-auto">
-        <div className="w-14 h-14 bg-red-100 rounded-full flex items-center justify-center mx-auto">
-          <Trash2 className="w-6 h-6 text-red-600" />
-        </div>
-        <h2 className="font-bold text-lg text-slate-900">Supprimer cette entrée ?</h2>
-        <p className="text-slate-500 text-sm">Cette action est irréversible.</p>
-        <div className="flex gap-3">
-          <button onClick={onClose}
-            className="flex-1 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50 transition-colors">
-            Annuler
-          </button>
-          <button onClick={go} disabled={loading}
-            className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl bg-red-500 hover:bg-red-600 text-sm font-bold text-white transition-colors disabled:opacity-50">
-            {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-            Supprimer
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ─── Main component ───────────────────────────────────────────────────────────
-
-type Tab = "depense" | "rentree" | "transfert" | "cloture";
 
 interface Props {
-  initialItems: FinanceEntry[];
-  initialStats: FinanceStats;
-  initialTotal: number;
-  canCorrect:   boolean; // change or delete an entry
-  canClose:     boolean;
+  initialData: FinanceData; // expenses of the current month
+  canCorrect:  boolean;     // change or delete an entry
+  canClose:    boolean;
 }
 
-export default function FinanceManager({ initialItems, initialStats, initialTotal, canCorrect, canClose }: Props) {
-  const [tab,        setTab]        = useState<Tab>("depense");
+type Tab = FinanceListType | "cloture";
+interface Filters { du: string; au: string; compte: string; categorie: string; utilisateur: string }
+interface View { tab: Tab; q: string; filters: Filters; offset: number }
+
+type Fenetre = { kind: "ecriture"; type: "depense" | "rentree"; entry?: FinanceEntry } | { kind: "transfert" } | { kind: "suppression"; entry: FinanceEntry };
+
+const LIMIT = 50;
+const TABS: { key: Tab; label: string; one: string }[] = [
+  { key: "depense",   label: "Dépenses",   one: "dépense" },
+  { key: "rentree",   label: "Rentrées",   one: "rentrée" },
+  { key: "transfert", label: "Transferts", one: "transfert" },
+  { key: "cloture",   label: "Clôtures",   one: "" },
+];
+const CATEGORIES = { [SANS_CATEGORIE]: "À classer", ...Object.fromEntries(CATEGORIES_DEPENSE.map(c => [c, c])) };
+
+const today = () => new Date().toISOString().slice(0, 10); // Lomé is on UTC all year
+/** The page opens on the current month, like its cards. */
+const defaults = (): Filters => ({ du: `${today().slice(0, 7)}-01`, au: today(), compte: "", categorie: "", utilisateur: "" });
+
+export default function FinanceManager({ initialData, canCorrect, canClose }: Props) {
+  const [data,    setData]    = useState(initialData);
+  const [view,    setView]    = useState<View>(() => ({ tab: "depense", q: "", filters: defaults(), offset: 0 }));
+  const [loading, setLoading] = useState(false);
+  const [error,   setError]   = useState("");
+  const [flash,   setFlash]   = useState("");
+  const [fenetre, setFenetre] = useState<Fenetre | null>(null);
   const [openCloture, setOpenCloture] = useState(0);
-  const [items,      setItems]      = useState<FinanceEntry[]>(initialItems);
-  const [stats,      setStats]      = useState<FinanceStats>(initialStats);
-  const [search,     setSearch]     = useState("");
-  const [modal,      setModal]      = useState<{ type: ModalType; entry?: FinanceEntry } | null>(null);
-  const [showTrf,    setShowTrf]    = useState(false);
-  const [delItem,    setDelItem]    = useState<FinanceEntry | null>(null);
-  const [loading,    setLoading]    = useState(false);
+  const content = useRef<HTMLDivElement>(null);
 
-  const [, setTotal] = useState(initialTotal);
+  /* ── List: a newer request replaces the one under way ── */
+  const pending = useRef<AbortController | null>(null);
+  const timer   = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => { clearTimeout(timer.current); pending.current?.abort(); }, []);
 
-  const reload = useCallback(async () => {
+  const load = useCallback(async (v: View) => {
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
     setLoading(true);
+    setError("");
+    const params = new URLSearchParams({ limit: String(LIMIT), offset: String(v.offset) });
+    // The closings have their own list: only the figures are needed then
+    params.set("type", v.tab === "cloture" ? "depense" : v.tab);
+    if (v.q.trim()) params.set("q", v.q.trim());
+    for (const [key, value] of Object.entries(v.filters)) if (value) params.set(key, value);
     try {
-      const res  = await fetch("/api/admin/finance?limit=200");
-      const data = await res.json();
-      setItems(data.items ?? []);
-      setStats(data.stats ?? { total_recettes: 0, total_depenses: 0, solde_net: 0, especes: 0, moov_money: 0, virement_bancaire: 0, mix_by_yas: 0 });
-      setTotal(data.total ?? 0);
-    } finally {
-      setLoading(false);
+      const res = await fetch(`/api/admin/finance?${params}`, { signal: controller.signal });
+      if (!res.ok) throw new Error(String(res.status));
+      setData(await res.json());
+    } catch {
+      if (controller.signal.aborted) return;
+      setError("Les écritures n'ont pas pu être chargées. Vérifiez la connexion puis réessayez.");
     }
+    setLoading(false);
   }, []);
 
-  async function handleDelete(item: FinanceEntry) {
-    const res = await fetch(`/api/admin/finance/${item.id}`, { method: "DELETE" });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      alert(data.error ?? "Écriture non supprimée.");
-    }
-    setDelItem(null);
-    reload();
+  /** Any change but the page number goes back to the first page. */
+  function show(patch: Partial<View>, delay = 0) {
+    const next = { ...view, offset: 0, ...patch };
+    if (next.tab !== "depense") next.filters = { ...next.filters, categorie: "" };
+    setView(next);
+    setLoading(true); // hides the rows of the previous view straight away
+    pending.current?.abort();
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => load(next), delay);
   }
 
-  const filtered = items.filter(item => {
-    const matchTab = tab === "transfert"
-      ? item.type === "transfert"
-      : tab === "depense"
-        ? item.type === "depense"
-        : item.type === "rentree";
-    const matchSearch = !search
-      || item.reference.toLowerCase().includes(search.toLowerCase())
-      || (item.description ?? "").toLowerCase().includes(search.toLowerCase());
-    return matchTab && matchSearch;
-  });
+  function search(q: string, delay: number) {
+    show({ q, ...(view.tab === "cloture" && { tab: "depense" as const }) }, delay);
+  }
 
-  const soldePositif = stats.solde_net >= 0;
+  function showCloture() {
+    if (canClose) setOpenCloture(n => n + 1);
+    show({ tab: "cloture" });
+    content.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  const close = useCallback(() => setFenetre(null), []);
+  function saved(message: string) {
+    setFenetre(null);
+    setFlash(message);
+    setTimeout(() => setFlash(""), 3500);
+    // The only row of the last page may just have been deleted
+    const offset = fenetre?.kind === "suppression" && data.items.length === 1 ? Math.max(0, view.offset - LIMIT) : view.offset;
+    const next = { ...view, offset };
+    setView(next);
+    load(next);
+  }
+
+  const { filters }  = view;
+  const base         = defaults();
+  const isDefault    = view.q === "" && (Object.keys(base) as (keyof Filters)[]).every(k => filters[k] === base[k]);
+  const current      = TABS.find(t => t.key === view.tab)!;
+  const totalPages   = Math.ceil(data.total / LIMIT);
+  const pageButton   = "w-10 h-10 inline-flex items-center justify-center rounded-[10px] bg-slate-200/70 text-slate-700 hover:bg-slate-200 disabled:opacity-40 transition-colors";
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {flash && (
+        <div role="status" className="fixed top-4 right-4 z-50 bg-emerald-800 text-white px-5 py-3 rounded-[12px] shadow-lg text-sm font-semibold">{flash}</div>
+      )}
 
       <PageHeader
         title="Finances"
-        subtitle="Rentrées, dépenses et transferts entre comptes"
-        accent="amber"
-        onRefresh={reload}
-        extra={
-          <div className="flex flex-wrap items-center gap-2">
-            {canClose && (
-              <button
-                onClick={() => { setTab("cloture"); setOpenCloture(n => n + 1); }}
-                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-700 text-white text-sm font-bold transition-colors whitespace-nowrap"
-              >
-                <Lock className="w-4 h-4" />
-                Clôturer
-              </button>
+        searchValue={view.q}
+        onSearchChange={q => search(q, 250)}
+        onSearch={e => { e.preventDefault(); search(view.q, 0); }}
+        searchPlaceholder="Description ou référence"
+        extra={<>
+          {/* On phones the search takes a line of its own, both buttons share the next one */}
+          <span aria-hidden="true" className="basis-full -mt-2 sm:hidden" />
+          <button type="button" onClick={() => setFenetre({ kind: "transfert" })} className={`${FIELD} inline-flex items-center gap-2 font-semibold`}>
+            <ArrowLeftRight className="w-4 h-4" /> Transfert
+          </button>
+        </>}
+        ctaLabel="Nouvelle écriture"
+        onCtaClick={() => setFenetre({ kind: "ecriture", type: view.tab === "rentree" ? "rentree" : "depense" })}
+      />
+
+      <FinanceStats soldes={data.stats} mois={data.mois} canClose={canClose} onCloture={showCloture} />
+
+      <div ref={content} role="group" aria-label="Affichage" className="grid grid-cols-4 gap-1.5 sm:flex sm:gap-2 scroll-mt-4">
+        {TABS.map(t => (
+          <button key={t.key} type="button" aria-pressed={view.tab === t.key} onClick={() => { if (view.tab !== t.key) { setOpenCloture(0); show({ tab: t.key }); } }}
+            className={`${CONTROL} max-sm:px-0 max-sm:text-xs font-semibold whitespace-nowrap ${view.tab === t.key ? "bg-emerald-800 text-white" : "bg-slate-200/70 text-slate-700 hover:bg-slate-200"}`}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {view.tab === "cloture" ? <ClotureCaisse canClose={canClose} openRequest={openCloture} onSaved={() => load(view)} /> : (
+        <>
+          <FilterBar
+            id="finance-filtres"
+            filters={{ ...filters }}
+            selects={[
+              { key: "compte", label: "Compte", all: "Tous les comptes", options: COMPTES },
+              ...(view.tab === "depense" ? [{ key: "categorie" as const, label: "Catégorie", all: "Toutes les catégories", options: CATEGORIES }] : []),
+              { key: "utilisateur", label: "Utilisateur", all: "Tous les utilisateurs", options: Object.fromEntries(data.utilisateurs.map(u => [u, u])) },
+            ]}
+            onChange={patch => show({ filters: { ...filters, ...patch } })}
+            onClear={() => show({ q: "", filters: defaults() })}
+            canClear={!isDefault}
+            summary={!loading && !error && (
+              <p role="status">
+                <strong className="text-slate-900">{data.total}</strong> {current.one}{data.total > 1 ? "s" : ""} ·{" "}
+                <strong className="text-slate-900 tabular-nums">{formatPrice(data.montant)}</strong>
+              </p>
             )}
-            <button
-              onClick={() => setShowTrf(true)}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold transition-colors whitespace-nowrap"
-            >
-              <ArrowLeftRight className="w-4 h-4" />
-              Transfert entre comptes
-            </button>
-            <button
-              onClick={() => setModal({ type: "depense" })}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-sm font-bold transition-colors whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4" />
-              Nouvelle écriture
-            </button>
-          </div>
-        }
-      />
+          />
 
-      {/* ── Stat cards ── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard
-          title="Solde Total"
-          amount={stats.solde_net}
-          badge="Total Caisse"
-          badgeColor={soldePositif ? "bg-emerald-50 text-emerald-600 border border-emerald-100" : "bg-red-50 text-red-600 border border-red-100"}
-          icon={Wallet}
-          iconColor="text-emerald-500"
-        />
-        <StatCard
-          title="Espèces"
-          amount={stats.especes}
-          badge="Espèces"
-          badgeColor="bg-green-50 text-green-700 border border-green-100"
-          icon={Banknote}
-          iconColor="text-green-500"
-        />
-        <StatCard
-          title="Mix by Yas"
-          amount={stats.mix_by_yas}
-          badge="Mix by Yas"
-          badgeColor="bg-amber-50 text-amber-700 border border-amber-100"
-          icon={CreditCard}
-          iconColor="text-amber-500"
-        />
-        <StatCard
-          title="Moov Money"
-          amount={stats.moov_money}
-          badge="Mobile Money"
-          badgeColor="bg-blue-50 text-blue-700 border border-blue-100"
-          icon={Smartphone}
-          iconColor="text-blue-500"
-        />
-        <StatCard
-          title="Virement Bancaire"
-          amount={stats.virement_bancaire}
-          badge="Virement"
-          badgeColor="bg-slate-100 text-slate-600 border border-slate-200"
-          icon={ArrowLeftRight}
-          iconColor="text-slate-500"
-        />
-      </div>
+          {error && (
+            <p role="alert" className="flex items-center gap-2 px-4 py-3 bg-red-100 rounded-[10px] text-red-800 text-sm">
+              <AlertTriangle className="w-4 h-4 shrink-0" /> {error}
+              <button type="button" onClick={() => load(view)} className="ml-auto shrink-0 font-semibold underline underline-offset-2">Réessayer</button>
+            </p>
+          )}
 
-      {/* ── Tabs ── */}
-      <TabBar
-        tabs={[
-          { key: "depense",   label: "Dépenses",   icon: TrendingDown     },
-          { key: "rentree",   label: "Rentrées",   icon: TrendingUp       },
-          { key: "transfert", label: "Transferts",  icon: ArrowLeftRight   },
-          { key: "cloture",   label: "Clôtures",   icon: Lock             },
-        ]}
-        active={tab}
-        onChange={k => { setTab(k as typeof tab); setOpenCloture(0); }}
-        accent="amber"
-      />
-
-      {tab === "cloture" ? <ClotureCaisse canClose={canClose} openRequest={openCloture} /> : (<>
-      {/* Search bar */}
-      <div className="flex items-center justify-end">
-        <input
-          value={search}
-          onChange={e => setSearch(e.target.value)}
-          placeholder="Rechercher…"
-          className="pl-4 pr-3 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:border-amber-400 w-full sm:w-52"
-        />
-      </div>
-
-      {/* ── Table ── */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-        {loading ? (
-          <div className="py-16 text-center text-slate-400 text-sm flex items-center justify-center gap-2">
-            <Loader2 className="w-4 h-4 animate-spin" /> Chargement…
-          </div>
-        ) : filtered.length === 0 ? (
-          <div className="py-16 text-center text-slate-400 text-sm">
-            {tab === "depense" ? "Aucune dépense enregistrée." : tab === "transfert" ? "Aucun transfert enregistré." : "Aucune rentrée enregistrée."}
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className={`${MOBILE_CARDS} w-full text-sm`}>
-              <thead className="bg-slate-50 border-b border-slate-100">
-                <tr>
-                  <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Date</th>
-                  <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Référence</th>
-                  {(tab === "rentree" || tab === "depense") && (
-                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Mode</th>
-                  )}
-                  {tab === "transfert" && (
-                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Source → Destination</th>
-                  )}
-                  <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Description</th>
-                  <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Utilisateur</th>
-                  <th className="text-right px-5 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Montant</th>
-                  <th className="text-right px-5 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-50">
-                {filtered.map(item => (
-                  <tr key={item.id} className="hover:bg-slate-50 transition-colors group">
-                    <td data-primary className="px-5 py-4 text-slate-500 whitespace-nowrap text-xs">
-                      {fmtDate(item.date_entree, item.created_at)}
-                    </td>
-                    <td data-label="Référence" className="px-5 py-4 font-mono text-xs text-slate-600 whitespace-nowrap">
-                      {item.reference}
-                    </td>
-                    {(tab === "rentree" || tab === "depense") && (
-                      <td data-label="Mode" className="px-5 py-4 whitespace-nowrap">
-                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${tab === "depense" ? "bg-red-50 text-red-600" : "bg-slate-100 text-slate-600"}`}>
-                          {modeLabel(item.mode_paiement)}
-                        </span>
-                      </td>
+          {loading || (data.items.length === 0 && !error) ? (
+            <div className="bg-white rounded-[12px] shadow-sm py-20 flex flex-col items-center gap-3 text-slate-500">
+              {loading
+                ? <><Loader2 className="w-8 h-8 animate-spin" /><p className="text-sm font-semibold">Chargement…</p></>
+                : <>
+                    <Wallet className="w-10 h-10 opacity-30" />
+                    <p className="font-semibold">{current.one === "transfert" ? "Aucun" : "Aucune"} {current.one} sur cette période</p>
+                    {(filters.du || filters.au) && (
+                      <button type="button" onClick={() => show({ filters: { ...filters, du: "", au: "" } })} className="text-sm font-semibold underline underline-offset-2 hover:text-slate-800">Chercher dans toutes les dates</button>
                     )}
-                    {tab === "transfert" && (
-                      <td data-label="Source → Destination" className="px-5 py-4 whitespace-nowrap">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700">
-                          <span className="px-2 py-0.5 rounded-lg bg-red-50 text-red-600">{modeLabel(item.mode_paiement)}</span>
-                          <ArrowLeftRight className="w-3 h-3 text-slate-400" />
-                          <span className="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-600">{modeLabel(item.compte_destination)}</span>
-                        </span>
-                      </td>
-                    )}
-                    <td data-label="Description" className="px-5 py-4 text-slate-500 max-w-[200px] truncate text-xs">
-                      {item.description ?? <span className="text-slate-300">—</span>}
-                    </td>
-                    <td data-label="Utilisateur" className="px-5 py-4">
-                      {item.admin_nom
-                        ? <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 text-xs font-medium">
-                            <User className="w-3 h-3" />{item.admin_nom}
-                          </span>
-                        : <span className="text-slate-300 text-xs">—</span>
-                      }
-                    </td>
-                    <td data-label="Montant" className="px-5 py-4 text-right font-bold whitespace-nowrap tabular-nums">
-                      <span className={item.type === "depense" ? "text-red-500" : item.type === "transfert" ? "text-blue-600" : "text-emerald-600"}>
-                        {item.type === "depense" ? "−" : item.type === "transfert" ? "⇄" : "+"} {fmtNum(item.montant)} FCFA
-                      </span>
-                    </td>
-                    <td data-actions className="px-5 py-4 text-right">
-                      {canCorrect && <div className="flex items-center justify-end gap-1 opacity-60 group-hover:opacity-100 transition-opacity">
-                        {item.type !== "transfert" && (
-                          <button
-                            onClick={() => setModal({ type: item.type === "depense" ? "depense" : "rentree", entry: item })}
-                            className="p-1.5 rounded-lg hover:bg-blue-50 text-slate-400 hover:text-blue-500 transition-colors"
-                            title="Modifier"
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                        )}
-                        <button
-                          onClick={() => setDelItem(item)}
-                          className="p-1.5 rounded-lg hover:bg-red-50 text-slate-400 hover:text-red-500 transition-colors"
-                          title="Supprimer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-      </>)}
+                  </>}
+            </div>
+          ) : !error && (
+            <>
+              <FinanceTable items={data.items} canCorrect={canCorrect}
+                onEdit={entry => setFenetre({ kind: "ecriture", type: entry.type === "depense" ? "depense" : "rentree", entry })}
+                onDelete={entry => setFenetre({ kind: "suppression", entry })} />
+              {totalPages > 1 && (
+                <div className="flex items-center justify-between">
+                  <p className="text-sm text-slate-600">Page {view.offset / LIMIT + 1} sur {totalPages}</p>
+                  <div className="flex gap-2">
+                    <button type="button" aria-label="Page précédente" disabled={view.offset === 0} onClick={() => show({ offset: view.offset - LIMIT })} className={pageButton}><ChevronLeft className="w-4 h-4" /></button>
+                    <button type="button" aria-label="Page suivante" disabled={view.offset + LIMIT >= data.total} onClick={() => show({ offset: view.offset + LIMIT })} className={pageButton}><ChevronRight className="w-4 h-4" /></button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
 
-      {/* ── Modals ── */}
-      {modal && (
-        <EntryModal
-          initialType={modal.type}
-          entry={modal.entry}
-          onClose={() => setModal(null)}
-          onSaved={() => { setModal(null); reload(); }}
-        />
-      )}
-      {showTrf && (
-        <TransfertModal
-          onClose={() => setShowTrf(false)}
-          onSaved={() => { setShowTrf(false); reload(); }}
-        />
-      )}
-      {delItem && (
-        <DeleteModal
-          onConfirm={() => handleDelete(delItem)}
-          onClose={() => setDelItem(null)}
-        />
-      )}
+      {fenetre?.kind === "ecriture"    && <EcritureModal initialType={fenetre.type} entry={fenetre.entry} onClose={close} onSaved={saved} />}
+      {fenetre?.kind === "transfert"   && <TransfertModal onClose={close} onSaved={saved} />}
+      {fenetre?.kind === "suppression" && <SuppressionModal entry={fenetre.entry} onClose={close} onSaved={saved} />}
     </div>
   );
 }

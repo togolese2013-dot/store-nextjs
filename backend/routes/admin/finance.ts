@@ -4,17 +4,20 @@ import type { AdminPayload } from "../../lib/auth";
 import { emitAdminEvent } from "../../lib/admin-events";
 import { hasPageAccess } from "@/lib/admin-permissions";
 import {
-  listFinanceEntries, getFinanceStats, createFinanceEntry,
-  updateFinanceEntry, deleteFinanceEntry,
+  getFinanceStats, createFinanceEntry, updateFinanceEntry, deleteFinanceEntry,
 } from "@/lib/admin-db";
 import { CLOTURE_MODES, cloturer, getClotures } from "@/lib/clotures";
-import type { Montants } from "@/lib/clotures";
+import type { ClotureMode, Montants } from "@/lib/clotures";
+import { getFinanceMois, getFinanceUtilisateurs, listFinance } from "@/lib/finance";
+import type { FinanceListType } from "@/lib/finance";
+import { isCategorieDepense, SANS_CATEGORIE } from "@/lib/finance-categories";
 import { CreanceError } from "@/lib/creances";
 import { db } from "@/lib/db";
 
 const router = express.Router();
 
-const ENTRY_TYPES = ["caisse", "depense", "rentree", "transfert"];
+const ENTRY_TYPES = ["caisse", "depense", "rentree", "transfert"] as const;
+const LIST_TYPES: FinanceListType[] = ["depense", "rentree", "transfert"];
 
 const isAdmin = (s: AdminPayload) => ["super_admin", "admin"].includes(s.role);
 
@@ -40,27 +43,75 @@ function guarded(
   };
 }
 
+const isMode = (value: unknown): value is ClotureMode => CLOTURE_MODES.includes(value as ClotureMode);
+
+/** A real calendar day written YYYY-MM-DD. */
+const isDay = (value: unknown): value is string =>
+  typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
+  && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().startsWith(value);
+
+/** Unknown filter values are ignored, as if they had not been given. */
 router.get("/api/admin/finance", guarded(s => can(s, "finance"), async (req, res) => {
-  const type   = (req.query.type as string) || undefined;
-  const search = (req.query.q as string)    || undefined;
-  const limit  = Math.min(100, Number(req.query.limit) || 50);
-  const offset = Math.max(0,   Number(req.query.offset) || 0);
-  const [{ items, total }, stats] = await Promise.all([
-    listFinanceEntries({ type, search, limit, offset }),
+  const text = (key: string) => typeof req.query[key] === "string" ? (req.query[key] as string).trim().slice(0, 150) : "";
+  const type = LIST_TYPES.find(t => t === text("type"));
+  const du = text("du"), au = text("au"), compte = text("compte"), categorie = text("categorie");
+  const [list, stats, mois, utilisateurs] = await Promise.all([
+    listFinance({
+      type,
+      search:      text("q") || undefined,
+      du:          isDay(du) ? du : undefined,
+      au:          isDay(au) ? au : undefined,
+      compte:      isMode(compte) ? compte : undefined,
+      categorie:   type === "depense" && (categorie === SANS_CATEGORIE || isCategorieDepense(categorie)) ? categorie : undefined,
+      utilisateur: text("utilisateur") || undefined,
+      limit:       Math.min(100, Math.max(1, Math.trunc(Number(req.query.limit)) || 50)),
+      offset:      Math.max(0, Math.trunc(Number(req.query.offset)) || 0),
+    }),
     getFinanceStats(),
+    getFinanceMois(),
+    getFinanceUtilisateurs(),
   ]);
-  res.json({ items, total, stats });
+  res.json({ ...list, stats, mois, utilisateurs });
 }));
 
+function parseMontant(value: unknown): number {
+  const montant = Number(value);
+  if (!Number.isFinite(montant) || montant <= 0 || montant > 1e12) throw new CreanceError("Montant invalide.");
+  return montant;
+}
+
+function parseMode(value: unknown): ClotureMode {
+  if (!isMode(value)) throw new CreanceError("Compte invalide.");
+  return value;
+}
+
+function parseDescription(value: unknown): string | null {
+  const description = String(value ?? "").trim();
+  if (description.length > 1000) throw new CreanceError("Description trop longue (1000 caractères maximum).");
+  return description || null;
+}
+
+function parseCategorie(value: unknown): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (!isCategorieDepense(value)) throw new CreanceError("Catégorie invalide.");
+  return value;
+}
+
 router.post("/api/admin/finance", guarded(s => can(s, "finance"), async (req, res, session) => {
-  const { type, mode_paiement, compte_destination, categorie, description, montant, date_entree } = req.body;
-  if (!type || !montant || !date_entree) throw new CreanceError("type, montant et date_entree sont requis.");
+  const body = req.body ?? {};
   // Sales feed the register themselves, never through this route
-  if (!ENTRY_TYPES.includes(type)) throw new CreanceError("Type d'écriture invalide.");
-  if (type === "transfert" && !compte_destination) throw new CreanceError("compte_destination requis pour un transfert.");
+  const type = ENTRY_TYPES.find(t => t === body.type);
+  if (!type) throw new CreanceError("Type d'écriture invalide.");
+  if (!isDay(body.date_entree)) throw new CreanceError("Date invalide.");
+  const mode        = parseMode(body.mode_paiement ?? "especes");
+  const destination = type === "transfert" ? parseMode(body.compte_destination) : null;
+  if (destination === mode) throw new CreanceError("Les deux comptes du transfert doivent être différents.");
   const id = await createFinanceEntry({
-    type, mode_paiement, compte_destination, categorie, description,
-    montant: Number(montant), date_entree, admin_id: session.id, admin_nom: session.nom,
+    type, mode_paiement: mode, compte_destination: destination,
+    categorie:   type === "depense" ? parseCategorie(body.categorie) : null,
+    description: parseDescription(body.description),
+    montant:     parseMontant(body.montant),
+    date_entree: body.date_entree, admin_id: session.id, admin_nom: session.nom,
   });
   emitAdminEvent("finance");
   res.status(201).json({ ok: true, id });
@@ -98,7 +149,13 @@ router.post("/api/admin/finance/clotures", guarded(s => can(s, "cloture_caisse")
 // ── Corrections: admins only ──────────────────────────────────────────────
 
 router.patch("/api/admin/finance/:id", guarded(isAdmin, async (req, res) => {
-  await updateFinanceEntry(Number(req.params.id), req.body);
+  const body = req.body ?? {};
+  await updateFinanceEntry(Number(req.params.id), {
+    ...(body.mode_paiement !== undefined && { mode_paiement: parseMode(body.mode_paiement) }),
+    ...(body.categorie     !== undefined && { categorie:     parseCategorie(body.categorie) }),
+    ...(body.description   !== undefined && { description:   parseDescription(body.description) }),
+    ...(body.montant       !== undefined && { montant:       parseMontant(body.montant) }),
+  });
   emitAdminEvent("finance");
   res.json({ ok: true });
 }));

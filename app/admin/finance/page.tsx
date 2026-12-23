@@ -2,7 +2,7 @@ import { apiGet } from "@/lib/api";
 import FinanceManager from "@/components/admin/FinanceManagerClient";
 import ClotureCaisse from "@/components/admin/ClotureCaisse";
 import { adminCan, getAdminSessionFromCookie } from "@/lib/admin-session";
-import type FinanceManagerType from "@/components/admin/FinanceManager";
+import type { FinanceData } from "@/components/admin/FinanceManager";
 
 export const metadata = { title: "Finance" };
 export const dynamic  = "force-dynamic";
@@ -26,17 +26,13 @@ export default async function FinancePage() {
   }
 
   try {
-    const { items, total, stats } = await apiGet<{
-      items: Parameters<typeof FinanceManagerType>[0]["initialItems"];
-      total: number;
-      stats: Parameters<typeof FinanceManagerType>[0]["initialStats"];
-    }>("/api/admin/finance?limit=200");
+    // Same view as the one the page opens on: expenses of the current month
+    const today = new Date().toISOString().slice(0, 10);
+    const data  = await apiGet<FinanceData>(`/api/admin/finance?type=depense&du=${today.slice(0, 7)}-01&au=${today}&limit=50`);
 
     return (
       <FinanceManager
-        initialItems={items}
-        initialStats={stats}
-        initialTotal={total}
+        initialData={data}
         canCorrect={["super_admin", "admin"].includes(session?.role ?? "")}
         canClose={canClose}
       />

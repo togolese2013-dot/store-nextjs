@@ -6,7 +6,7 @@ import type { BoutiqueJour, BoutiqueMouvement, BoutiqueStats, BoutiqueStockItem 
 import PageHeader from "@/components/admin/PageHeader";
 import StockBoutiqueStats from "@/components/admin/StockBoutiqueStats";
 import StockBoutiqueTable, { canWithdraw } from "@/components/admin/StockBoutiqueTable";
-import { CONTROL, FIELD, Select } from "@/components/admin/VentesFilterBar";
+import { CONTROL, FIELD, Select } from "@/components/admin/FilterBar";
 
 interface Props {
   initialStats:     BoutiqueStats;

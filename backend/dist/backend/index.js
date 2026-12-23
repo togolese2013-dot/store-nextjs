@@ -803,7 +803,6 @@ __export(admin_db_exports, {
   listDevis: () => listDevis,
   listEntrepots: () => listEntrepots,
   listFactures: () => listFactures,
-  listFinanceEntries: () => listFinanceEntries,
   listFournisseurs: () => listFournisseurs,
   listLivraisons: () => listLivraisons,
   listLivraisonsAdmin: () => listLivraisonsAdmin,
@@ -3301,35 +3300,6 @@ async function updateLivraisonStatut(id, statut) {
 }
 async function deleteLivraison(id) {
   await db.execute("DELETE FROM livraisons_ventes WHERE id = ?", [id]);
-}
-async function listFinanceEntries(opts = {}) {
-  const { limit = 50, offset = 0, type, search } = opts;
-  await financeEntrieCols();
-  const conditions = ["f.type != 'vente'"];
-  const params = [];
-  if (type) {
-    conditions.push("f.type = ?");
-    params.push(type);
-  }
-  if (search) {
-    conditions.push("(f.categorie LIKE ? OR f.reference LIKE ?)");
-    params.push(`%${search}%`, `%${search}%`);
-  }
-  const where = `WHERE ${conditions.join(" AND ")}`;
-  const [rows] = await db.query(
-    `SELECT f.*, COALESCE(f.admin_nom, au.nom, u.nom) AS admin_nom
-     FROM finance_entries f
-     LEFT JOIN admin_users au ON au.id = f.admin_id
-     LEFT JOIN utilisateurs u ON u.id = f.admin_id
-     ${where} ORDER BY f.date_entree DESC, f.id DESC LIMIT ${Number(limit)} OFFSET ${Number(offset)}`,
-    params
-  );
-  const [cnt] = await db.query(
-    `SELECT COUNT(*) AS cnt FROM finance_entries f ${where}`,
-    params
-  );
-  const items = rows.map((r) => ({ ...r, montant: Number(r.montant) }));
-  return { items, total: Number(cnt[0]?.cnt ?? 0) };
 }
 async function financeEntrieCols() {
   if (_finCols) return _finCols;
@@ -8061,9 +8031,117 @@ var livraisons_default = router8;
 // routes/admin/finance.ts
 var import_express10 = __toESM(require("express"));
 init_admin_db();
+
+// ../lib/finance.ts
+init_db();
+init_admin_db();
+
+// ../lib/finance-categories.ts
+var CATEGORIES_DEPENSE = [
+  "Marchandise",
+  "Transport et colis",
+  "Loyer et factures",
+  "Salaires",
+  "Tontine",
+  "D\xE9p\xF4t",
+  "Repas",
+  "Direction",
+  "R\xE9gularisation",
+  "Autre"
+];
+var SANS_CATEGORIE = "aucune";
+var isCategorieDepense = (value) => CATEGORIES_DEPENSE.includes(value);
+
+// ../lib/finance.ts
+var COMPTE_SQL = "IF(f.mode_paiement = 'tmoney', 'mix_by_yas', COALESCE(f.mode_paiement, 'especes'))";
+var DEST_SQL = "IF(f.compte_destination = 'tmoney', 'mix_by_yas', f.compte_destination)";
+var NOM_SQL = "COALESCE(f.admin_nom, au.nom, u.nom)";
+var FROM_SQL = `FROM finance_entries f
+  LEFT JOIN admin_users au ON au.id = f.admin_id
+  LEFT JOIN utilisateurs u ON u.id = f.admin_id`;
+async function listFinance(query) {
+  await financeEntrieCols();
+  const conditions = [query.type ? "f.type = ?" : "f.type != 'vente'"];
+  const params = query.type ? [query.type] : [];
+  const add = (sql, ...values) => {
+    conditions.push(sql);
+    params.push(...values);
+  };
+  if (query.du) add("f.date_entree >= ?", query.du);
+  if (query.au) add("f.date_entree <= ?", query.au);
+  if (query.compte) add(`(${COMPTE_SQL} = ? OR (f.type = 'transfert' AND ${DEST_SQL} = ?))`, query.compte, query.compte);
+  if (query.utilisateur) add(`${NOM_SQL} = ?`, query.utilisateur);
+  if (query.categorie === SANS_CATEGORIE) add("COALESCE(f.categorie, '') = ''");
+  else if (query.categorie) add("f.categorie = ?", query.categorie);
+  if (query.search) {
+    const like = `%${query.search.replace(/[\\%_]/g, "\\$&")}%`;
+    add("(f.description LIKE ? OR f.categorie LIKE ? OR f.reference LIKE ?)", like, like, like);
+  }
+  const where = `WHERE ${conditions.join(" AND ")}`;
+  const [[rows], [[sums]]] = await Promise.all([
+    db.query(
+      `SELECT f.*, ${NOM_SQL} AS admin_nom ${FROM_SQL} ${where}
+       ORDER BY f.date_entree DESC, f.id DESC LIMIT ${Number(query.limit)} OFFSET ${Number(query.offset)}`,
+      params
+    ),
+    db.query(`SELECT COUNT(*) AS total, COALESCE(SUM(f.montant), 0) AS montant ${FROM_SQL} ${where}`, params)
+  ]);
+  return {
+    items: rows.map((r) => ({ ...r, montant: Number(r.montant) })),
+    total: Number(sums.total),
+    montant: Number(sums.montant)
+  };
+}
+async function getFinanceUtilisateurs() {
+  await financeEntrieCols();
+  const [rows] = await db.query(
+    `SELECT DISTINCT ${NOM_SQL} AS nom ${FROM_SQL} WHERE f.type != 'vente' AND ${NOM_SQL} IS NOT NULL ORDER BY nom`
+  );
+  return rows.map((r) => String(r.nom));
+}
+var isoDay = (d) => d.toISOString().slice(0, 10);
+async function getFinanceMois() {
+  await ensureCloturesSchema();
+  const now = /* @__PURE__ */ new Date();
+  const [year, month, today2] = [now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()];
+  const debut = isoDay(new Date(Date.UTC(year, month, 1)));
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const debutPrecedent = isoDay(new Date(Date.UTC(year, month - 1, 1)));
+  const finPrecedent = isoDay(new Date(Date.UTC(year, month - 1, Math.min(today2, lastDay))));
+  const [[rows], [clotures]] = await Promise.all([
+    db.query(
+      `SELECT DATE_FORMAT(date_entree, '%Y-%m-%d') AS jour,
+              SUM(IF(type IN ('caisse', 'rentree', 'vente'), montant, 0)) AS entrees,
+              SUM(IF(type = 'depense', montant, 0)) AS depenses
+       FROM finance_entries
+       WHERE date_entree BETWEEN ? AND ? OR date_entree BETWEEN ? AND ?
+       GROUP BY date_entree`,
+      [debut, isoDay(now), debutPrecedent, finPrecedent]
+    ),
+    db.query("SELECT created_at FROM caisse_clotures ORDER BY id DESC LIMIT 1")
+  ]);
+  const byDay = new Map(rows.map((r) => [String(r.jour), { entrees: Number(r.entrees), depenses: Number(r.depenses) }]));
+  const jours = Array.from({ length: today2 }, (_, i) => {
+    const jour = isoDay(new Date(Date.UTC(year, month, i + 1)));
+    return { jour, ...byDay.get(jour) ?? { entrees: 0, depenses: 0 } };
+  });
+  const before = [...byDay].filter(([jour]) => jour < debut).map(([, v]) => v);
+  const sum = (list, key) => list.reduce((s, v) => s + v[key], 0);
+  return {
+    entrees: sum(jours, "entrees"),
+    depenses: sum(jours, "depenses"),
+    entrees_precedent: sum(before, "entrees"),
+    depenses_precedent: sum(before, "depenses"),
+    jours,
+    derniere_cloture: clotures[0]?.created_at ? new Date(clotures[0].created_at).toISOString() : null
+  };
+}
+
+// routes/admin/finance.ts
 init_db();
 var router9 = import_express10.default.Router();
 var ENTRY_TYPES = ["caisse", "depense", "rentree", "transfert"];
+var LIST_TYPES = ["depense", "rentree", "transfert"];
 var isAdmin = (s) => ["super_admin", "admin"].includes(s.role);
 var can2 = (s, ...permissions) => isAdmin(s) || permissions.some((p) => hasPageAccess(s.role, s.permissions, "boutique", p));
 function guarded2(allowed, handler) {
@@ -8080,30 +8158,65 @@ function guarded2(allowed, handler) {
     }
   };
 }
+var isMode2 = (value) => CLOTURE_MODES.includes(value);
+var isDay = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().startsWith(value);
 router9.get("/api/admin/finance", guarded2((s) => can2(s, "finance"), async (req, res) => {
-  const type = req.query.type || void 0;
-  const search = req.query.q || void 0;
-  const limit = Math.min(100, Number(req.query.limit) || 50);
-  const offset = Math.max(0, Number(req.query.offset) || 0);
-  const [{ items, total }, stats] = await Promise.all([
-    listFinanceEntries({ type, search, limit, offset }),
-    getFinanceStats()
+  const text = (key) => typeof req.query[key] === "string" ? req.query[key].trim().slice(0, 150) : "";
+  const type = LIST_TYPES.find((t) => t === text("type"));
+  const du = text("du"), au = text("au"), compte = text("compte"), categorie = text("categorie");
+  const [list, stats, mois, utilisateurs] = await Promise.all([
+    listFinance({
+      type,
+      search: text("q") || void 0,
+      du: isDay(du) ? du : void 0,
+      au: isDay(au) ? au : void 0,
+      compte: isMode2(compte) ? compte : void 0,
+      categorie: type === "depense" && (categorie === SANS_CATEGORIE || isCategorieDepense(categorie)) ? categorie : void 0,
+      utilisateur: text("utilisateur") || void 0,
+      limit: Math.min(100, Math.max(1, Math.trunc(Number(req.query.limit)) || 50)),
+      offset: Math.max(0, Math.trunc(Number(req.query.offset)) || 0)
+    }),
+    getFinanceStats(),
+    getFinanceMois(),
+    getFinanceUtilisateurs()
   ]);
-  res.json({ items, total, stats });
+  res.json({ ...list, stats, mois, utilisateurs });
 }));
+function parseMontant(value) {
+  const montant = Number(value);
+  if (!Number.isFinite(montant) || montant <= 0 || montant > 1e12) throw new CreanceError("Montant invalide.");
+  return montant;
+}
+function parseMode(value) {
+  if (!isMode2(value)) throw new CreanceError("Compte invalide.");
+  return value;
+}
+function parseDescription(value) {
+  const description = String(value ?? "").trim();
+  if (description.length > 1e3) throw new CreanceError("Description trop longue (1000 caract\xE8res maximum).");
+  return description || null;
+}
+function parseCategorie(value) {
+  if (value === null || value === void 0 || value === "") return null;
+  if (!isCategorieDepense(value)) throw new CreanceError("Cat\xE9gorie invalide.");
+  return value;
+}
 router9.post("/api/admin/finance", guarded2((s) => can2(s, "finance"), async (req, res, session) => {
-  const { type, mode_paiement, compte_destination, categorie, description, montant, date_entree } = req.body;
-  if (!type || !montant || !date_entree) throw new CreanceError("type, montant et date_entree sont requis.");
-  if (!ENTRY_TYPES.includes(type)) throw new CreanceError("Type d'\xE9criture invalide.");
-  if (type === "transfert" && !compte_destination) throw new CreanceError("compte_destination requis pour un transfert.");
+  const body = req.body ?? {};
+  const type = ENTRY_TYPES.find((t) => t === body.type);
+  if (!type) throw new CreanceError("Type d'\xE9criture invalide.");
+  if (!isDay(body.date_entree)) throw new CreanceError("Date invalide.");
+  const mode = parseMode(body.mode_paiement ?? "especes");
+  const destination = type === "transfert" ? parseMode(body.compte_destination) : null;
+  if (destination === mode) throw new CreanceError("Les deux comptes du transfert doivent \xEAtre diff\xE9rents.");
   const id = await createFinanceEntry({
     type,
-    mode_paiement,
-    compte_destination,
-    categorie,
-    description,
-    montant: Number(montant),
-    date_entree,
+    mode_paiement: mode,
+    compte_destination: destination,
+    categorie: type === "depense" ? parseCategorie(body.categorie) : null,
+    description: parseDescription(body.description),
+    montant: parseMontant(body.montant),
+    date_entree: body.date_entree,
     admin_id: session.id,
     admin_nom: session.nom
   });
@@ -8135,7 +8248,13 @@ router9.post("/api/admin/finance/clotures", guarded2((s) => can2(s, "cloture_cai
   res.status(201).json({ ok: true, id });
 }));
 router9.patch("/api/admin/finance/:id", guarded2(isAdmin, async (req, res) => {
-  await updateFinanceEntry(Number(req.params.id), req.body);
+  const body = req.body ?? {};
+  await updateFinanceEntry(Number(req.params.id), {
+    ...body.mode_paiement !== void 0 && { mode_paiement: parseMode(body.mode_paiement) },
+    ...body.categorie !== void 0 && { categorie: parseCategorie(body.categorie) },
+    ...body.description !== void 0 && { description: parseDescription(body.description) },
+    ...body.montant !== void 0 && { montant: parseMontant(body.montant) }
+  });
   emitAdminEvent("finance");
   res.json({ ok: true });
 }));

@@ -3026,8 +3026,8 @@ export interface FinanceEntry {
   id:                  number;
   reference:           string;
   type:                "caisse" | "depense" | "rentree" | "vente" | "transfert";
-  mode_paiement:       "especes" | "moov_money" | "tmoney" | "virement_bancaire" | null;
-  compte_destination:  "especes" | "moov_money" | "tmoney" | "virement_bancaire" | null;
+  mode_paiement:       "especes" | "moov_money" | "tmoney" | "virement_bancaire" | "mix_by_yas" | null;
+  compte_destination:  "especes" | "moov_money" | "tmoney" | "virement_bancaire" | "mix_by_yas" | null;
   categorie:           string | null;
   description:         string | null;
   montant:             number;
@@ -3046,33 +3046,6 @@ export interface FinanceStats {
   moov_money:       number;
   virement_bancaire: number;
   mix_by_yas:       number;
-}
-
-export async function listFinanceEntries(opts: {
-  type?:   string;
-  search?: string;
-  limit?:  number;
-  offset?: number;
-} = {}): Promise<{ items: FinanceEntry[]; total: number }> {
-  const { limit = 50, offset = 0, type, search } = opts;
-  await financeEntrieCols(); // ensure columns exist
-  const conditions: string[] = ["f.type != 'vente'"]; // never show auto-generated vente entries
-  const params: (string | number | boolean | null | Buffer)[] = [];
-  if (type)   { conditions.push("f.type = ?");                                                   params.push(type); }
-  if (search) { conditions.push("(f.categorie LIKE ? OR f.reference LIKE ?)");                   params.push(`%${search}%`, `%${search}%`); }
-  const where = `WHERE ${conditions.join(" AND ")}`;
-  const [rows] = await db.query<mysql.RowDataPacket[]>(
-    `SELECT f.*, COALESCE(f.admin_nom, au.nom, u.nom) AS admin_nom
-     FROM finance_entries f
-     LEFT JOIN admin_users au ON au.id = f.admin_id
-     LEFT JOIN utilisateurs u ON u.id = f.admin_id
-     ${where} ORDER BY f.date_entree DESC, f.id DESC LIMIT ${Number(limit)} OFFSET ${Number(offset)}`, params
-  );
-  const [cnt] = await db.query<mysql.RowDataPacket[]>(
-    `SELECT COUNT(*) AS cnt FROM finance_entries f ${where}`, params
-  );
-  const items = (rows as mysql.RowDataPacket[]).map(r => ({ ...r, montant: Number(r.montant) }));
-  return { items: items as FinanceEntry[], total: Number(cnt[0]?.cnt ?? 0) };
 }
 
 // Cached column check for finance_entries
@@ -3211,9 +3184,9 @@ function genFinanceRef(type: string) {
 export async function createFinanceEntry(data: {
   type:                FinanceEntry["type"];
   mode_paiement?:      string;
-  compte_destination?: string;
-  categorie?:          string;
-  description?:        string;
+  compte_destination?: string | null;
+  categorie?:          string | null;
+  description?:        string | null;
   montant:             number;
   date_entree:         string;
   admin_id?:           number;
@@ -3244,8 +3217,8 @@ export async function createFinanceEntry(data: {
 
 export async function updateFinanceEntry(id: number, data: {
   mode_paiement?: string;
-  categorie?:     string;
-  description?:   string;
+  categorie?:     string | null;
+  description?:   string | null;
   montant?:       number;
   date_entree?:   string;
 }) {
