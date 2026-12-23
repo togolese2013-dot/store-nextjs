@@ -9,6 +9,7 @@ import PageHeader from "@/components/admin/PageHeader";
 import ProformaDocPrint from "@/components/admin/ProformaDocPrint";
 import type { ProformaItem } from "@/components/admin/ProformaDocPrint";
 import type { Devis } from "@/lib/admin-db";
+import { MOBILE_CARDS } from "./mobileCards";
 
 /* ── Types ── */
 interface StockProduct {
@@ -279,8 +280,8 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
 
       {/* ── Toolbar ── */}
       <div className="bg-white rounded-2xl border border-slate-100 shadow-sm">
-        <div className="flex items-center gap-3 px-5 py-4">
-          <div className="relative flex-1 max-w-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 px-5 py-4">
+          <div className="relative flex-1 sm:max-w-xs">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
             <input
               type="text"
@@ -292,7 +293,7 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
           </div>
           <button
             onClick={openModal}
-            className="flex items-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white text-sm font-semibold rounded-xl transition-colors shadow-sm"
+            className="flex items-center justify-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white text-sm font-semibold rounded-xl transition-colors shadow-sm"
           >
             <Plus className="w-4 h-4" />
             Nouveau proforma
@@ -313,13 +314,13 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className={`${MOBILE_CARDS} w-full text-sm`}>
                 <thead className="bg-slate-50 border-y border-slate-100">
                   <tr>
                     <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-500">Référence</th>
                     <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-500">Client</th>
-                    <th className="text-right px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-500 hidden md:table-cell">Total</th>
-                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-500 hidden lg:table-cell">Validité</th>
+                    <th className="text-right px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-500">Total</th>
+                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-500">Validité</th>
                     <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-500">Statut</th>
                     <th className="text-right px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-500">Actions</th>
                   </tr>
@@ -329,22 +330,22 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
                     const cfg = STATUT_CFG[d.statut] ?? STATUT_CFG.brouillon;
                     return (
                       <tr key={d.id} className="border-b border-slate-50 hover:bg-slate-50/60 transition-colors">
-                        <td className="px-5 py-3.5">
+                        <td data-primary className="px-5 py-3.5">
                           <span className="font-mono text-xs font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-lg">
                             {d.reference}
                           </span>
                         </td>
-                        <td className="px-5 py-3.5">
+                        <td data-label="Client" className="px-5 py-3.5">
                           <div className="font-semibold text-slate-800">{d.client_nom}</div>
                           {d.client_tel && <div className="text-xs text-slate-400 mt-0.5">{d.client_tel}</div>}
                         </td>
-                        <td className="px-5 py-3.5 text-right font-bold text-slate-900 hidden md:table-cell">
-                          {fmt(d.total)} <span className="text-xs font-normal text-slate-400">FCFA</span>
+                        <td data-label="Total" className="px-5 py-3.5 text-right font-bold text-slate-900">
+                          <span>{fmt(d.total)} <span className="text-xs font-normal text-slate-400">FCFA</span></span>
                         </td>
-                        <td className="px-5 py-3.5 text-slate-500 text-xs hidden lg:table-cell">
+                        <td data-label="Validité" className="px-5 py-3.5 text-slate-500 text-xs">
                           {d.valide_jusqu ? fmtDate(d.valide_jusqu) : "—"}
                         </td>
-                        <td className="px-5 py-3.5">
+                        <td data-label="Statut" className="px-5 py-3.5">
                           <select
                             value={d.statut}
                             onChange={e => changeStatut(d.id, e.target.value as Devis["statut"])}
@@ -355,7 +356,7 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
                             ))}
                           </select>
                         </td>
-                        <td className="px-5 py-3.5">
+                        <td data-actions className="px-5 py-3.5">
                           <div className="flex items-center justify-end gap-1.5">
                             <button
                               onClick={() => setPrintDoc(d)}
@@ -488,9 +489,9 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
                           )}
                           <div className="flex items-center gap-2">
                             <div className="flex items-center gap-1 bg-white rounded-lg border border-slate-200 px-2 py-1">
-                              <button onClick={() => updateItem(item.key, "qty", Math.max(1, item.qty - 1))} className="w-5 h-5 flex items-center justify-center text-slate-400 hover:text-slate-700">−</button>
+                              <button onClick={() => updateItem(item.key, "qty", Math.max(1, item.qty - 1))} className="w-9 h-9 sm:w-5 sm:h-5 flex items-center justify-center text-slate-400 hover:text-slate-700">−</button>
                               <span className="text-sm font-bold text-slate-800 w-6 text-center">{item.qty}</span>
-                              <button onClick={() => updateItem(item.key, "qty", Math.min(item.stock_dispo, item.qty + 1))} className="w-5 h-5 flex items-center justify-center text-slate-400 hover:text-slate-700">+</button>
+                              <button onClick={() => updateItem(item.key, "qty", Math.min(item.stock_dispo, item.qty + 1))} className="w-9 h-9 sm:w-5 sm:h-5 flex items-center justify-center text-slate-400 hover:text-slate-700">+</button>
                             </div>
                             <input
                               type="number"

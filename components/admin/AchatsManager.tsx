@@ -10,6 +10,7 @@ import {
 import type { Achat, AchatItem, Fournisseur } from "@/lib/admin-db";
 import { formatPrice } from "@/lib/utils";
 import PageHeader from "@/components/admin/PageHeader";
+import { MOBILE_CARDS } from "./mobileCards";
 
 interface AdminProduct {
   id:             number;
@@ -317,8 +318,8 @@ export default function AchatsManager({ initialAchats, total, stats, fournisseur
               <Icon className="w-7 h-7 text-slate-400 opacity-20 shrink-0" />
             </div>
             {money ? (
-              <p className="text-3xl font-bold text-slate-900 tabular-nums leading-none">
-                {val.toLocaleString("fr-FR")}<span className="text-sm font-bold text-emerald-500 ml-1">FCFA</span>
+              <p className="text-xl sm:text-3xl font-bold text-slate-900 tabular-nums leading-none">
+                {val.toLocaleString("fr-FR")}{" "}<span className="text-sm font-bold text-emerald-500">FCFA</span>
               </p>
             ) : (
               <p className="text-3xl font-bold text-slate-900 tabular-nums leading-none">{val}</p>
@@ -336,12 +337,12 @@ export default function AchatsManager({ initialAchats, total, stats, fournisseur
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className={`${MOBILE_CARDS} w-full text-sm`}>
               <thead className="bg-slate-50 border-b border-slate-100">
                 <tr>
                   <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Référence</th>
-                  <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600 hidden md:table-cell">Fournisseur</th>
-                  <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600 hidden sm:table-cell">Date</th>
+                  <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Fournisseur</th>
+                  <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Date</th>
                   <th className="text-right px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Montant</th>
                   <th className="text-center px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Statut</th>
                   <th className="text-right px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Actions</th>
@@ -350,7 +351,7 @@ export default function AchatsManager({ initialAchats, total, stats, fournisseur
               <tbody className="divide-y divide-slate-50">
                 {achats.map(a => (
                   <tr key={a.id} className="hover:bg-slate-50 transition-colors group">
-                    <td className="px-5 py-4">
+                    <td data-primary className="px-5 py-4">
                       <p className="font-semibold text-slate-800 font-mono text-xs">{a.reference}</p>
                       {a.transport && (
                         <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] text-slate-400">
@@ -359,21 +360,21 @@ export default function AchatsManager({ initialAchats, total, stats, fournisseur
                         </span>
                       )}
                     </td>
-                    <td className="px-5 py-4 text-slate-600 hidden md:table-cell">
+                    <td data-label="Fournisseur" className="px-5 py-4 text-slate-600">
                       {a.fournisseur_nom ?? <span className="text-slate-300">—</span>}
                     </td>
-                    <td className="px-5 py-4 text-slate-500 hidden sm:table-cell text-xs">
+                    <td data-label="Date" className="px-5 py-4 text-slate-500 text-xs">
                       {new Date(a.date_achat).toLocaleDateString("fr-FR")}
                     </td>
-                    <td className="px-5 py-4 text-right">
+                    <td data-label="Montant" className="px-5 py-4 text-right">
                       <span className="font-bold text-slate-900">{formatPrice(a.montant_total)}</span>
                     </td>
-                    <td className="px-5 py-4 text-center">
+                    <td data-label="Statut" className="px-5 py-4 text-center">
                       <span className={`inline-block px-2.5 py-1 rounded-full text-xs font-bold ${STATUT_COLORS[a.statut] ?? "bg-slate-100 text-slate-700"}`}>
                         {STATUT_LABELS[a.statut] ?? a.statut}
                       </span>
                     </td>
-                    <td className="px-5 py-4 text-right">
+                    <td data-actions className="px-5 py-4 text-right">
                       <div className="flex items-center justify-end gap-1 opacity-60 group-hover:opacity-100 transition-opacity">
                         {/* Voir détails */}
                         <button
@@ -490,7 +491,7 @@ export default function AchatsManager({ initialAchats, total, stats, fournisseur
                 <div className="flex justify-center py-6"><Loader2 className="w-5 h-5 animate-spin text-slate-400" /></div>
               ) : (
                 <div className="rounded-xl border border-slate-100 overflow-hidden">
-                  <table className="w-full text-sm">
+                  <table className={`${MOBILE_CARDS} w-full text-sm`}>
                     <thead className="bg-slate-50">
                       <tr>
                         <th className="text-left px-4 py-2.5 text-xs font-semibold text-slate-500">Désignation</th>
@@ -502,10 +503,10 @@ export default function AchatsManager({ initialAchats, total, stats, fournisseur
                     <tbody className="divide-y divide-slate-50">
                       {detailItems.map((item, i) => (
                         <tr key={i}>
-                          <td className="px-4 py-2.5 text-slate-700">{item.designation}</td>
-                          <td className="px-4 py-2.5 text-center text-slate-600">{item.quantite}</td>
-                          <td className="px-4 py-2.5 text-right text-slate-600">{item.prix_unitaire.toLocaleString("fr-FR")}</td>
-                          <td className="px-4 py-2.5 text-right font-semibold text-slate-900">{(item.quantite * item.prix_unitaire).toLocaleString("fr-FR")}</td>
+                          <td data-primary className="px-4 py-2.5 text-slate-700">{item.designation}</td>
+                          <td data-label="Qté" className="px-4 py-2.5 text-center text-slate-600">{item.quantite}</td>
+                          <td data-label="Prix u." className="px-4 py-2.5 text-right text-slate-600">{item.prix_unitaire.toLocaleString("fr-FR")}</td>
+                          <td data-label="Total" className="px-4 py-2.5 text-right font-semibold text-slate-900">{(item.quantite * item.prix_unitaire).toLocaleString("fr-FR")}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -603,7 +604,7 @@ function AchatFormModal({
 }: FormModalProps) {
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center p-4 bg-black/40 overflow-y-auto">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl my-8 p-8 space-y-6">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl my-2 sm:my-8 p-5 sm:p-8 space-y-6">
         <div className="flex items-center justify-between">
           <h2 className="font-bold text-xl text-slate-900">
             {mode === "create" ? "Nouvel achat fournisseur" : "Modifier l'achat"}
@@ -725,8 +726,8 @@ function AchatFormModal({
 
                   return (
                     <div key={i} className="space-y-1">
-                      <div className="grid grid-cols-[1fr_80px_100px_32px] gap-2 items-center">
-                        <div className="relative">
+                      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_32px] sm:grid-cols-[minmax(0,1fr)_80px_100px_32px] gap-2 items-center">
+                        <div className="relative max-sm:col-span-3">
                           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
                           <input
                             type="text"

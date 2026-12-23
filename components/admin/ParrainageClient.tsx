@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Link2, Plus, Trash2, X, Copy, Check, Users, Settings, Save } from "lucide-react";
+import { MOBILE_CARDS } from "./mobileCards";
 
 type Referral = {
   id: number;
@@ -212,25 +213,25 @@ export default function ParrainageClient({ initialReferrals, initialFilleulPct, 
             <span className="ml-auto text-xs text-slate-400">{referrals.length} codes</span>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className={`${MOBILE_CARDS} w-full text-sm`}>
               <thead className="bg-slate-50 border-b border-slate-100">
                 <tr>
                   <th className="px-5 py-3.5 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Parrain</th>
                   <th className="px-5 py-3.5 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Code</th>
                   <th className="px-5 py-3.5 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider">Filleuls</th>
                   <th className="px-5 py-3.5 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider">Gains</th>
-                  <th className="px-5 py-3.5 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider hidden sm:table-cell">Créé le</th>
+                  <th className="px-5 py-3.5 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider">Créé le</th>
                   <th className="px-5 py-3.5 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-50">
                 {referrals.map(r => (
                   <tr key={r.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-5 py-4">
+                    <td data-primary className="px-5 py-4">
                       <p className="font-semibold text-slate-900">{r.nom || "—"}</p>
                       <p className="text-xs text-slate-400">{r.telephone}</p>
                     </td>
-                    <td className="px-5 py-4">
+                    <td data-label="Code" className="px-5 py-4">
                       <div className="flex items-center gap-2">
                         <code className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-bold tracking-wider">
                           {r.code}
@@ -246,7 +247,7 @@ export default function ParrainageClient({ initialReferrals, initialFilleulPct, 
                         </button>
                       </div>
                     </td>
-                    <td className="px-5 py-4 text-right">
+                    <td data-label="Filleuls" className="px-5 py-4 text-right">
                       {r.uses_count > 0 ? (
                         <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700">
                           {r.uses_count} filleul{r.uses_count > 1 ? "s" : ""}
@@ -255,7 +256,7 @@ export default function ParrainageClient({ initialReferrals, initialFilleulPct, 
                         <span className="text-slate-300 text-xs">—</span>
                       )}
                     </td>
-                    <td className="px-5 py-4 text-right">
+                    <td data-label="Gains" className="px-5 py-4 text-right">
                       {Number(r.gains_total) > 0 ? (
                         <span className="text-emerald-600 font-bold text-sm">
                           {formatPrice(Number(r.gains_total))}
@@ -264,10 +265,10 @@ export default function ParrainageClient({ initialReferrals, initialFilleulPct, 
                         <span className="text-slate-300 text-xs">—</span>
                       )}
                     </td>
-                    <td className="px-5 py-4 text-right text-slate-400 text-xs hidden sm:table-cell">
+                    <td data-label="Créé le" className="px-5 py-4 text-right text-slate-400 text-xs">
                       {new Date(r.created_at).toLocaleDateString("fr-FR")}
                     </td>
-                    <td className="px-5 py-4 text-right">
+                    <td data-actions className="px-5 py-4 text-right">
                       <button
                         onClick={() => handleDelete(r.id)}
                         disabled={deletingId === r.id}
@@ -289,7 +290,7 @@ export default function ParrainageClient({ initialReferrals, initialFilleulPct, 
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setShowModal(false)} />
-          <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-md p-6">
+          <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <div className="flex items-center justify-between mb-5">
               <h2 className="text-lg font-bold text-slate-900">Nouveau code de parrainage</h2>
               <button onClick={() => setShowModal(false)} className="text-slate-400 hover:text-slate-600">

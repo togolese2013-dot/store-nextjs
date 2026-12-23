@@ -159,10 +159,10 @@ export default function CreancesManager({ canCollect }: { canCollect: boolean })
       )}
 
       <section className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-        <div className="flex gap-1 p-2 border-b border-slate-100 overflow-x-auto">
+        <div className="grid grid-cols-2 sm:flex gap-1 p-2 border-b border-slate-100 sm:overflow-x-auto">
           {ONGLETS.map(o => (
             <button key={o.id} type="button" aria-pressed={o.id === actif.id} onClick={() => setOnglet(o.id)}
-              className={`min-h-11 px-4 rounded-xl text-sm font-semibold whitespace-nowrap transition-colors ${
+              className={`min-h-11 px-2 sm:px-4 rounded-xl text-sm font-semibold sm:whitespace-nowrap transition-colors ${
                 o.id === actif.id ? "bg-amber-50 text-amber-800" : "text-slate-500 hover:bg-slate-50"
               }`}>
               {o.label} ({data.creances.filter(o.match).length})

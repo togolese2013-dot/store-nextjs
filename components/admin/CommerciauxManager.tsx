@@ -10,6 +10,7 @@ import PageHeader from "@/components/admin/PageHeader";
 import TabBar     from "@/components/admin/TabBar";
 import StatCard   from "@/components/admin/StatCard";
 import { formatPrice } from "@/lib/utils";
+import { MOBILE_CARDS } from "./mobileCards";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -62,7 +63,7 @@ function FormModal({ commercial, onClose, onSaved }: {
     nom:             commercial?.nom             ?? "",
     email:           commercial?.email           ?? "",
     telephone:       commercial?.telephone       ?? "",
-    taux_commission: commercial?.taux_commission ?? 5,
+    taux_commission: Number(commercial?.taux_commission ?? 5),
   });
   const [saving, setSaving] = useState(false);
   const [error,  setError]  = useState("");
@@ -82,7 +83,7 @@ function FormModal({ commercial, onClose, onSaved }: {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
           <h2 className="font-bold text-slate-900">{isEdit ? "Modifier le commercial" : "Ajouter un commercial"}</h2>
           <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400"><X className="w-4 h-4" /></button>
@@ -287,7 +288,7 @@ export default function CommerciauxManager() {
         {/* Table */}
         <div className="bg-white rounded-2xl border border-slate-100 overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className={`${MOBILE_CARDS} w-full text-sm`}>
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50">
                   <th className="text-left px-4 py-3 text-xs font-bold text-slate-500 uppercase tracking-wide">Commercial</th>
@@ -305,7 +306,7 @@ export default function CommerciauxManager() {
                   <tr><td colSpan={6} className="text-center py-12 text-slate-400">Aucun commercial trouvé</td></tr>
                 ) : filteredCommerciaux.map(c => (
                   <tr key={c.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-4 py-3">
+                    <td data-primary className="px-4 py-3">
                       <div className="flex items-center gap-3">
                         <div className="w-8 h-8 rounded-full bg-emerald-100 flex items-center justify-center shrink-0">
                           <Users className="w-4 h-4 text-emerald-700" />
@@ -316,16 +317,16 @@ export default function CommerciauxManager() {
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-slate-700">{c.nb_ventes}</td>
-                    <td className="px-4 py-3 text-right font-mono text-slate-700">{formatPrice(c.total_commissions)}</td>
-                    <td className="px-4 py-3 text-right text-slate-700">{c.taux_commission.toFixed(2)}%</td>
-                    <td className="px-4 py-3 text-center">
+                    <td data-label="Ventes" className="px-4 py-3 text-right font-mono text-slate-700">{c.nb_ventes}</td>
+                    <td data-label="Commissions" className="px-4 py-3 text-right font-mono text-slate-700">{formatPrice(c.total_commissions)}</td>
+                    <td data-label="Taux" className="px-4 py-3 text-right text-slate-700">{Number(c.taux_commission).toFixed(2)}%</td>
+                    <td data-label="Statut" className="px-4 py-3 text-center">
                       <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold ${c.actif ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>
                         <Circle className="w-1.5 h-1.5 fill-current" />
                         {c.actif ? "Actif" : "Inactif"}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td data-actions className="px-4 py-3 text-right">
                       <div className="flex items-center justify-end gap-1">
                         <button onClick={() => setProdModal(c)} title="Voir produits"
                           className="p-1.5 rounded-lg border border-slate-200 text-blue-600 hover:bg-blue-50 transition-colors">
@@ -365,7 +366,7 @@ export default function CommerciauxManager() {
         {/* Table */}
         <div className="bg-white rounded-2xl border border-slate-100 overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className={`${MOBILE_CARDS} w-full text-sm`}>
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50">
                   <th className="text-left px-4 py-3 text-xs font-bold text-slate-500 uppercase tracking-wide">Commercial</th>
@@ -387,19 +388,19 @@ export default function CommerciauxManager() {
                   </tr>
                 ) : commissions.map(cm => (
                   <tr key={cm.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-4 py-3">
+                    <td data-primary className="px-4 py-3">
                       <p className="font-semibold text-slate-800">{cm.commercial_nom}</p>
                       <p className="text-xs text-slate-400">{cm.commercial_email}</p>
                     </td>
-                    <td className="px-4 py-3 text-slate-500">{new Date(cm.created_at).toLocaleDateString("fr-FR")}</td>
-                    <td className="px-4 py-3 text-right font-mono font-bold text-slate-800">{formatPrice(cm.montant)}</td>
-                    <td className="px-4 py-3 text-center">
+                    <td data-label="Date" className="px-4 py-3 text-slate-500">{new Date(cm.created_at).toLocaleDateString("fr-FR")}</td>
+                    <td data-label="Montant" className="px-4 py-3 text-right font-mono font-bold text-slate-800">{formatPrice(cm.montant)}</td>
+                    <td data-label="Statut" className="px-4 py-3 text-center">
                       <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold ${cm.statut === "paye" ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}`}>
                         <Circle className="w-1.5 h-1.5 fill-current" />
                         {cm.statut === "paye" ? "Payée" : "En attente"}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td data-actions className="px-4 py-3 text-right">
                       {cm.statut === "en_attente" && (
                         <button onClick={() => payerCommission(cm.id)}
                           className="px-3 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 ml-auto">
@@ -422,7 +423,7 @@ export default function CommerciauxManager() {
     return (
       <div className="bg-white rounded-2xl border border-slate-100 overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className={`${MOBILE_CARDS} w-full text-sm`}>
             <thead>
               <tr className="border-b border-slate-100 bg-slate-50">
                 <th className="text-left px-4 py-3 text-xs font-bold text-slate-500 uppercase tracking-wide">Commercial</th>
@@ -438,15 +439,15 @@ export default function CommerciauxManager() {
                 <tr><td colSpan={4} className="text-center py-12 text-slate-400">Aucun commercial</td></tr>
               ) : commerciaux.map(c => (
                 <tr key={c.id} className="hover:bg-slate-50 transition-colors">
-                  <td className="px-4 py-3 font-semibold text-slate-800">{c.nom}</td>
-                  <td className="px-4 py-3 text-slate-500">{c.email}</td>
-                  <td className="px-4 py-3 text-slate-600">
+                  <td data-primary className="px-4 py-3 font-semibold text-slate-800">{c.nom}</td>
+                  <td data-label="Email" className="px-4 py-3 text-slate-500">{c.email}</td>
+                  <td data-label="Produits attribués" className="px-4 py-3 text-slate-600">
                     {c.nb_produits === 0
                       ? <span className="text-slate-400 italic">Aucun produit attribué</span>
                       : <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-blue-50 text-blue-700 rounded-full text-xs font-bold"><Package className="w-3 h-3" />{c.nb_produits} produit(s)</span>
                     }
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td data-actions className="px-4 py-3 text-right">
                     <button onClick={() => setProdModal(c)}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors">
                       <Pencil className="w-3 h-3" /> Gérer Produits

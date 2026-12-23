@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import OrderStatusBadge from "@/components/admin/OrderStatusBadge";
 import StoreUrlEditor from "@/components/admin/StoreUrlEditor";
+import { MOBILE_CARDS } from "@/components/admin/mobileCards";
 
 export const metadata = { title: "Dashboard Store" };
 
@@ -140,14 +141,14 @@ export default async function StoreDashboardPage() {
             bg: "bg-amber-50", iconColor: "text-amber-600",
           },
         ].map(k => (
-          <div key={k.label} className="bg-white rounded-2xl border border-slate-100 p-5 flex items-center gap-4">
+          <div key={k.label} className="bg-white rounded-2xl border border-slate-100 p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-4">
             <div className={`w-11 h-11 rounded-2xl ${k.bg} flex items-center justify-center shrink-0`}>
               <k.icon className={`w-5 h-5 ${k.iconColor}`} />
             </div>
             <div className="min-w-0">
-              <p className="text-xs text-slate-500 font-semibold uppercase tracking-wide truncate">{k.label}</p>
+              <p className="text-xs text-slate-500 font-semibold uppercase tracking-wide">{k.label}</p>
               <p className="font-bold text-slate-900 text-lg leading-tight">{k.value}</p>
-              <p className="text-xs text-slate-400 truncate">{k.sub}</p>
+              <p className="text-xs text-slate-400">{k.sub}</p>
             </div>
           </div>
         ))}
@@ -155,7 +156,7 @@ export default async function StoreDashboardPage() {
 
       {/* ── Secondary KPIs ── */}
       <div className="grid grid-cols-2 gap-4">
-        <div className="bg-white rounded-2xl border border-slate-100 p-5 flex items-center gap-4">
+        <div className="bg-white rounded-2xl border border-slate-100 p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-4">
           <div className="w-11 h-11 rounded-2xl bg-indigo-50 flex items-center justify-center shrink-0">
             <Users className="w-5 h-5 text-indigo-600" />
           </div>
@@ -165,7 +166,7 @@ export default async function StoreDashboardPage() {
             <Link href="/admin/comptes-clients" className="text-xs text-indigo-600 hover:underline">Voir les comptes →</Link>
           </div>
         </div>
-        <div className="bg-white rounded-2xl border border-slate-100 p-5 flex items-center gap-4">
+        <div className="bg-white rounded-2xl border border-slate-100 p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-4">
           <div className="w-11 h-11 rounded-2xl bg-amber-50 flex items-center justify-center shrink-0">
             <Star className="w-5 h-5 text-amber-500" />
           </div>
@@ -244,38 +245,38 @@ export default async function StoreDashboardPage() {
           </div>
         ) : (
           <div className="overflow-x-auto -mx-px">
-            <table className="w-full text-sm min-w-[420px]">
+            <table className={`${MOBILE_CARDS} w-full text-sm lg:min-w-[420px]`}>
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50">
                   <th className="text-left px-3 sm:px-5 py-3 font-bold text-xs uppercase tracking-widest text-slate-400">Réf.</th>
                   <th className="text-left px-3 sm:px-4 py-3 font-bold text-xs uppercase tracking-widest text-slate-400">Client</th>
-                  <th className="text-left px-3 py-3 font-bold text-xs uppercase tracking-widest text-slate-400 hidden md:table-cell">Zone</th>
+                  <th className="text-left px-3 py-3 font-bold text-xs uppercase tracking-widest text-slate-400">Zone</th>
                   <th className="text-right px-3 sm:px-4 py-3 font-bold text-xs uppercase tracking-widest text-slate-400">Total</th>
                   <th className="text-center px-3 sm:px-4 py-3 font-bold text-xs uppercase tracking-widest text-slate-400">Statut</th>
-                  <th className="text-right px-3 py-3 font-bold text-xs uppercase tracking-widest text-slate-400 hidden sm:table-cell">Date</th>
+                  <th className="text-right px-3 py-3 font-bold text-xs uppercase tracking-widest text-slate-400">Date</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-50">
                 {stats.recentOrders.map(order => (
                   <tr key={order.id} className="hover:bg-slate-50/50 transition-colors">
-                    <td className="px-3 sm:px-5 py-3">
+                    <td data-primary className="px-3 sm:px-5 py-3">
                       <Link href={`/admin/orders/${order.id}`}
                         className="font-mono text-xs text-emerald-700 hover:underline">
                         {order.reference}
                       </Link>
                     </td>
-                    <td className="px-3 sm:px-4 py-3">
+                    <td data-label="Client" className="px-3 sm:px-4 py-3">
                       <p className="font-semibold text-slate-900 text-xs sm:text-sm">{order.nom || "—"}</p>
-                      <p className="text-xs text-slate-400 hidden sm:block">{order.telephone}</p>
+                      <p className="text-xs text-slate-400">{order.telephone}</p>
                     </td>
-                    <td className="px-3 py-3 text-slate-500 text-xs hidden md:table-cell">{order.zone_livraison}</td>
-                    <td className="px-3 sm:px-4 py-3 text-right">
+                    <td data-label="Zone" className="px-3 py-3 text-slate-500 text-xs">{order.zone_livraison}</td>
+                    <td data-label="Total" className="px-3 sm:px-4 py-3 text-right">
                       <span className="font-bold text-slate-900 text-xs sm:text-sm">{formatPrice(order.total)}</span>
                     </td>
-                    <td className="px-3 sm:px-4 py-3 text-center">
+                    <td data-label="Statut" className="px-3 sm:px-4 py-3 text-center">
                       <OrderStatusBadge orderId={order.id} status={order.status} />
                     </td>
-                    <td className="px-3 py-3 text-right text-xs text-slate-400 hidden sm:table-cell">
+                    <td data-label="Date" className="px-3 py-3 text-right text-xs text-slate-400">
                       {new Date(order.created_at).toLocaleDateString("fr-FR")}
                     </td>
                   </tr>

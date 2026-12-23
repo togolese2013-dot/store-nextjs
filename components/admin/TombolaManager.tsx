@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from "react";
 import { Trophy, Plus, Trash2, Settings, Users, RotateCcw, Send, ChevronDown, ChevronUp, Check, Loader2 } from "lucide-react";
+import { MOBILE_CARDS } from "./mobileCards";
 
 interface TombolaSession {
   id: number;
@@ -672,7 +673,7 @@ export default function TombolaManager() {
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
+                    <table className={`${MOBILE_CARDS} w-full text-sm`}>
                       <thead>
                         <tr className="border-b border-slate-100 text-xs text-slate-500 text-left">
                           <th className="pb-2 font-semibold">#</th>
@@ -685,7 +686,7 @@ export default function TombolaManager() {
                       <tbody>
                         {participants.map((p, i) => (
                           <tr key={p.facture_id} className="border-b border-slate-50 hover:bg-slate-50/60">
-                            <td className="py-2 pr-3">
+                            <td data-label="Rang" className="py-2 pr-3">
                               <span
                                 className="inline-block w-6 h-6 rounded-full text-white text-xs flex items-center justify-center font-bold"
                                 style={{ backgroundColor: SEGMENT_COLORS[i % SEGMENT_COLORS.length] }}
@@ -693,13 +694,13 @@ export default function TombolaManager() {
                                 {i + 1}
                               </span>
                             </td>
-                            <td className="py-2 pr-3">
+                            <td data-primary className="py-2 pr-3">
                               <p className="font-medium text-slate-800">{p.client_nom}</p>
                               {p.client_tel && <p className="text-xs text-slate-400">{p.client_tel}</p>}
                             </td>
-                            <td className="py-2 pr-3 text-slate-500 text-xs">{p.reference}</td>
-                            <td className="py-2 pr-3 text-right font-semibold text-slate-800">{formatPrice(p.total)}</td>
-                            <td className="py-2 text-slate-400 text-xs whitespace-nowrap">
+                            <td data-label="Référence" className="py-2 pr-3 text-slate-500 text-xs">{p.reference}</td>
+                            <td data-label="Montant" className="py-2 pr-3 text-right font-semibold text-slate-800">{formatPrice(p.total)}</td>
+                            <td data-label="Date" className="py-2 text-slate-400 text-xs whitespace-nowrap">
                               {new Date(p.created_at).toLocaleDateString("fr-FR")}
                             </td>
                           </tr>

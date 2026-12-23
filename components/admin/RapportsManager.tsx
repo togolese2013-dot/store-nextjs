@@ -3,6 +3,7 @@
 import { useState } from "react";
 import PageHeader from "./PageHeader";
 import { FileText, FileSpreadsheet, Printer } from "lucide-react";
+import { MOBILE_CARDS } from "./mobileCards";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -209,7 +210,7 @@ export default function RapportsManager() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className={`${MOBILE_CARDS} w-full text-sm`}>
                 <thead className="bg-slate-50 border-b border-slate-100">
                   <tr>
                     <th className="text-left px-5 py-3.5 font-semibold text-slate-600 text-xs uppercase tracking-wider">Référence</th>
@@ -225,14 +226,14 @@ export default function RapportsManager() {
                 <tbody className="divide-y divide-slate-50">
                   {rows.map(r => (
                     <tr key={r.id} className="hover:bg-slate-50 transition-colors group">
-                      <td className="px-5 py-4 font-mono text-xs text-slate-700">{r.reference}</td>
-                      <td className="px-5 py-4 text-slate-600 whitespace-nowrap">{formatDate(r.created_at)}</td>
-                      <td className="px-5 py-4 font-medium text-slate-800">{r.client_nom}</td>
-                      <td className="px-5 py-4 text-slate-600">{r.vendeur}</td>
-                      <td className="px-5 py-4 text-right font-semibold text-slate-800">{formatPrice(r.total)}</td>
-                      <td className="px-5 py-4 text-right font-semibold text-emerald-700">{formatPrice(r.montant_paye)}</td>
-                      <td className="px-5 py-4 text-right text-slate-500">{formatPrice(r.reste)}</td>
-                      <td className="px-5 py-4 text-center">
+                      <td data-primary className="px-5 py-4 font-mono text-xs text-slate-700">{r.reference}</td>
+                      <td data-label="Date" className="px-5 py-4 text-slate-600 whitespace-nowrap">{formatDate(r.created_at)}</td>
+                      <td data-label="Client" className="px-5 py-4 font-medium text-slate-800">{r.client_nom}</td>
+                      <td data-label="Vendeur" className="px-5 py-4 text-slate-600">{r.vendeur}</td>
+                      <td data-label="Montant Total" className="px-5 py-4 text-right font-semibold text-slate-800">{formatPrice(r.total)}</td>
+                      <td data-label="Montant Payé" className="px-5 py-4 text-right font-semibold text-emerald-700">{formatPrice(r.montant_paye)}</td>
+                      <td data-label="Reste" className="px-5 py-4 text-right text-slate-500">{formatPrice(r.reste)}</td>
+                      <td data-label="Statut" className="px-5 py-4 text-center">
                         <StatutBadge statut={r.statut} statut_paiement={r.statut_paiement} />
                       </td>
                     </tr>

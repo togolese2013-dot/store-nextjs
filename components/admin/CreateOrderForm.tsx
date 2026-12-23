@@ -4,6 +4,7 @@ import { useState, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Search, Plus, Minus, Trash2, ShoppingCart, Loader2, User, Phone, MapPin, MessageSquare, Link2 } from "lucide-react";
 import { formatPrice } from "@/lib/utils";
+import { MOBILE_CARDS } from "./mobileCards";
 
 interface ClientSuggestion {
   nom: string;
@@ -213,7 +214,7 @@ export default function CreateOrderForm({ zones }: Props) {
           {/* Items table */}
           {items.length > 0 ? (
             <div className="mt-4 overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className={`${MOBILE_CARDS} w-full text-sm`}>
                 <thead className="bg-slate-50 border-b border-slate-100">
                   <tr>
                     <th className="text-left px-3 py-3 font-semibold text-xs uppercase tracking-wider text-slate-600">Article</th>
@@ -226,11 +227,11 @@ export default function CreateOrderForm({ zones }: Props) {
                 <tbody className="divide-y divide-slate-50">
                   {items.map((item, idx) => (
                     <tr key={item.product_id} className="hover:bg-slate-50 transition-colors">
-                      <td className="py-2.5">
+                      <td data-primary className="py-2.5">
                         <p className="font-semibold text-slate-800">{item.nom}</p>
                         <p className="text-xs text-slate-400">{item.reference}</p>
                       </td>
-                      <td className="py-2.5">
+                      <td data-label="Qté" className="py-2.5">
                         <div className="flex items-center justify-center gap-1">
                           <button type="button" onClick={() => updateQty(idx, -1)}
                             className="w-6 h-6 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center justify-center transition-colors">
@@ -243,9 +244,9 @@ export default function CreateOrderForm({ zones }: Props) {
                           </button>
                         </div>
                       </td>
-                      <td className="py-2.5 text-right text-slate-500">{formatPrice(item.prix_unitaire)}</td>
-                      <td className="py-2.5 text-right font-display font-700 text-slate-900">{formatPrice(item.total)}</td>
-                      <td className="py-2.5 pl-2">
+                      <td data-label="P.u." className="py-2.5 text-right text-slate-500">{formatPrice(item.prix_unitaire)}</td>
+                      <td data-label="Total" className="py-2.5 text-right font-display font-700 text-slate-900">{formatPrice(item.total)}</td>
+                      <td data-actions className="py-2.5 pl-2">
                         <button type="button" onClick={() => removeItem(idx)}
                           className="p-1 rounded-lg hover:bg-red-50 hover:text-red-500 text-slate-300 transition-colors">
                           <Trash2 className="w-4 h-4" />

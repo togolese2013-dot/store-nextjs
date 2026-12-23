@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { CheckCircle2, Clock3, XCircle } from "lucide-react";
+import { MOBILE_CARDS } from "./mobileCards";
 
 type PendingItem = {
   id: number;
@@ -80,7 +81,7 @@ export default function StockApprovalManager() {
       )}
 
       <div className="overflow-x-auto">
-        <table className="min-w-full text-sm">
+        <table className={`${MOBILE_CARDS} min-w-full text-sm`}>
           <thead className="bg-slate-50 text-left text-slate-600 uppercase tracking-wider text-[11px]">
             <tr>
               <th className="px-4 py-3">Produit</th>
@@ -109,20 +110,20 @@ export default function StockApprovalManager() {
             ) : (
               items.map((item) => (
                 <tr key={item.id} className="border-t border-slate-200 align-top">
-                  <td className="px-4 py-3">
+                  <td data-primary className="px-4 py-3">
                     <div className="font-semibold text-slate-800">{item.nom_produit ?? "Produit"}</div>
                     <div className="text-xs text-slate-500">ID {item.produit_id}</div>
                   </td>
-                  <td className="px-4 py-3">
+                  <td data-label="Type" className="px-4 py-3">
                     <span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
                       {item.type}
                     </span>
                   </td>
-                  <td className="px-4 py-3 font-bold text-slate-900">{item.quantite}</td>
-                  <td className="px-4 py-3 text-slate-600">{item.reference ?? "—"}</td>
-                  <td className="px-4 py-3 text-slate-600">{item.user_id ?? "—"}</td>
-                  <td className="px-4 py-3 text-slate-600">{formatDate(item.created_at)}</td>
-                  <td className="px-4 py-3">
+                  <td data-label="Quantité" className="px-4 py-3 font-bold text-slate-900">{item.quantite}</td>
+                  <td data-label="Référence" className="px-4 py-3 text-slate-600">{item.reference ?? "—"}</td>
+                  <td data-label="Demandeur" className="px-4 py-3 text-slate-600">{item.user_id ?? "—"}</td>
+                  <td data-label="Date" className="px-4 py-3 text-slate-600">{formatDate(item.created_at)}</td>
+                  <td data-actions className="px-4 py-3">
                     <div className="flex items-center gap-2">
                       <button
                         type="button"

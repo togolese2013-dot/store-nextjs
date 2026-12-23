@@ -1,6 +1,7 @@
 import { listSiteClients } from "@/lib/admin-db";
 import PageHeader from "@/components/admin/PageHeader";
 import { UserCheck, Chrome, Lock, ShieldCheck } from "lucide-react";
+import { MOBILE_CARDS } from "@/components/admin/mobileCards";
 
 export const metadata = { title: "Comptes clients" };
 
@@ -59,28 +60,28 @@ export default async function ComptesClientsPage() {
             <span className="ml-auto text-xs text-slate-400">{clients.length} compte{clients.length !== 1 ? "s" : ""}</span>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className={`${MOBILE_CARDS} w-full text-sm`}>
               <thead className="bg-slate-50 border-b border-slate-100">
                 <tr>
                   <th className="px-5 py-3.5 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Client</th>
-                  <th className="px-5 py-3.5 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider hidden sm:table-cell">Contact</th>
+                  <th className="px-5 py-3.5 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Contact</th>
                   <th className="px-5 py-3.5 text-center text-xs font-semibold text-slate-600 uppercase tracking-wider">Méthode</th>
-                  <th className="px-5 py-3.5 text-center text-xs font-semibold text-slate-600 uppercase tracking-wider hidden md:table-cell">Statut</th>
-                  <th className="px-5 py-3.5 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider hidden lg:table-cell">Inscrit le</th>
+                  <th className="px-5 py-3.5 text-center text-xs font-semibold text-slate-600 uppercase tracking-wider">Statut</th>
+                  <th className="px-5 py-3.5 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider">Inscrit le</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-50">
                 {clients.map(c => (
                   <tr key={c.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-5 py-4">
+                    <td data-primary className="px-5 py-4">
                       <p className="font-semibold text-slate-900">{c.nom || "Sans nom"}</p>
                       <p className="text-xs text-slate-400">#{c.id}</p>
                     </td>
-                    <td className="px-5 py-4 hidden sm:table-cell">
+                    <td data-label="Contact" className="px-5 py-4">
                       {c.email && <p className="text-slate-700 text-xs">{c.email}</p>}
                       {c.telephone && <p className="text-slate-400 text-xs">{c.telephone}</p>}
                     </td>
-                    <td className="px-5 py-4 text-center">
+                    <td data-label="Méthode" className="px-5 py-4 text-center">
                       <div className="flex items-center justify-center gap-1 flex-wrap">
                         {c.via_google ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700">
@@ -94,7 +95,7 @@ export default async function ComptesClientsPage() {
                         ) : null}
                       </div>
                     </td>
-                    <td className="px-5 py-4 text-center hidden md:table-cell">
+                    <td data-label="Statut" className="px-5 py-4 text-center">
                       <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
                         c.statut === "vip"
                           ? "bg-amber-50 text-amber-700"
@@ -105,7 +106,7 @@ export default async function ComptesClientsPage() {
                         {c.statut}
                       </span>
                     </td>
-                    <td className="px-5 py-4 text-right text-slate-400 text-xs hidden lg:table-cell">
+                    <td data-label="Inscrit le" className="px-5 py-4 text-right text-slate-400 text-xs">
                       {new Date(c.created_at).toLocaleDateString("fr-FR")}
                     </td>
                   </tr>

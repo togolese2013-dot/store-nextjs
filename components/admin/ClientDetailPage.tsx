@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, Phone, Mail, MapPin, Plus, Pencil, Eye } from "lucide-react";
 import type { BoutiqueClient, Facture } from "@/lib/admin-db";
 import { formatPrice } from "@/lib/utils";
+import { MOBILE_CARDS } from "./mobileCards";
 
 const STATUT_COLORS: Record<string, string> = {
   brouillon: "bg-slate-100 text-slate-600",
@@ -55,7 +56,7 @@ export default function ClientDetailPage({ client, factures }: Props) {
     <div className="space-y-6 max-w-5xl">
 
       {/* ── Breadcrumb + actions ── */}
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-col sm:flex-row items-start justify-between gap-4">
         <div>
           <div className="flex items-center gap-1.5 text-xs text-brand-700 font-semibold mb-2">
             <button onClick={() => router.push("/admin")} className="hover:underline">Tableau de bord</button>
@@ -70,7 +71,7 @@ export default function ClientDetailPage({ client, factures }: Props) {
             {client.nom}
           </p>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => router.back()}
             className="flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
@@ -193,14 +194,14 @@ export default function ClientDetailPage({ client, factures }: Props) {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className={`${MOBILE_CARDS} w-full text-sm`}>
                 <thead className="bg-slate-50 border-b border-slate-100">
                   <tr>
                     <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Référence</th>
-                    <th className="text-left px-4 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider hidden md:table-cell">Date</th>
+                    <th className="text-left px-4 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Date</th>
                     <th className="text-right px-4 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Montant</th>
                     <th className="text-left px-4 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Statut</th>
-                    <th className="text-left px-4 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider hidden lg:table-cell">Vendeur</th>
+                    <th className="text-left px-4 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Vendeur</th>
                     <th className="text-right px-5 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Actions</th>
                   </tr>
                 </thead>
@@ -209,26 +210,26 @@ export default function ClientDetailPage({ client, factures }: Props) {
                     const s = derivedStatut(f);
                     return (
                       <tr key={f.id} className="hover:bg-slate-50 transition-colors">
-                        <td className="px-5 py-4">
+                        <td data-primary className="px-5 py-4">
                           <span className="font-mono text-xs font-bold text-indigo-700 bg-indigo-50 px-2 py-1 rounded-md">
                             {f.reference.replace(/-\d{4}$/, "")}
                           </span>
                         </td>
-                        <td className="px-4 py-4 text-xs text-slate-500 hidden md:table-cell whitespace-nowrap">
+                        <td data-label="Date" className="px-4 py-4 text-xs text-slate-500 whitespace-nowrap">
                           {formatDate(f.created_at)}
                         </td>
-                        <td className="px-4 py-4 text-right font-bold tabular-nums text-slate-900">
+                        <td data-label="Montant" className="px-4 py-4 text-right font-bold tabular-nums text-slate-900">
                           {formatPrice(f.total)}
                         </td>
-                        <td className="px-4 py-4">
+                        <td data-label="Statut" className="px-4 py-4">
                           <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold ${s.color}`}>
                             {s.label}
                           </span>
                         </td>
-                        <td className="px-4 py-4 text-xs text-slate-500 hidden lg:table-cell">
+                        <td data-label="Vendeur" className="px-4 py-4 text-xs text-slate-500">
                           {f.vendeur ?? "—"}
                         </td>
-                        <td className="px-5 py-4 text-right">
+                        <td data-actions className="px-5 py-4 text-right">
                           <button
                             onClick={() => router.push(`/admin/ventes/${f.id}`)}
                             className="p-1.5 rounded-lg hover:bg-indigo-50 text-slate-400 hover:text-indigo-600 transition-colors"

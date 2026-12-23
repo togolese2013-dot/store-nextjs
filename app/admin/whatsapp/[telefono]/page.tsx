@@ -253,7 +253,7 @@ export default function WhatsappChatPage() {
   const displayName = contactName ?? phone;
 
   return (
-    <div className="flex flex-col h-[calc(100vh-6rem)] max-w-2xl">
+    <div className="flex flex-col h-[calc(100dvh-6rem)] max-w-2xl">
 
       {/* Header */}
       <div className="flex items-center gap-3 pb-4 border-b border-slate-200 shrink-0">

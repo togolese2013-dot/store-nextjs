@@ -3,6 +3,7 @@ import Link from "next/link";
 import PageHeader from "@/components/admin/PageHeader";
 import { apiGet } from "@/lib/api";
 import { getSetting } from "@/lib/admin-db";
+import { MOBILE_CARDS } from "@/components/admin/mobileCards";
 
 export const metadata = { title: "Écarts de stock" };
 
@@ -75,7 +76,7 @@ export default async function StockDriftPage() {
 
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="min-w-full text-sm">
+          <table className={`${MOBILE_CARDS} min-w-full text-sm`}>
             <thead className="bg-slate-50 text-left text-slate-600 uppercase tracking-wider text-[11px]">
               <tr>
                 <th className="px-4 py-3">Produit</th>
@@ -99,18 +100,18 @@ export default async function StockDriftPage() {
               ) : (
                 items.map((item) => (
                   <tr key={item.produit_id} className="border-t border-slate-200">
-                    <td className="px-4 py-3">
+                    <td data-primary className="px-4 py-3">
                       <div className="font-semibold text-slate-800">{item.nom_produit}</div>
                     </td>
-                    <td className="px-4 py-3 text-slate-600">{item.reference ?? "—"}</td>
-                    <td className="px-4 py-3 font-bold text-slate-900 tabular-nums">{item.stock_actuel}</td>
-                    <td className="px-4 py-3 text-slate-600 tabular-nums">{item.stock_derniere_valeur}</td>
-                    <td className="px-4 py-3">
+                    <td data-label="Référence" className="px-4 py-3 text-slate-600">{item.reference ?? "—"}</td>
+                    <td data-label="Stock actuel" className="px-4 py-3 font-bold text-slate-900 tabular-nums">{item.stock_actuel}</td>
+                    <td data-label="Dernière valeur" className="px-4 py-3 text-slate-600 tabular-nums">{item.stock_derniere_valeur}</td>
+                    <td data-label="Écart" className="px-4 py-3">
                       <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${Math.abs(item.ecart) > 0 ? "bg-amber-100 text-amber-700" : "bg-emerald-100 text-emerald-700"}`}>
                         {item.ecart > 0 ? "+" : ""}{item.ecart}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-slate-600">
+                    <td data-label="Dernier mouvement" className="px-4 py-3 text-slate-600">
                       <div>{item.last_movement_type ?? "—"}</div>
                       <div className="text-xs text-slate-400">{formatDate(item.last_movement_at)}</div>
                     </td>

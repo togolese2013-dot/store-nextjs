@@ -123,7 +123,7 @@ export default function CategoriesManager({ initialCategories, initialMarques = 
       />
 
       {/* KPI dashboard — always 3 cards */}
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 max-sm:[&>*:last-child]:col-span-2">
         <div className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
           <div className="flex items-start justify-between mb-3">
             <p className="text-xs font-bold uppercase tracking-wide text-slate-400">Catégories</p>
@@ -174,7 +174,7 @@ export default function CategoriesManager({ initialCategories, initialMarques = 
             <p className="text-sm mt-1">Créez votre première catégorie pour organiser vos produits.</p>
           </div>
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {list.map(cat => (
               <div key={cat.id}
                 className="bg-white rounded-2xl border border-slate-100 p-5 flex flex-col gap-3 hover:border-slate-200 transition-colors">
@@ -230,7 +230,7 @@ export default function CategoriesManager({ initialCategories, initialMarques = 
             <p className="text-sm mt-1">Créez votre première marque pour organiser vos produits.</p>
           </div>
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {marques.map(m => (
               <div key={m.id}
                 className="bg-white rounded-2xl border border-slate-100 p-5 flex flex-col gap-3 hover:border-slate-200 transition-colors">
@@ -280,7 +280,7 @@ export default function CategoriesManager({ initialCategories, initialMarques = 
       {/* Modal catégorie */}
       {modal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-5">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-5 max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h2 className="font-display font-700 text-lg text-slate-900">
                 {modal === "create" ? "Nouvelle catégorie" : "Modifier la catégorie"}
@@ -324,7 +324,7 @@ export default function CategoriesManager({ initialCategories, initialMarques = 
       {/* Modal marque */}
       {marqueModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-5">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-5 max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h2 className="font-display font-700 text-lg text-slate-900">
                 {marqueModal === "create" ? "Nouvelle marque" : "Modifier la marque"}

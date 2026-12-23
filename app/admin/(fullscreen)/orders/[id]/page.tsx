@@ -6,6 +6,7 @@ import OrderDetailActions from "@/components/admin/OrderDetailActions";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, Download, Package, Phone, MapPin, MessageSquare, Link2, Warehouse } from "lucide-react";
+import { MOBILE_CARDS } from "@/components/admin/mobileCards";
 
 export const metadata = { title: "Détail commande" };
 
@@ -113,7 +114,7 @@ export default async function OrderDetailPage({ params }: PageProps) {
               <Package className="w-4 h-4" /> Articles commandés
             </h2>
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className={`${MOBILE_CARDS} w-full text-sm`}>
                 <thead className="bg-slate-50 border-b border-slate-100">
                   <tr>
                     <th className="text-left px-3 py-3 font-semibold text-xs uppercase tracking-wider text-slate-500">Article</th>
@@ -130,7 +131,7 @@ export default async function OrderDetailPage({ params }: PageProps) {
                       : null;
                     return (
                       <tr key={idx} className="hover:bg-slate-50 transition-colors">
-                        <td className="px-3 py-3">
+                        <td data-primary className="px-3 py-3">
                           <p className="font-semibold text-slate-800">{item.nom}</p>
                           {item.reference && <p className="text-xs text-slate-400">{item.reference}</p>}
                           {entrepot && (
@@ -152,9 +153,9 @@ export default async function OrderDetailPage({ params }: PageProps) {
                             </div>
                           )}
                         </td>
-                        <td className="px-3 py-3 text-center text-slate-600">{item.qty}</td>
-                        <td className="px-3 py-3 text-right text-slate-500">{formatPrice(item.prix_unitaire)}</td>
-                        <td className="px-3 py-3 text-right font-bold text-slate-900">{formatPrice(item.total)}</td>
+                        <td data-label="Qté" className="px-3 py-3 text-center text-slate-600">{item.qty}</td>
+                        <td data-label="P.u." className="px-3 py-3 text-right text-slate-500">{formatPrice(item.prix_unitaire)}</td>
+                        <td data-label="Total" className="px-3 py-3 text-right font-bold text-slate-900">{formatPrice(item.total)}</td>
                       </tr>
                     );
                   })}

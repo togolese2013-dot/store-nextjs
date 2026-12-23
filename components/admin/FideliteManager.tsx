@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { Search, Plus, Minus, X, Gift, ChevronDown, ChevronUp } from "lucide-react";
+import { MOBILE_CARDS } from "./mobileCards";
 
 interface LoyaltyClient {
   telephone:       string;
@@ -100,8 +101,17 @@ export default function FideliteManager({ clients }: Props) {
           </div>
         </div>
 
+        <button
+          type="button"
+          onClick={() => setSortAsc(v => !v)}
+          className="lg:hidden flex items-center gap-1 px-4 py-3 text-sm font-semibold text-indigo-600"
+        >
+          Trier par points
+          {sortAsc ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+        </button>
+
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className={`${MOBILE_CARDS} w-full text-sm`}>
             <thead className="bg-slate-50 border-b border-slate-100">
               <tr>
                 <th className="px-5 py-3.5 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Client</th>
@@ -114,28 +124,28 @@ export default function FideliteManager({ clients }: Props) {
                     {sortAsc ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                   </span>
                 </th>
-                <th className="px-5 py-3.5 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider hidden sm:table-cell">Transactions</th>
-                <th className="px-5 py-3.5 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider hidden md:table-cell">Dernière activité</th>
+                <th className="px-5 py-3.5 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider">Transactions</th>
+                <th className="px-5 py-3.5 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider">Dernière activité</th>
                 <th className="px-5 py-3.5 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50">
               {filtered.map(c => (
                 <tr key={c.telephone} className="hover:bg-slate-50 transition-colors">
-                  <td className="px-5 py-4">
+                  <td data-primary className="px-5 py-4">
                     <p className="font-semibold text-slate-900">{c.nom ?? "—"}</p>
                     <p className="text-xs text-slate-400">{c.telephone}</p>
                   </td>
-                  <td className="px-5 py-4 text-right">
+                  <td data-label="Points" className="px-5 py-4 text-right">
                     <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${c.total_points >= 0 ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-600"}`}>
                       {c.total_points >= 0 ? "+" : ""}{c.total_points.toLocaleString("fr-FR")} pts
                     </span>
                   </td>
-                  <td className="px-5 py-4 text-right text-slate-500 hidden sm:table-cell">{c.nb_transactions}</td>
-                  <td className="px-5 py-4 text-right text-slate-400 text-xs hidden md:table-cell">
+                  <td data-label="Transactions" className="px-5 py-4 text-right text-slate-500">{c.nb_transactions}</td>
+                  <td data-label="Dernière activité" className="px-5 py-4 text-right text-slate-400 text-xs">
                     {new Date(c.last_date).toLocaleDateString("fr-FR")}
                   </td>
-                  <td className="px-5 py-4 text-right">
+                  <td data-actions className="px-5 py-4 text-right">
                     <div className="flex items-center justify-end gap-1">
                       <button
                         onClick={() => openModal(c, "add")}
@@ -167,7 +177,7 @@ export default function FideliteManager({ clients }: Props) {
       {modal.open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/40" onClick={closeModal} />
-          <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6">
+          <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <button
               onClick={closeModal}
               className="absolute top-4 right-4 p-1.5 rounded-lg hover:bg-slate-100 text-slate-500"

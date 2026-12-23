@@ -9,6 +9,7 @@ import {
   Users, Eye, Wifi, Smartphone, Monitor, Tablet,
   Globe, TrendingUp, RotateCcw, Clock, UserCheck, UserPlus, MapPin,
 } from "lucide-react";
+import { MOBILE_CARDS } from "./mobileCards";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -349,7 +350,7 @@ export default function AnalyticsManager() {
           <p className="text-slate-400 text-sm text-center py-10">Aucune donnée</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className={`${MOBILE_CARDS} w-full text-sm`}>
               <thead>
                 <tr className="text-xs font-bold text-slate-400 uppercase tracking-wider border-b border-slate-100">
                   <th className="text-left pb-3 pr-4">#</th>
@@ -361,10 +362,10 @@ export default function AnalyticsManager() {
               <tbody>
                 {topPages.map((p, i) => (
                   <tr key={p.page} className="border-b border-slate-50 hover:bg-slate-50 transition-colors">
-                    <td className="py-3 pr-4 text-slate-400 font-mono text-xs">{i + 1}</td>
-                    <td className="py-3 pr-4 text-slate-700 font-medium">{fmtPage(p.page)}</td>
-                    <td className="py-3 pr-4 text-right tabular-nums text-slate-900 font-semibold">{p.vues}</td>
-                    <td className="py-3 text-right tabular-nums text-slate-500">{p.sessions_uniques}</td>
+                    <td data-label="Rang" className="py-3 pr-4 text-slate-400 font-mono text-xs">{i + 1}</td>
+                    <td data-primary className="py-3 pr-4 text-slate-700 font-medium">{fmtPage(p.page)}</td>
+                    <td data-label="Vues" className="py-3 pr-4 text-right tabular-nums text-slate-900 font-semibold">{p.vues}</td>
+                    <td data-label="Sessions uniques" className="py-3 text-right tabular-nums text-slate-500">{p.sessions_uniques}</td>
                   </tr>
                 ))}
               </tbody>
@@ -383,7 +384,7 @@ export default function AnalyticsManager() {
           <p className="text-slate-400 text-sm text-center py-10">Aucune visite enregistrée</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className={`${MOBILE_CARDS} w-full text-sm`}>
               <thead>
                 <tr className="text-xs font-bold text-slate-400 uppercase tracking-wider border-b border-slate-100">
                   <th className="text-left pb-3 pr-4">Page</th>
@@ -396,22 +397,22 @@ export default function AnalyticsManager() {
               <tbody>
                 {recent.map((r, i) => (
                   <tr key={i} className="border-b border-slate-50 hover:bg-slate-50 transition-colors">
-                    <td className="py-2.5 pr-4 text-slate-700">{fmtPage(r.page)}</td>
-                    <td className="py-2.5 pr-4 text-slate-400 text-xs">{r.referrer ?? "Direct"}</td>
-                    <td className="py-2.5 pr-4 text-xs text-slate-500">
+                    <td data-primary className="py-2.5 pr-4 text-slate-700">{fmtPage(r.page)}</td>
+                    <td data-label="Source" className="py-2.5 pr-4 text-slate-400 text-xs">{r.referrer ?? "Direct"}</td>
+                    <td data-label="Pays / Ville" className="py-2.5 pr-4 text-xs text-slate-500">
                       {r.pays ? (
                         <span>{r.pays}{r.ville ? ` · ${r.ville}` : ""}</span>
                       ) : (
                         <span className="text-slate-300">—</span>
                       )}
                     </td>
-                    <td className="py-2.5 pr-4">
+                    <td data-label="Appareil" className="py-2.5 pr-4">
                       <div className="flex items-center gap-1.5">
                         <DeviceIcon d={r.device} />
                         <span className="text-xs text-slate-500 capitalize">{r.device}</span>
                       </div>
                     </td>
-                    <td className="py-2.5 text-right text-xs text-slate-400 tabular-nums">{fmtTime(r.created_at)}</td>
+                    <td data-label="Heure" className="py-2.5 text-right text-xs text-slate-400 tabular-nums">{fmtTime(r.created_at)}</td>
                   </tr>
                 ))}
               </tbody>

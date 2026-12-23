@@ -10,6 +10,7 @@ import type { Facture, FactureItem, FacturePaiement } from "@/lib/admin-db";
 import { formatPrice } from "@/lib/utils";
 import BoutiqueDocPrint from "@/components/admin/BoutiqueDocPrint";
 import type { PrintItem } from "@/components/admin/BoutiqueDocPrint";
+import { MOBILE_CARDS } from "./mobileCards";
 
 const MODES_PAIEMENT = [
   { value: "especes",           label: "Espèces" },
@@ -233,7 +234,7 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className={`${MOBILE_CARDS} w-full text-sm`}>
                 <thead className="bg-slate-50 border-b border-slate-100">
                   <tr>
                     <th className="text-left  px-6 py-3 font-semibold text-slate-500 text-xs">Produit</th>
@@ -252,7 +253,7 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
                     </tr>
                   ) : parsedItems.map((item, i) => (
                     <tr key={i} className="hover:bg-slate-50/60">
-                      <td className="px-6 py-4">
+                      <td data-primary className="px-6 py-4">
                         <p className="font-semibold text-slate-900">{item.nom}</p>
                         <p className="text-xs text-slate-400 font-mono mt-0.5">{item.reference}</p>
                         {item.entrepot_nom && (
@@ -261,12 +262,12 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-4 text-right text-slate-700 tabular-nums">
+                      <td data-label="Prix Unitaire" className="px-4 py-4 text-right text-slate-700 tabular-nums">
                         {formatPrice(item.prix)}
                       </td>
-                      <td className="px-4 py-4 text-center text-slate-700">{item.qty}</td>
-                      <td className="px-4 py-4 text-right text-slate-400">0 FCFA</td>
-                      <td className="px-6 py-4 text-right font-semibold text-slate-900 tabular-nums">
+                      <td data-label="Quantité" className="px-4 py-4 text-center text-slate-700">{item.qty}</td>
+                      <td data-label="Remise" className="px-4 py-4 text-right text-slate-400">0 FCFA</td>
+                      <td data-label="Total" className="px-6 py-4 text-right font-semibold text-slate-900 tabular-nums">
                         {formatPrice(item.total)}
                       </td>
                     </tr>
@@ -357,7 +358,7 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
             </div>
             {(paiements.length > 0 || (isSiteOrder && isPaidFull)) ? (
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+                <table className={`${MOBILE_CARDS} w-full text-sm`}>
                   <thead className="bg-slate-50 border-b border-slate-100">
                     <tr>
                       <th className="text-left  px-6 py-3 font-semibold text-slate-500 text-xs">Date</th>
@@ -369,18 +370,18 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
                   <tbody className="divide-y divide-slate-50">
                     {isSiteOrder && isPaidFull && paiements.length === 0 && (
                       <tr className="hover:bg-slate-50/60">
-                        <td className="px-6 py-3.5 text-slate-600 text-xs whitespace-nowrap">{formatDate(facture.created_at)}</td>
-                        <td className="px-4 py-3.5 text-slate-700">{modeLabel(facture.mode_paiement)}</td>
-                        <td className="px-4 py-3.5 text-right font-semibold text-emerald-600 tabular-nums">{formatPrice(baseAmount)}</td>
-                        <td className="px-6 py-3.5 text-slate-400 italic">Site web</td>
+                        <td data-primary className="px-6 py-3.5 text-slate-600 text-xs whitespace-nowrap">{formatDate(facture.created_at)}</td>
+                        <td data-label="Mode" className="px-4 py-3.5 text-slate-700">{modeLabel(facture.mode_paiement)}</td>
+                        <td data-label="Montant" className="px-4 py-3.5 text-right font-semibold text-emerald-600 tabular-nums">{formatPrice(baseAmount)}</td>
+                        <td data-label="Enregistré par" className="px-6 py-3.5 text-slate-400 italic">Site web</td>
                       </tr>
                     )}
                     {paiements.map((p) => (
                       <tr key={p.id} className="hover:bg-slate-50/60">
-                        <td className="px-6 py-3.5 text-slate-600 text-xs whitespace-nowrap">{formatDate(p.created_at)}</td>
-                        <td className="px-4 py-3.5 text-slate-700">{modeLabel(p.mode_paiement)}</td>
-                        <td className="px-4 py-3.5 text-right font-semibold text-emerald-600 tabular-nums">{formatPrice(Number(p.montant))}</td>
-                        <td className="px-6 py-3.5 text-slate-600">{p.vendeur ?? "—"}</td>
+                        <td data-primary className="px-6 py-3.5 text-slate-600 text-xs whitespace-nowrap">{formatDate(p.created_at)}</td>
+                        <td data-label="Mode" className="px-4 py-3.5 text-slate-700">{modeLabel(p.mode_paiement)}</td>
+                        <td data-label="Montant" className="px-4 py-3.5 text-right font-semibold text-emerald-600 tabular-nums">{formatPrice(Number(p.montant))}</td>
+                        <td data-label="Enregistré par" className="px-6 py-3.5 text-slate-600">{p.vendeur ?? "—"}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -524,7 +525,7 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
       {payModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setPayModal(null)} />
-          <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-md">
+          <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto">
 
             <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-slate-100">
               <h3 className="font-bold text-slate-900 text-lg">Enregistrer un Paiement</h3>

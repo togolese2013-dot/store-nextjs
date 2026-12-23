@@ -10,6 +10,7 @@ import {
 import type { LivraisonAdmin, Livreur, LivreurInscription } from "@/lib/admin-db";
 import PageHeader from "@/components/admin/PageHeader";
 import LivreurInscriptionsManager from "@/components/admin/LivreurInscriptionsManager";
+import { MOBILE_CARDS } from "./mobileCards";
 
 /* ─── Types ─── */
 const STATUTS: { value: LivraisonAdmin["statut"]; label: string; color: string }[] = [
@@ -431,15 +432,15 @@ export default function LivraisonsManager({ initialLivraisons, initialTotal, ini
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className={`${MOBILE_CARDS} w-full text-sm`}>
                 <thead className="bg-slate-50 border-b border-slate-100">
                   <tr>
                     <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Référence</th>
                     <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Client</th>
-                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600 hidden md:table-cell">Adresse</th>
-                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600 hidden lg:table-cell">Livreur</th>
-                    <th className="text-right px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600 hidden md:table-cell">Montant liv.</th>
-                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600 hidden sm:table-cell">Date</th>
+                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Adresse</th>
+                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Livreur</th>
+                    <th className="text-right px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Montant liv.</th>
+                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Date</th>
                     <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Statut</th>
                     <th className="text-right px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Actions</th>
                   </tr>
@@ -447,13 +448,13 @@ export default function LivraisonsManager({ initialLivraisons, initialTotal, ini
                 <tbody className="divide-y divide-slate-50">
                   {livraisons.map(liv => (
                     <tr key={liv.id} className="hover:bg-slate-50 transition-colors group">
-                      <td className="px-5 py-4">
+                      <td data-primary className="px-5 py-4">
                         <span className="font-mono text-sm font-semibold text-slate-800">{liv.reference}</span>
                       </td>
-                      <td className="px-5 py-4">
+                      <td data-label="Client" className="px-5 py-4">
                         <p className="font-semibold text-slate-800">{liv.client_nom}</p>
                       </td>
-                      <td className="px-5 py-4 hidden md:table-cell">
+                      <td data-label="Adresse" className="px-5 py-4">
                         <div className="text-sm text-slate-600 space-y-0.5">
                           {liv.adresse && (
                             <p className="flex items-start gap-1 line-clamp-2">
@@ -466,7 +467,7 @@ export default function LivraisonsManager({ initialLivraisons, initialTotal, ini
                           )}
                         </div>
                       </td>
-                      <td className="px-5 py-4 hidden lg:table-cell">
+                      <td data-label="Livreur" className="px-5 py-4">
                         {liv.livreur ? (
                           <div className="flex items-center gap-2">
                             <div className="w-6 h-6 rounded-lg bg-indigo-50 flex items-center justify-center">
@@ -478,21 +479,21 @@ export default function LivraisonsManager({ initialLivraisons, initialTotal, ini
                           <span className="text-xs text-slate-400 italic">Non attribué</span>
                         )}
                       </td>
-                      <td className="px-5 py-4 text-right hidden md:table-cell">
+                      <td data-label="Montant liv." className="px-5 py-4 text-right">
                         {liv.montant_livraison != null
                           ? <span className="font-semibold text-slate-800">{new Intl.NumberFormat("fr-FR").format(liv.montant_livraison)} FCFA</span>
                           : <span className="text-slate-300">—</span>}
                       </td>
-                      <td className="px-5 py-4 text-slate-900 text-sm hidden sm:table-cell">
+                      <td data-label="Date" className="px-5 py-4 text-slate-900 text-sm">
                         <div className="flex items-center gap-1">
                           <Clock className="w-3.5 h-3.5 text-slate-300" />
                           {formatDate(liv.created_at)}
                         </div>
                       </td>
-                      <td className="px-5 py-4">
+                      <td data-label="Statut" className="px-5 py-4">
                         {statutBadge(liv.statut)}
                       </td>
-                      <td className="px-5 py-4">
+                      <td data-actions className="px-5 py-4">
                         <div className="flex items-center justify-end gap-0.5 opacity-60 group-hover:opacity-100 transition-opacity">
                           <button
                             onClick={() => { setAssignModal({ livraison: liv }); setAssignLivreurId(String(liv.livreur_id ?? "")); }}
@@ -538,7 +539,7 @@ export default function LivraisonsManager({ initialLivraisons, initialTotal, ini
       {showAddModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setShowAddModal(false)} />
-          <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-4">
+          <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-4 max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-slate-900 text-lg">Nouvelle livraison</h3>
               <button onClick={() => setShowAddModal(false)} className="p-1.5 rounded-xl hover:bg-slate-100 text-slate-400">
@@ -603,7 +604,7 @@ export default function LivraisonsManager({ initialLivraisons, initialTotal, ini
       {showLivreurModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setShowLivreurModal(false)} />
-          <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-sm p-6 space-y-4">
+          <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-sm p-6 space-y-4 max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-slate-900 text-lg">Nouveau livreur</h3>
               <button onClick={() => setShowLivreurModal(false)} className="p-1.5 rounded-xl hover:bg-slate-100 text-slate-400">
@@ -650,7 +651,7 @@ export default function LivraisonsManager({ initialLivraisons, initialTotal, ini
       {assignModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setAssignModal(null)} />
-          <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-sm p-6 space-y-4">
+          <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-sm p-6 space-y-4 max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-slate-900 text-lg">Assigner un livreur</h3>
               <button onClick={() => setAssignModal(null)} className="p-1.5 rounded-xl hover:bg-slate-100 text-slate-400">

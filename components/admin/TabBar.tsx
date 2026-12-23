@@ -39,7 +39,7 @@ export default function TabBar({ tabs, active, onChange, accent = "brand" }: Tab
   const a = ACCENT_MAP[accent];
 
   return (
-    <div className="flex gap-0 border-b border-slate-100">
+    <div className="flex gap-0 border-b border-slate-100 overflow-x-auto overflow-y-hidden">
       {tabs.map(tab => {
         const Icon     = tab.icon;
         const isActive = active === tab.key;
@@ -49,13 +49,13 @@ export default function TabBar({ tabs, active, onChange, accent = "brand" }: Tab
             key={tab.key}
             type="button"
             onClick={() => onChange(tab.key)}
-            className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 -mb-px transition-colors ${
+            className={`flex flex-1 sm:flex-none items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-4 py-2.5 text-sm font-semibold leading-tight border-b-2 -mb-px transition-colors ${
               isActive
                 ? a.active
                 : "border-transparent text-slate-500 hover:text-slate-700"
             }`}
           >
-            {Icon && <Icon className="w-4 h-4" />}
+            {Icon && <Icon className="hidden sm:block w-4 h-4 shrink-0" />}
             {tab.label}
             {tab.count !== undefined && (
               <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${

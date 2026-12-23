@@ -8,6 +8,7 @@ import {
 import PageHeader from "./PageHeader";
 import StatCard from "./StatCard";
 import { ShoppingCart, TrendingUp, BarChart2, Calendar, Package } from "lucide-react";
+import { MOBILE_CARDS } from "./mobileCards";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -219,7 +220,7 @@ export default function TendancesManager() {
               <p className="text-slate-400 text-sm">Aucune donnée pour cette période</p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+                <table className={`${MOBILE_CARDS} w-full text-sm`}>
                   <thead className="bg-slate-50 border-b border-slate-100">
                     <tr>
                       <th className="text-left px-4 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Période</th>
@@ -232,11 +233,11 @@ export default function TendancesManager() {
                   <tbody className="divide-y divide-slate-50">
                     {data.details.map((d, i) => (
                       <tr key={i} className="hover:bg-slate-50 transition-colors">
-                        <td className="px-4 py-4 font-medium text-slate-800">{d.periode}</td>
-                        <td className="px-4 py-4 text-right text-slate-700">{d.nb_ventes}</td>
-                        <td className="px-4 py-4 text-right text-slate-700">{fmtPrice(d.ca)}</td>
-                        <td className="px-4 py-4 text-right text-slate-700">{fmtPrice(d.panier_moyen)}</td>
-                        <td className="px-4 py-4 text-right font-semibold text-emerald-700">{fmtPrice(d.montant_paye)}</td>
+                        <td data-primary className="px-4 py-4 font-medium text-slate-800">{d.periode}</td>
+                        <td data-label="Nb ventes" className="px-4 py-4 text-right text-slate-700">{d.nb_ventes}</td>
+                        <td data-label="Chiffre d'affaires" className="px-4 py-4 text-right text-slate-700">{fmtPrice(d.ca)}</td>
+                        <td data-label="Panier moyen" className="px-4 py-4 text-right text-slate-700">{fmtPrice(d.panier_moyen)}</td>
+                        <td data-label="Montant payé" className="px-4 py-4 text-right font-semibold text-emerald-700">{fmtPrice(d.montant_paye)}</td>
                       </tr>
                     ))}
                   </tbody>

@@ -146,7 +146,7 @@ export default function DomainSettingsForm({ settings }: { settings: Record<stri
                     }`}>{rec.type}</span>
                   </td>
                   <td className="py-2.5 pr-4 font-mono text-slate-700">{rec.name}</td>
-                  <td className="py-2.5 pr-4 font-mono text-slate-700 max-w-[180px] truncate">{rec.value}</td>
+                  <td className="py-2.5 pr-2 sm:pr-4 font-mono text-slate-700 max-w-[90px] sm:max-w-[180px] truncate">{rec.value}</td>
                   <td className="py-2.5 text-slate-500">{rec.ttl}</td>
                   <td className="py-2.5 pl-2">
                     <button

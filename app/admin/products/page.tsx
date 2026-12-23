@@ -15,6 +15,7 @@ import PageHeader from "@/components/admin/PageHeader";
 import ExportProductsButton from "@/components/admin/ExportProductsButton";
 import GenerateSlugsButton  from "@/components/admin/GenerateSlugsButton";
 import { adminCan }         from "@/lib/admin-session";
+import { MOBILE_CARDS } from "@/components/admin/mobileCards";
 
 export const metadata = { title: "Tous les produits" };
 
@@ -165,7 +166,7 @@ export default async function AdminProductsPage({ searchParams }: PageProps) {
         accent="brand"
         extra={
           view === "stock" ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {canGenerateSlugs && <GenerateSlugsButton />}
               {canExportCSV && (
                 <ExportProductsButton
@@ -484,26 +485,26 @@ export default async function AdminProductsPage({ searchParams }: PageProps) {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className={`${MOBILE_CARDS} w-full text-sm`}>
                 <thead>
                   <tr className="border-b border-slate-100 bg-slate-50">
                     <th className="text-left px-5 py-3 font-bold text-xs uppercase tracking-widest text-slate-400">Date</th>
                     <th className="text-left px-4 py-3 font-bold text-xs uppercase tracking-widest text-slate-400">Produit</th>
                     <th className="text-center px-4 py-3 font-bold text-xs uppercase tracking-widest text-slate-400">Type</th>
                     <th className="text-right px-4 py-3 font-bold text-xs uppercase tracking-widest text-slate-400">Quantité</th>
-                    <th className="text-right px-4 py-3 font-bold text-xs uppercase tracking-widest text-slate-400 hidden sm:table-cell">Stock après</th>
-                    <th className="text-left px-4 py-3 font-bold text-xs uppercase tracking-widest text-slate-400 hidden lg:table-cell">Référence / Note</th>
+                    <th className="text-right px-4 py-3 font-bold text-xs uppercase tracking-widest text-slate-400">Stock après</th>
+                    <th className="text-left px-4 py-3 font-bold text-xs uppercase tracking-widest text-slate-400">Référence / Note</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-50">
                   {movements.map(m => (
                     <tr key={m.id} className="hover:bg-slate-50/50 transition-colors">
-                      <td className="px-5 py-3 text-slate-500 whitespace-nowrap text-xs">
+                      <td data-primary className="px-5 py-3 text-slate-500 whitespace-nowrap text-xs">
                         {new Date(m.created_at).toLocaleDateString("fr-FR")}
                         <span className="block text-slate-300">{new Date(m.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</span>
                       </td>
-                      <td className="px-4 py-3 font-semibold text-slate-800">{m.nom_produit ?? "—"}</td>
-                      <td className="px-4 py-3 text-center">
+                      <td data-label="Produit" className="px-4 py-3 font-semibold text-slate-800">{m.nom_produit ?? "—"}</td>
+                      <td data-label="Type" className="px-4 py-3 text-center">
                         <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${
                           m.type === "entree"    ? "bg-green-100 text-green-700" :
                           m.type === "vente"     ? "bg-blue-100 text-blue-700"  :
@@ -515,13 +516,13 @@ export default async function AdminProductsPage({ searchParams }: PageProps) {
                            m.type === "retrait" ? "Retrait"    : "Ajustement"}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td data-label="Quantité" className="px-4 py-3 text-right">
                         <span className={`font-bold ${m.type === "entree" ? "text-green-600" : "text-red-500"}`}>
                           {m.type === "entree" ? "+" : "-"}{m.quantite}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-right text-slate-500 hidden sm:table-cell">{m.stock_apres}</td>
-                      <td className="px-4 py-3 text-slate-400 text-xs hidden lg:table-cell">
+                      <td data-label="Stock après" className="px-4 py-3 text-right text-slate-500">{m.stock_apres}</td>
+                      <td data-label="Référence / Note" className="px-4 py-3 text-slate-400 text-xs">
                         {m.reference && <span className="font-mono text-slate-600">{m.reference}</span>}
                         {m.note && <span className="block text-slate-400">{m.note}</span>}
                       </td>

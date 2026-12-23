@@ -171,7 +171,7 @@ export default function FournisseursManager({ initial }: Props) {
       {/* Modal */}
       {modal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg p-6 space-y-5">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg p-6 space-y-5 max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h2 className="font-display font-700 text-lg text-slate-900">
                 {modal === "create" ? "Nouveau fournisseur" : "Modifier le fournisseur"}

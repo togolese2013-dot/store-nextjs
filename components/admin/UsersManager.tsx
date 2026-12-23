@@ -398,7 +398,7 @@ function AdminUserFormModal({
 
   return (
     <Overlay onClose={onClose}>
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <div className="flex items-center justify-between px-6 py-5 border-b border-slate-100">
           <h2 className="font-bold text-lg text-slate-900">
             {isEdit ? "Modifier le compte" : "Nouveau compte admin"}
@@ -537,7 +537,7 @@ function TeamFormModal({ user, onClose }: { user: Utilisateur | null; onClose: (
 
   return (
     <Overlay onClose={onClose}>
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <div className="flex items-center justify-between px-6 py-5 border-b border-slate-100">
           <h2 className="font-bold text-lg text-slate-900">
             {isEdit ? "Modifier le membre" : "Nouveau membre d'équipe"}
@@ -654,7 +654,7 @@ function DeleteModal({ nom, url, onClose }: { nom: string; url: string; onClose:
 
   return (
     <Overlay onClose={onClose}>
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm overflow-hidden">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <div className="p-6 text-center">
           <div className="w-14 h-14 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
             <Trash2 className="w-6 h-6 text-red-600" />
@@ -781,19 +781,19 @@ export default function UsersManager({
         </div>
         <button
           onClick={() => tab === "admin-accounts" ? setShowCreate(true) : setShowCreateT(true)}
-          className="px-4 py-2.5 rounded-xl bg-brand-700 text-white text-sm font-bold hover:bg-brand-800 transition-colors"
+          className="shrink-0 px-4 py-2.5 rounded-xl bg-brand-700 text-white text-sm font-bold hover:bg-brand-800 transition-colors"
         >
           + Ajouter
         </button>
       </div>
 
       {/* ── Tabs ── */}
-      <div className="flex gap-1 p-1 bg-slate-100 rounded-xl w-fit">
+      <div className="flex gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-fit">
         {([ "admin-accounts", "team"] as Tab[]).map(t => (
           <button
             key={t}
             onClick={() => setTab(t)}
-            className={`px-5 py-2 rounded-lg text-sm font-semibold transition-all ${
+            className={`flex-1 sm:flex-none px-2 sm:px-5 py-2 rounded-lg text-sm font-semibold transition-all ${
               tab === t
                 ? "bg-white text-slate-900 shadow-sm"
                 : "text-slate-500 hover:text-slate-700"
@@ -823,7 +823,7 @@ export default function UsersManager({
       {/* ══════════ TAB : Comptes Admin ══════════ */}
       {tab === "admin-accounts" && (
         <div className="bg-white rounded-2xl border border-slate-100 overflow-hidden">
-          <div className="grid grid-cols-[44px_1fr_160px_110px_1fr_180px] gap-3 px-5 py-3 bg-slate-50 border-b border-slate-100 text-xs font-semibold text-slate-400 uppercase tracking-wide">
+          <div className="hidden lg:grid grid-cols-[44px_1fr_160px_110px_1fr_180px] gap-3 px-5 py-3 bg-slate-50 border-b border-slate-100 text-xs font-semibold text-slate-400 uppercase tracking-wide">
             <span />
             <span>Compte</span>
             <span>Poste</span>
@@ -840,7 +840,7 @@ export default function UsersManager({
             )}
             {adminUsers.map(u => (
               <div key={u.id}
-                className="grid grid-cols-[44px_1fr_160px_110px_1fr_180px] gap-3 px-5 py-4 items-center hover:bg-slate-50/60 transition-colors"
+                className="grid grid-cols-[44px_minmax(0,1fr)_auto] lg:grid-cols-[44px_1fr_160px_110px_1fr_180px] gap-3 px-5 py-4 items-center hover:bg-slate-50/60 transition-colors"
               >
                 {/* Avatar */}
                 <div className={`w-9 h-9 rounded-full flex items-center justify-center text-white font-bold text-sm shrink-0 ${avatarBg(u.poste)}`}>
@@ -869,6 +869,7 @@ export default function UsersManager({
                 <button
                   onClick={() => toggleAdminActif(u)}
                   disabled={togglingA === u.id}
+                  className="max-lg:col-start-2 justify-self-start"
                   title={u.actif ? "Cliquer pour désactiver" : "Cliquer pour activer"}
                 >
                   {togglingA === u.id ? (
@@ -883,7 +884,7 @@ export default function UsersManager({
                 </button>
 
                 {/* Cartes */}
-                <div>
+                <div className="max-lg:col-start-2 max-lg:col-span-2">
                   {u.role === "super_admin"
                     ? <span className="text-xs font-semibold text-amber-600 flex items-center gap-1"><Crown className="w-3 h-3" />Tout accès</span>
                     : <PermChips permissions={u.permissions} />
@@ -891,7 +892,7 @@ export default function UsersManager({
                 </div>
 
                 {/* Actions */}
-                <div className="flex items-center justify-end gap-1.5">
+                <div className="flex items-center justify-end gap-1.5 max-lg:col-span-3 max-lg:[&_button]:min-h-10 max-lg:[&_button]:min-w-10 max-lg:[&_button]:justify-center max-lg:[&_button]:inline-flex max-lg:[&_button]:items-center">
                   {u.role !== "super_admin" && u.poste !== "Livreur" && (
                     <button
                       onClick={() => setPermsAdmin(u)}
@@ -923,7 +924,7 @@ export default function UsersManager({
       {/* ══════════ TAB : Équipe Opérationnelle ══════════ */}
       {tab === "team" && (
         <div className="bg-white rounded-2xl border border-slate-100 overflow-hidden">
-          <div className="grid grid-cols-[44px_1fr_140px_100px_1fr_160px] gap-3 px-5 py-3 bg-slate-50 border-b border-slate-100 text-xs font-semibold text-slate-400 uppercase tracking-wide">
+          <div className="hidden lg:grid grid-cols-[44px_1fr_140px_100px_1fr_160px] gap-3 px-5 py-3 bg-slate-50 border-b border-slate-100 text-xs font-semibold text-slate-400 uppercase tracking-wide">
             <span />
             <span>Membre</span>
             <span>Poste</span>
@@ -940,7 +941,7 @@ export default function UsersManager({
             )}
             {initialUtilisateurs.map(u => (
               <div key={u.id}
-                className="grid grid-cols-[44px_1fr_140px_100px_1fr_160px] gap-3 px-5 py-4 items-center hover:bg-slate-50/60 transition-colors"
+                className="grid grid-cols-[44px_minmax(0,1fr)_auto] lg:grid-cols-[44px_1fr_140px_100px_1fr_160px] gap-3 px-5 py-4 items-center hover:bg-slate-50/60 transition-colors"
               >
                 <div className={`w-9 h-9 rounded-full flex items-center justify-center text-white font-bold text-sm shrink-0 ${avatarBg(u.poste)}`}>
                   {u.nom.charAt(0).toUpperCase()}
@@ -960,6 +961,7 @@ export default function UsersManager({
                 <button
                   onClick={() => toggleTeamActif(u)}
                   disabled={togglingT === u.id}
+                  className="max-lg:col-start-2 justify-self-start"
                   title={u.actif ? "Cliquer pour désactiver" : "Cliquer pour activer"}
                 >
                   {togglingT === u.id ? (
@@ -973,9 +975,11 @@ export default function UsersManager({
                   )}
                 </button>
 
-                <PermChips permissions={u.permissions} />
+                <div className="max-lg:col-start-2 max-lg:col-span-2">
+                  <PermChips permissions={u.permissions} />
+                </div>
 
-                <div className="flex items-center justify-end gap-1.5">
+                <div className="flex items-center justify-end gap-1.5 max-lg:col-span-3 max-lg:[&_button]:min-h-10 max-lg:[&_button]:min-w-10 max-lg:[&_button]:justify-center max-lg:[&_button]:inline-flex max-lg:[&_button]:items-center">
                   {u.poste !== "Livreur" && (
                     <button
                       onClick={() => setPermsTeam(u)}

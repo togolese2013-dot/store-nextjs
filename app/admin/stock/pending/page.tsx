@@ -1,6 +1,7 @@
 import PageHeader from "@/components/admin/PageHeader";
 import StockApprovalManager from "@/components/admin/StockApprovalManager";
 import { getStockApprovalHistory } from "@/lib/admin-db";
+import { MOBILE_CARDS } from "@/components/admin/mobileCards";
 
 export const metadata = { title: "Approbations stock" };
 
@@ -36,7 +37,7 @@ export default async function PendingStockPage() {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="min-w-full text-sm">
+          <table className={`${MOBILE_CARDS} min-w-full text-sm`}>
             <thead className="bg-slate-50 text-left text-slate-600 uppercase tracking-wider text-[11px]">
               <tr>
                 <th className="px-4 py-3">Produit</th>
@@ -55,16 +56,16 @@ export default async function PendingStockPage() {
               ) : (
                 history.map((item) => (
                   <tr key={item.id} className="border-t border-slate-200">
-                    <td className="px-4 py-3 font-semibold text-slate-800">{item.nom_produit ?? "Produit"}</td>
-                    <td className="px-4 py-3 text-slate-600">{item.type}</td>
-                    <td className="px-4 py-3 font-bold text-slate-900">{item.quantite}</td>
-                    <td className="px-4 py-3">
+                    <td data-primary className="px-4 py-3 font-semibold text-slate-800">{item.nom_produit ?? "Produit"}</td>
+                    <td data-label="Type" className="px-4 py-3 text-slate-600">{item.type}</td>
+                    <td data-label="Qté" className="px-4 py-3 font-bold text-slate-900">{item.quantite}</td>
+                    <td data-label="Décision" className="px-4 py-3">
                       <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${item.status === 'approved' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
                         {item.status === 'approved' ? 'Approuvé' : 'Rejeté'}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-slate-600">{item.action_by ?? '—'}</td>
-                    <td className="px-4 py-3 text-slate-600">{formatDate(item.approved_at ?? item.created_at)}</td>
+                    <td data-label="Validé par" className="px-4 py-3 text-slate-600">{item.action_by ?? '—'}</td>
+                    <td data-label="Date" className="px-4 py-3 text-slate-600">{formatDate(item.approved_at ?? item.created_at)}</td>
                   </tr>
                 ))
               )}

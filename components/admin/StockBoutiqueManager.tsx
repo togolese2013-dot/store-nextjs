@@ -11,6 +11,7 @@ import type { BoutiqueStockItem, BoutiqueStats, BoutiqueMouvement } from "@/lib/
 import { formatPrice } from "@/lib/utils";
 import PageHeader from "@/components/admin/PageHeader";
 import TabBar     from "@/components/admin/TabBar";
+import { MOBILE_CARDS } from "./mobileCards";
 
 /* ─── Props ─── */
 interface Props {
@@ -303,7 +304,7 @@ export default function StockBoutiqueManager({
       {/* ══════════════════════════════════════
           ONGLETS + FILTRE — une seule ligne
       ══════════════════════════════════════ */}
-      <div className="flex items-center justify-between border-b border-slate-100">
+      <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 sm:gap-0 border-b border-slate-100">
 
         {/* Onglets principaux */}
         <div className="flex">
@@ -314,7 +315,7 @@ export default function StockBoutiqueManager({
             <button
               key={tab.key}
               onClick={() => switchMainTab(tab.key)}
-              className={`px-4 py-2.5 text-sm font-semibold border-b-2 -mb-px transition-colors ${
+              className={`flex-1 sm:flex-none px-4 py-2.5 text-sm font-semibold border-b-2 -mb-px transition-colors ${
                 mainTab === tab.key
                   ? "border-amber-500 text-amber-600"
                   : "border-transparent text-slate-500 hover:text-slate-700"
@@ -328,11 +329,11 @@ export default function StockBoutiqueManager({
         {/* Filtre stock — select + OK */}
         {mainTab === "stock" && (
           <div className="flex items-center gap-2 pb-1">
-            <div className="relative">
+            <div className="relative flex-1 sm:flex-none">
               <select
                 value={pendingFilter}
                 onChange={e => setPendingFilter(e.target.value as FilterTab)}
-                className="appearance-none pl-3 pr-7 py-1.5 text-sm rounded-xl border border-amber-400 text-slate-700 font-medium bg-white focus:outline-none focus:ring-2 focus:ring-amber-300 cursor-pointer"
+                className="appearance-none w-full sm:w-auto pl-3 pr-7 py-1.5 text-sm rounded-xl border border-amber-400 text-slate-700 font-medium bg-white focus:outline-none focus:ring-2 focus:ring-amber-300 cursor-pointer"
               >
                 <option value="all">Tous ({total})</option>
                 <option value="faible">Stock faible ({stats.stock_faible})</option>
@@ -383,30 +384,30 @@ export default function StockBoutiqueManager({
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className={`${MOBILE_CARDS} w-full text-sm`}>
                 <thead className="bg-slate-50 border-b border-slate-100">
                   <tr>
                     <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Produit</th>
-                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600 hidden sm:table-cell">Référence</th>
+                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Référence</th>
                     <th className="text-right px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Qté entrée</th>
-                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600 hidden md:table-cell">Motif</th>
-                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600 hidden sm:table-cell">Date</th>
+                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Motif</th>
+                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Date</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-50">
                   {entrees.map(e => (
                     <tr key={e.id} className="hover:bg-slate-50 transition-colors">
-                      <td className="px-5 py-4">
+                      <td data-primary className="px-5 py-4">
                         <p className="font-semibold text-slate-800">{e.nom_produit}</p>
                       </td>
-                      <td className="px-5 py-4 hidden sm:table-cell">
+                      <td data-label="Référence" className="px-5 py-4">
                         <span className="font-mono text-xs text-slate-500 bg-slate-50 px-2 py-0.5 rounded-md">{e.reference}</span>
                       </td>
-                      <td className="px-5 py-4 text-right">
+                      <td data-label="Qté entrée" className="px-5 py-4 text-right">
                         <span className="text-lg font-display font-800 text-emerald-600">+{e.quantite}</span>
                       </td>
-                      <td className="px-5 py-4 text-slate-500 text-xs hidden md:table-cell">{e.motif ?? "—"}</td>
-                      <td className="px-5 py-4 text-slate-500 text-xs hidden sm:table-cell">
+                      <td data-label="Motif" className="px-5 py-4 text-slate-500 text-xs">{e.motif ?? "—"}</td>
+                      <td data-label="Date" className="px-5 py-4 text-slate-500 text-xs">
                         {new Date(e.created_at).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}
                       </td>
                     </tr>
@@ -450,15 +451,15 @@ export default function StockBoutiqueManager({
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className={`${MOBILE_CARDS} w-full text-sm`}>
                 <thead className="bg-slate-50 border-b border-slate-100">
                   <tr>
                     <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Produit</th>
-                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600 hidden md:table-cell">Catégorie</th>
-                    <th className="text-right px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600 hidden sm:table-cell">Prix unit.</th>
+                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Catégorie</th>
+                    <th className="text-right px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Prix unit.</th>
                     <th className="text-right px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Stock (u.)</th>
-                    <th className="text-center px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600 hidden lg:table-cell">Statut</th>
-                    <th className="text-right px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600 hidden md:table-cell">Valeur</th>
+                    <th className="text-center px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Statut</th>
+                    <th className="text-right px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-600">Valeur</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-50">
@@ -469,7 +470,7 @@ export default function StockBoutiqueManager({
                     return (
                       <tr key={item.produit_id} className="hover:bg-slate-50 transition-colors group">
                         {/* Produit */}
-                        <td className="px-5 py-4">
+                        <td data-primary className="px-5 py-4">
                           <div className="flex items-center gap-3">
                             <div className="w-10 h-10 rounded-lg bg-slate-100 overflow-hidden relative shrink-0">
                               {imgSrc ? (
@@ -481,36 +482,36 @@ export default function StockBoutiqueManager({
                               )}
                             </div>
                             <div>
-                              <p className="font-semibold text-slate-900 line-clamp-1">{item.nom}</p>
+                              <p className="font-semibold text-slate-900 line-clamp-2 lg:line-clamp-1">{item.nom}</p>
                               <p className="text-xs text-slate-400 font-mono">{item.reference}</p>
                             </div>
                           </div>
                         </td>
 
                         {/* Catégorie */}
-                        <td className="px-5 py-4 text-slate-500 text-sm hidden md:table-cell">
+                        <td data-label="Catégorie" className="px-5 py-4 text-slate-500 text-sm">
                           {item.categorie_nom || <span className="text-slate-300">—</span>}
                         </td>
 
                         {/* Prix */}
-                        <td className="px-5 py-4 text-right font-display font-700 text-slate-700 hidden sm:table-cell">
+                        <td data-label="Prix unit." className="px-5 py-4 text-right font-display font-700 text-slate-700">
                           {formatPrice(item.prix_unitaire)}
                         </td>
 
                         {/* Stock */}
-                        <td className="px-5 py-4 text-right">
+                        <td data-label="Stock (u.)" className="px-5 py-4 text-right">
                           <span className={`text-lg font-display font-800 ${stockColor(item)}`}>
                             {item.quantite}
                           </span>
                         </td>
 
                         {/* Statut badge */}
-                        <td className="px-5 py-4 text-center hidden lg:table-cell">
+                        <td data-label="Statut" className="px-5 py-4 text-center">
                           {stockBadge(item)}
                         </td>
 
                         {/* Valeur */}
-                        <td className="px-5 py-4 text-right text-slate-600 font-semibold hidden md:table-cell">
+                        <td data-label="Valeur" className="px-5 py-4 text-right text-slate-600 font-semibold">
                           {formatPrice(item.valeur)}
                         </td>
 
@@ -608,7 +609,7 @@ export default function StockBoutiqueManager({
           />
 
           {/* Panel */}
-          <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-5">
+          <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-5 max-h-[calc(100dvh-2rem)] overflow-y-auto">
             {/* Header modal */}
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">

@@ -13,6 +13,7 @@ import {
   RotateCcw, Filter,
 } from "lucide-react";
 import PageHeader from "./PageHeader";
+import { MOBILE_CARDS } from "./mobileCards";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -292,7 +293,7 @@ function RapportsTab() {
             <div className="text-center py-14 text-slate-400 text-sm">Aucune donnée pour cette période</div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className={`${MOBILE_CARDS} w-full text-sm`}>
                 <thead className="bg-slate-50 border-b border-slate-100">
                   <tr>
                     <th className="text-left px-5 py-3.5 font-semibold text-slate-600 text-xs uppercase tracking-wider">Référence</th>
@@ -312,18 +313,18 @@ function RapportsTab() {
                 <tbody className="divide-y divide-slate-50">
                   {rows.map((r, i) => (
                     <tr key={r.id ?? i} className="hover:bg-slate-50 transition-colors">
-                      <td className="px-5 py-4 font-mono text-xs text-slate-700">{r.reference}</td>
-                      <td className="px-5 py-4 text-slate-600 whitespace-nowrap">{formatDate(r.created_at)}</td>
-                      <td className="px-5 py-4 font-medium text-slate-800">{r.client_nom}</td>
-                      <td className="px-5 py-4 text-slate-600">{r.vendeur ?? "—"}</td>
-                      <td className="px-5 py-4 text-right font-semibold text-slate-800">{formatPrice(Number(r.total), type)}</td>
+                      <td data-primary className="px-5 py-4 font-mono text-xs text-slate-700">{r.reference}</td>
+                      <td data-label="Date" className="px-5 py-4 text-slate-600 whitespace-nowrap">{formatDate(r.created_at)}</td>
+                      <td data-label={cols.col3} className="px-5 py-4 font-medium text-slate-800">{r.client_nom}</td>
+                      <td data-label={cols.col4} className="px-5 py-4 text-slate-600">{r.vendeur ?? "—"}</td>
+                      <td data-label={cols.col5} className="px-5 py-4 text-right font-semibold text-slate-800">{formatPrice(Number(r.total), type)}</td>
                       {!hideReste && (
                         <>
-                          <td className="px-5 py-4 text-right font-semibold text-emerald-700">{formatPrice(Number(r.montant_paye), type)}</td>
-                          <td className="px-5 py-4 text-right text-slate-500">{formatPrice(Number(r.reste), type)}</td>
+                          <td data-label="Montant Payé" className="px-5 py-4 text-right font-semibold text-emerald-700">{formatPrice(Number(r.montant_paye), type)}</td>
+                          <td data-label="Reste" className="px-5 py-4 text-right text-slate-500">{formatPrice(Number(r.reste), type)}</td>
                         </>
                       )}
-                      <td className="px-5 py-4 text-center">
+                      <td data-label="Statut" className="px-5 py-4 text-center">
                         <StatutBadge statut={r.statut} statut_paiement={r.statut_paiement} />
                       </td>
                     </tr>
@@ -462,7 +463,7 @@ function TendanceVentesTab() {
               <p className="text-slate-400 text-sm">Aucune donnée pour cette période</p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+                <table className={`${MOBILE_CARDS} w-full text-sm`}>
                   <thead>
                     <tr className="border-b border-slate-100">
                       <th className="text-left py-3 font-semibold text-slate-700">Période</th>
@@ -475,11 +476,11 @@ function TendanceVentesTab() {
                   <tbody>
                     {data.details.map((d, i) => (
                       <tr key={i} className="border-b border-slate-50 hover:bg-slate-50 transition-colors">
-                        <td className="py-3.5 font-medium text-slate-800">{d.periode}</td>
-                        <td className="py-3.5 text-slate-600">{d.nb_ventes}</td>
-                        <td className="py-3.5 text-slate-700">{fmtPrice(d.ca)}</td>
-                        <td className="py-3.5 text-slate-700">{fmtPrice(d.panier_moyen)}</td>
-                        <td className="py-3.5 font-semibold text-emerald-700">{fmtPrice(d.montant_paye)}</td>
+                        <td data-primary className="py-3.5 font-medium text-slate-800">{d.periode}</td>
+                        <td data-label="Nombre de ventes" className="py-3.5 text-slate-600">{d.nb_ventes}</td>
+                        <td data-label="Chiffre d'affaires" className="py-3.5 text-slate-700">{fmtPrice(d.ca)}</td>
+                        <td data-label="Panier moyen" className="py-3.5 text-slate-700">{fmtPrice(d.panier_moyen)}</td>
+                        <td data-label="Montant payé" className="py-3.5 font-semibold text-emerald-700">{fmtPrice(d.montant_paye)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -806,7 +807,7 @@ function PerformanceProduitTab() {
               <p className="text-slate-400 text-sm">Aucun produit vendu sur cette période</p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+                <table className={`${MOBILE_CARDS} w-full text-sm`}>
                   <thead>
                     <tr className="border-b border-slate-100">
                       <th className="text-left py-3 pr-4 font-semibold text-slate-700">Produit</th>
@@ -822,13 +823,13 @@ function PerformanceProduitTab() {
                   <tbody>
                     {data.produits.map((p, i) => (
                       <tr key={i} className="border-b border-slate-50 hover:bg-slate-50 transition-colors">
-                        <td className="py-3.5 pr-4 font-semibold text-slate-800 uppercase text-xs">{p.nom}</td>
-                        <td className="py-3.5 pr-4 font-mono text-xs text-slate-500">{p.reference}</td>
-                        <td className="py-3.5 pr-4 text-slate-700">{fmtPrice(p.prix)}</td>
-                        <td className="py-3.5 pr-4 text-slate-700">{p.quantite}</td>
-                        <td className="py-3.5 pr-4 font-semibold text-slate-800">{fmtPrice(p.ca)}</td>
-                        <td className="py-3.5 pr-4 text-emerald-700 font-semibold">{fmtPrice(p.marge_brute)}</td>
-                        <td className="py-3.5 pr-4">
+                        <td data-primary className="py-3.5 pr-4 font-semibold text-slate-800 uppercase text-xs">{p.nom}</td>
+                        <td data-label="Référence" className="py-3.5 pr-4 font-mono text-xs text-slate-500">{p.reference}</td>
+                        <td data-label="Prix" className="py-3.5 pr-4 text-slate-700">{fmtPrice(p.prix)}</td>
+                        <td data-label="Quantité vendue" className="py-3.5 pr-4 text-slate-700">{p.quantite}</td>
+                        <td data-label="Chiffre d'affaires" className="py-3.5 pr-4 font-semibold text-slate-800">{fmtPrice(p.ca)}</td>
+                        <td data-label="Marge brute" className="py-3.5 pr-4 text-emerald-700 font-semibold">{fmtPrice(p.marge_brute)}</td>
+                        <td data-label="Taux de marge" className="py-3.5 pr-4">
                           <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-bold ${
                             p.taux_marge >= 50 ? "bg-emerald-100 text-emerald-700"
                             : p.taux_marge >= 20 ? "bg-amber-100 text-amber-700"
@@ -837,7 +838,7 @@ function PerformanceProduitTab() {
                             {p.taux_marge}%
                           </span>
                         </td>
-                        <td className="py-3.5 text-slate-700">{p.nb_ventes}</td>
+                        <td data-label="Ventes" className="py-3.5 text-slate-700">{p.nb_ventes}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -895,7 +896,7 @@ export default function BoutiqueStatsManager() {
       />
 
       {/* Tab bar */}
-      <div className="flex items-center gap-1 bg-slate-100 rounded-2xl p-1.5 w-fit">
+      <div className="flex items-center gap-1 bg-slate-100 rounded-2xl p-1.5 w-full sm:w-fit">
         {TABS.map(tab => {
           const Icon = tab.icon;
           const active = activeTab === tab.key;
@@ -903,11 +904,11 @@ export default function BoutiqueStatsManager() {
             <button
               key={tab.key}
               onClick={() => setActiveTab(tab.key)}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all whitespace-nowrap ${
+              className={`flex flex-1 sm:flex-none items-center justify-center gap-2 px-1.5 sm:px-4 py-2.5 rounded-xl text-sm font-semibold leading-tight transition-all sm:whitespace-nowrap ${
                 active ? "bg-white text-amber-700 shadow-sm" : "text-slate-500 hover:text-slate-700"
               }`}
             >
-              <Icon className="w-4 h-4" />
+              <Icon className="hidden sm:block w-4 h-4" />
               {tab.label}
             </button>
           );

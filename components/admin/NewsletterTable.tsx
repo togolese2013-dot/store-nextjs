@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { Search, Trash2, Download, Mail } from "lucide-react";
+import { MOBILE_CARDS } from "./mobileCards";
 
 interface Subscriber {
   id:            number;
@@ -84,24 +85,24 @@ export default function NewsletterTable({ initialSubscribers }: Props) {
       </div>
 
       <div className="overflow-x-auto">
-        <table className="w-full text-sm">
+        <table className={`${MOBILE_CARDS} w-full text-sm`}>
           <thead className="bg-slate-50 border-b border-slate-100">
             <tr>
               <th className="px-5 py-3.5 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Email</th>
-              <th className="px-5 py-3.5 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider hidden sm:table-cell">Inscrit le</th>
+              <th className="px-5 py-3.5 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider">Inscrit le</th>
               <th className="px-5 py-3.5 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider">Action</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-50">
             {filtered.map(s => (
               <tr key={s.id} className="hover:bg-slate-50 transition-colors">
-                <td className="px-5 py-4">
+                <td data-primary className="px-5 py-4">
                   <p className="text-slate-800 font-medium">{s.email}</p>
                 </td>
-                <td className="px-5 py-4 text-right text-slate-400 text-xs hidden sm:table-cell">
+                <td data-label="Inscrit le" className="px-5 py-4 text-right text-slate-400 text-xs">
                   {new Date(s.subscribed_at).toLocaleDateString("fr-FR")}
                 </td>
-                <td className="px-5 py-4 text-right">
+                <td data-actions className="px-5 py-4 text-right">
                   <button
                     onClick={() => handleDelete(s.id)}
                     disabled={deleting === s.id}

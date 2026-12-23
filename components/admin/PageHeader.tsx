@@ -88,11 +88,11 @@ export default function PageHeader({
       <div className="flex items-center gap-2 flex-wrap">
         {/* Search */}
         {onSearch && onSearchChange !== undefined && (
-          <form onSubmit={onSearch} className="relative">
+          <form onSubmit={onSearch} className="relative w-full sm:w-auto">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
             <input
               type="text"
-              className={`pl-9 pr-4 py-2 text-sm bg-white rounded-xl border border-slate-200 ${a.focus} focus:outline-none w-52 transition-colors`}
+              className={`pl-9 pr-4 py-2 text-sm bg-white rounded-xl border border-slate-200 ${a.focus} focus:outline-none w-full sm:w-52 transition-colors`}
               placeholder={searchPlaceholder}
               value={searchValue}
               onChange={e => onSearchChange(e.target.value)}

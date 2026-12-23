@@ -9,6 +9,7 @@ import {
 import type { FinanceEntry, FinanceStats } from "@/lib/admin-db";
 import PageHeader from "@/components/admin/PageHeader";
 import TabBar     from "@/components/admin/TabBar";
+import { MOBILE_CARDS } from "./mobileCards";
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -124,7 +125,7 @@ function EntryModal({ initialType, entry, onClose, onSaved }: EntryModalProps) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <div className="flex items-center justify-between px-6 py-5 border-b border-slate-100">
           <h2 className="font-bold text-lg text-slate-900">{title}</h2>
           <button onClick={onClose} className="p-2 rounded-xl hover:bg-slate-100 text-slate-400 transition-colors">
@@ -239,7 +240,7 @@ function TransfertModal({ onClose, onSaved }: TransfertModalProps) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <div className="flex items-center justify-between px-6 py-5 border-b border-slate-100">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-blue-100 flex items-center justify-center">
@@ -331,7 +332,7 @@ function DeleteModal({ onConfirm, onClose }: { onConfirm: () => void; onClose: (
   async function go() { setLoading(true); await onConfirm(); setLoading(false); }
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm p-6 space-y-4 text-center">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm p-6 space-y-4 text-center max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <div className="w-14 h-14 bg-red-100 rounded-full flex items-center justify-center mx-auto">
           <Trash2 className="w-6 h-6 text-red-600" />
         </div>
@@ -417,7 +418,7 @@ export default function FinanceManager({ initialItems, initialStats, initialTota
         accent="amber"
         onRefresh={reload}
         extra={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setShowTrf(true)}
               className="flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold transition-colors whitespace-nowrap"
@@ -498,7 +499,7 @@ export default function FinanceManager({ initialItems, initialStats, initialTota
           value={search}
           onChange={e => setSearch(e.target.value)}
           placeholder="Rechercher…"
-          className="pl-4 pr-3 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:border-amber-400 w-52"
+          className="pl-4 pr-3 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:border-amber-400 w-full sm:w-52"
         />
       </div>
 
@@ -514,7 +515,7 @@ export default function FinanceManager({ initialItems, initialStats, initialTota
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className={`${MOBILE_CARDS} w-full text-sm`}>
               <thead className="bg-slate-50 border-b border-slate-100">
                 <tr>
                   <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Date</th>
@@ -525,8 +526,8 @@ export default function FinanceManager({ initialItems, initialStats, initialTota
                   {tab === "transfert" && (
                     <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Source → Destination</th>
                   )}
-                  <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider hidden md:table-cell">Description</th>
-                  <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider hidden lg:table-cell">Utilisateur</th>
+                  <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Description</th>
+                  <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Utilisateur</th>
                   <th className="text-right px-5 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Montant</th>
                   <th className="text-right px-5 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Actions</th>
                 </tr>
@@ -534,21 +535,21 @@ export default function FinanceManager({ initialItems, initialStats, initialTota
               <tbody className="divide-y divide-slate-50">
                 {filtered.map(item => (
                   <tr key={item.id} className="hover:bg-slate-50 transition-colors group">
-                    <td className="px-5 py-4 text-slate-500 whitespace-nowrap text-xs">
+                    <td data-primary className="px-5 py-4 text-slate-500 whitespace-nowrap text-xs">
                       {fmtDate(item.date_entree, item.created_at)}
                     </td>
-                    <td className="px-5 py-4 font-mono text-xs text-slate-600 whitespace-nowrap">
+                    <td data-label="Référence" className="px-5 py-4 font-mono text-xs text-slate-600 whitespace-nowrap">
                       {item.reference}
                     </td>
                     {(tab === "rentree" || tab === "depense") && (
-                      <td className="px-5 py-4 whitespace-nowrap">
+                      <td data-label="Mode" className="px-5 py-4 whitespace-nowrap">
                         <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${tab === "depense" ? "bg-red-50 text-red-600" : "bg-slate-100 text-slate-600"}`}>
                           {modeLabel(item.mode_paiement)}
                         </span>
                       </td>
                     )}
                     {tab === "transfert" && (
-                      <td className="px-5 py-4 whitespace-nowrap">
+                      <td data-label="Source → Destination" className="px-5 py-4 whitespace-nowrap">
                         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700">
                           <span className="px-2 py-0.5 rounded-lg bg-red-50 text-red-600">{modeLabel(item.mode_paiement)}</span>
                           <ArrowLeftRight className="w-3 h-3 text-slate-400" />
@@ -556,10 +557,10 @@ export default function FinanceManager({ initialItems, initialStats, initialTota
                         </span>
                       </td>
                     )}
-                    <td className="px-5 py-4 text-slate-500 max-w-[200px] truncate text-xs hidden md:table-cell">
+                    <td data-label="Description" className="px-5 py-4 text-slate-500 max-w-[200px] truncate text-xs">
                       {item.description ?? <span className="text-slate-300">—</span>}
                     </td>
-                    <td className="px-5 py-4 hidden lg:table-cell">
+                    <td data-label="Utilisateur" className="px-5 py-4">
                       {item.admin_nom
                         ? <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 text-xs font-medium">
                             <User className="w-3 h-3" />{item.admin_nom}
@@ -567,12 +568,12 @@ export default function FinanceManager({ initialItems, initialStats, initialTota
                         : <span className="text-slate-300 text-xs">—</span>
                       }
                     </td>
-                    <td className="px-5 py-4 text-right font-bold whitespace-nowrap tabular-nums">
+                    <td data-label="Montant" className="px-5 py-4 text-right font-bold whitespace-nowrap tabular-nums">
                       <span className={item.type === "depense" ? "text-red-500" : item.type === "transfert" ? "text-blue-600" : "text-emerald-600"}>
                         {item.type === "depense" ? "−" : item.type === "transfert" ? "⇄" : "+"} {fmtNum(item.montant)} FCFA
                       </span>
                     </td>
-                    <td className="px-5 py-4 text-right">
+                    <td data-actions className="px-5 py-4 text-right">
                       <div className="flex items-center justify-end gap-1 opacity-60 group-hover:opacity-100 transition-opacity">
                         {item.type !== "transfert" && (
                           <button

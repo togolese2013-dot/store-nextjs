@@ -3,6 +3,7 @@ import PageHeader from "@/components/admin/PageHeader";
 import Link from "next/link";
 import { formatPrice } from "@/lib/utils";
 import { Users, TrendingUp, Crown } from "lucide-react";
+import { MOBILE_CARDS } from "@/components/admin/mobileCards";
 
 export const metadata = { title: "CRM — Clients" };
 
@@ -54,27 +55,27 @@ export default async function CRMPage() {
             <h2 className="font-bold text-slate-900 text-sm">Top 10 clients (CA total)</h2>
           </div>
           <div className="overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className={`${MOBILE_CARDS} w-full text-sm`}>
             <thead className="bg-slate-50 border-b border-slate-100">
               <tr>
                 <th className="px-5 py-3.5 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">#</th>
                 <th className="px-5 py-3.5 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Client</th>
-                <th className="px-5 py-3.5 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider hidden sm:table-cell">Commandes</th>
+                <th className="px-5 py-3.5 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider">Commandes</th>
                 <th className="px-5 py-3.5 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider">CA total</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50">
               {stats.topClients.map((c: Record<string, unknown>, i: number) => (
                 <tr key={String(c.id)} className="hover:bg-slate-50 transition-colors group">
-                  <td className="px-5 py-4 text-slate-400 font-semibold text-xs">{i + 1}</td>
-                  <td className="px-5 py-4">
+                  <td data-label="Rang" className="px-5 py-4 text-slate-400 font-semibold text-xs">{i + 1}</td>
+                  <td data-primary className="px-5 py-4">
                     <Link href={`/admin/crm/${c.id}`} className="hover:text-indigo-700 transition-colors">
                       <p className="font-semibold text-slate-900">{String(c.nom || "Sans nom")}</p>
                       <p className="text-xs text-slate-400">{String(c.telephone)}</p>
                     </Link>
                   </td>
-                  <td className="px-5 py-4 text-right text-slate-600 hidden sm:table-cell">{String(c.total_orders)}</td>
-                  <td className="px-5 py-4 text-right font-bold text-slate-900">{formatPrice(Number(c.total_spent))}</td>
+                  <td data-label="Commandes" className="px-5 py-4 text-right text-slate-600">{String(c.total_orders)}</td>
+                  <td data-label="CA total" className="px-5 py-4 text-right font-bold text-slate-900">{formatPrice(Number(c.total_spent))}</td>
                 </tr>
               ))}
             </tbody>

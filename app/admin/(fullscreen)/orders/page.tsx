@@ -4,6 +4,7 @@ import { ShoppingCart, Plus } from "lucide-react";
 import PageHeader from "@/components/admin/PageHeader";
 import OrdersTableBody from "@/components/admin/OrdersTableBody";
 import { apiGet } from "@/lib/api";
+import { MOBILE_CARDS } from "@/components/admin/mobileCards";
 
 export const metadata = { title: "Commandes" };
 
@@ -60,15 +61,15 @@ export default async function OrdersPage({ searchParams }: PageProps) {
           </div>
         ) : (
           <div className="overflow-x-auto -mx-px">
-            <table className="w-full text-sm min-w-[420px]">
+            <table className={`${MOBILE_CARDS} w-full text-sm lg:min-w-[420px]`}>
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50">
                   <th className="text-left px-3 sm:px-5 py-3 font-bold text-xs uppercase tracking-widest text-slate-400">Réf.</th>
                   <th className="text-left px-3 sm:px-4 py-3 font-bold text-xs uppercase tracking-widest text-slate-400">Client</th>
-                  <th className="text-left px-3 py-3 font-bold text-xs uppercase tracking-widest text-slate-400 hidden md:table-cell">Zone</th>
+                  <th className="text-left px-3 py-3 font-bold text-xs uppercase tracking-widest text-slate-400">Zone</th>
                   <th className="text-right px-3 sm:px-4 py-3 font-bold text-xs uppercase tracking-widest text-slate-400">Total</th>
                   <th className="text-center px-3 sm:px-4 py-3 font-bold text-xs uppercase tracking-widest text-slate-400">Statut</th>
-                  <th className="text-right px-3 py-3 font-bold text-xs uppercase tracking-widest text-slate-400 hidden sm:table-cell">Date</th>
+                  <th className="text-right px-3 py-3 font-bold text-xs uppercase tracking-widest text-slate-400">Date</th>
                 </tr>
               </thead>
               <OrdersTableBody orders={orders} />

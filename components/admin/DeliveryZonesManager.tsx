@@ -7,20 +7,10 @@ import { Plus, Trash2, Save, Loader2 } from "lucide-react";
 
 const inputCls = "px-3 py-2 text-sm bg-white rounded-xl border border-slate-200 focus:border-emerald-500 outline-none transition-all font-sans";
 
-const COL = {
-  nom:      { width: "1fr"   },
-  fee:      { width: "130px" },
-  confirm:  { width: "120px" },
-  actif:    { width: "90px"  },
-  actions:  { width: "80px"  },
-};
-
-const gridStyle: React.CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: `${COL.nom.width} ${COL.fee.width} ${COL.confirm.width} ${COL.actif.width} ${COL.actions.width}`,
-  gap: "12px",
-  alignItems: "center",
-};
+// Stacked fields on mobile, one line per zone from lg
+const ROW = "px-5 grid grid-cols-2 lg:grid-cols-[1fr_130px_120px_90px_80px] gap-3 items-center";
+const CELL = "flex items-center justify-between lg:justify-center gap-2";
+const MOBILE_LABEL = "lg:hidden text-xs font-medium text-slate-500";
 
 function Toggle({ checked, onChange, color }: { checked: boolean; onChange: (v: boolean) => void; color: string }) {
   return (
@@ -86,7 +76,7 @@ export default function DeliveryZonesManager({ initialZones }: { initialZones: D
       <div className="bg-white rounded-2xl border border-slate-100 overflow-hidden">
 
         {/* Header */}
-        <div className="px-5 py-3 border-b border-slate-100 bg-slate-50" style={gridStyle}>
+        <div className={`${ROW} py-3 border-b border-slate-100 bg-slate-50 max-lg:hidden`}>
           <span className="text-xs font-bold uppercase tracking-widest text-slate-400">Nom de la zone</span>
           <span className="text-xs font-bold uppercase tracking-widest text-slate-400 text-center">Frais (FCFA)</span>
           <span className="text-xs font-bold uppercase tracking-widest text-slate-400 text-center">À confirmer</span>
@@ -97,28 +87,31 @@ export default function DeliveryZonesManager({ initialZones }: { initialZones: D
         {/* Rows */}
         <div className="divide-y divide-slate-50">
           {zones.map(zone => (
-            <div key={zone.id} className="px-5 py-3" style={gridStyle}>
+            <div key={zone.id} className={`${ROW} py-4 lg:py-3`}>
               <input type="text" value={zone.nom}
                 onChange={e => updateLocal(zone.id, "nom", e.target.value)}
-                className={`${inputCls} w-full`}
+                className={`${inputCls} w-full max-lg:col-span-2`}
               />
-              <div className="text-center">
-                <input type="number" value={zone.fee}
+              <div className="max-lg:col-span-2 lg:text-center">
+                <label htmlFor={`fee-${zone.id}`} className={MOBILE_LABEL}>Frais (FCFA)</label>
+                <input id={`fee-${zone.id}`} type="number" value={zone.fee}
                   onChange={e => updateLocal(zone.id, "fee", Number(e.target.value))}
                   className={`${inputCls} w-full text-center`} min="0"
                   disabled={zone.prix_libre}
                 />
                 {!zone.prix_libre && <p className="text-[10px] text-slate-400 mt-0.5">0 = gratuit</p>}
               </div>
-              <div className="flex justify-center">
+              <div className={CELL}>
+                <span className={MOBILE_LABEL}>À confirmer</span>
                 <Toggle checked={zone.prix_libre} color="bg-amber-400"
                   onChange={v => updateLocal(zone.id, "prix_libre", v)} />
               </div>
-              <div className="flex justify-center">
+              <div className={CELL}>
+                <span className={MOBILE_LABEL}>Actif</span>
                 <Toggle checked={zone.actif} color="bg-green-500"
                   onChange={v => updateLocal(zone.id, "actif", v)} />
               </div>
-              <div className="flex gap-1.5 justify-center">
+              <div className="flex gap-1.5 justify-end lg:justify-center max-lg:col-span-2">
                 <button onClick={() => saveZone(zone)} disabled={saving === zone.id}
                   className="p-2 rounded-xl bg-brand-50 text-brand-700 hover:bg-brand-100 transition-colors"
                   title="Sauvegarder"
@@ -138,23 +131,24 @@ export default function DeliveryZonesManager({ initialZones }: { initialZones: D
 
         {/* Add new */}
         {newZone ? (
-          <div className="px-5 py-3 border-t border-dashed border-slate-200 bg-brand-50/30" style={gridStyle}>
+          <div className={`${ROW} py-4 lg:py-3 border-t border-dashed border-slate-200 bg-brand-50/30`}>
             <input type="text" value={newZone.nom}
               onChange={e => setNewZone(n => n ? { ...n, nom: e.target.value } : n)}
               placeholder="Nom de la nouvelle zone" autoFocus
-              className={`${inputCls} w-full`}
+              className={`${inputCls} w-full max-lg:col-span-2`}
             />
             <input type="number" value={newZone.fee}
               onChange={e => setNewZone(n => n ? { ...n, fee: Number(e.target.value) } : n)}
-              placeholder="Frais" min="0" className={`${inputCls} w-full text-center`}
+              placeholder="Frais (FCFA)" min="0" className={`${inputCls} w-full text-center max-lg:col-span-2`}
               disabled={newZone.prix_libre}
             />
-            <div className="flex justify-center">
+            <div className={CELL}>
+              <span className={MOBILE_LABEL}>À confirmer</span>
               <Toggle checked={newZone.prix_libre} color="bg-amber-400"
                 onChange={v => setNewZone(n => n ? { ...n, prix_libre: v } : n)} />
             </div>
-            <span />
-            <div className="flex gap-1.5 justify-center">
+            <span className="max-lg:hidden" />
+            <div className="flex gap-1.5 justify-end lg:justify-center">
               <button onClick={addZone} disabled={saving === "new"}
                 className="p-2 rounded-xl bg-green-500 text-white hover:bg-green-600 transition-colors"
               >
