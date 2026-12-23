@@ -7,11 +7,21 @@ export const metadata = { title: "Ventes" };
 export const dynamic  = "force-dynamic";
 
 export default async function VentesPage() {
-  const [canCreate, canEdit, canDelete] = await Promise.all([
+  const [canRead, canCreate, canEdit, canDelete] = await Promise.all([
+    adminCan("boutique", "ventes"),
     adminCan("boutique", "create_vente"),
     adminCan("boutique", "edit_vente"),
     adminCan("boutique", "delete_vente"),
   ]);
+
+  if (!canRead) {
+    return (
+      <div className="space-y-5">
+        <h1 className="text-xl font-bold text-slate-900">Ventes</h1>
+        <p className="text-sm text-slate-500">Vous n&apos;avez pas accès à cette page. Demandez le droit « Ventes » à un administrateur.</p>
+      </div>
+    );
+  }
 
   try {
     const [facturesRes, livraisonsRes, stats] = await Promise.all([

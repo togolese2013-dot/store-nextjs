@@ -1,27 +1,24 @@
 "use client";
 
 import { Search, Plus } from "lucide-react";
+import { AdminMenuButton } from "@/components/admin/AdminMenuContext";
 
 // ─── Accent palette per module ────────────────────────────────────────────────
 
 const ACCENT_MAP = {
   amber: {
-    focus:   "focus:border-emerald-600",
     cta:     "bg-emerald-800 hover:bg-emerald-700",
     refresh: "hover:text-emerald-700",
   },
   brand: {
-    focus:   "focus:border-emerald-600",
     cta:     "bg-emerald-800 hover:bg-emerald-700",
     refresh: "hover:text-emerald-700",
   },
   emerald: {
-    focus:   "focus:border-emerald-600",
     cta:     "bg-emerald-800 hover:bg-emerald-700",
     refresh: "hover:text-emerald-700",
   },
   indigo: {
-    focus:   "focus:border-emerald-600",
     cta:     "bg-emerald-800 hover:bg-emerald-700",
     refresh: "hover:text-emerald-700",
   },
@@ -35,8 +32,8 @@ interface PageHeaderProps {
   /** Main page title */
   title: string;
   /** Subtitle / description */
-  subtitle: string;
-  /** Module accent color — controls focus ring, CTA bg, refresh hover */
+  subtitle?: string;
+  /** Module accent color — controls CTA bg, refresh hover */
   accent?: AccentColor;
   // Search
   searchValue?:    string;
@@ -50,6 +47,7 @@ interface PageHeaderProps {
 
   // Primary CTA button
   ctaLabel?:   string;
+  ctaShortLabel?: string; // on phones, when the full label is too long
   ctaIcon?:    React.ElementType;
   onCtaClick?: () => void;
 
@@ -70,6 +68,7 @@ export default function PageHeader({
   onRefresh,
   refreshLoading = false,
   ctaLabel,
+  ctaShortLabel,
   ctaIcon: CtaIcon = Plus,
   onCtaClick,
   extra,
@@ -77,22 +76,27 @@ export default function PageHeader({
   const a = ACCENT_MAP[accent];
 
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
-      {/* Left — title + subtitle */}
-      <div>
-        <h1 className="text-xl font-bold text-slate-900 leading-tight">{title}</h1>
-        <p className="text-sm text-slate-500 leading-snug">{subtitle}</p>
+    // data-page-header hides the menu row of AdminShell, the button being here
+    <div data-page-header className="flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+      {/* Left — mobile menu + title + subtitle */}
+      <div className="flex items-center gap-3 min-w-0">
+        <AdminMenuButton />
+        <div className="min-w-0">
+          <h1 className="text-xl font-bold text-slate-900 leading-tight">{title}</h1>
+          {subtitle && <p className="text-sm text-slate-500 leading-snug">{subtitle}</p>}
+        </div>
       </div>
 
       {/* Right — search + actions */}
-      <div className="flex items-center gap-2 flex-wrap">
+      {/* Same corners for the buttons given in `extra` */}
+      <div className="flex items-center gap-2 flex-wrap [&_a]:rounded-[10px] [&_button]:rounded-[10px] [&_select]:rounded-[10px]">
         {/* Search */}
         {onSearch && onSearchChange !== undefined && (
-          <form onSubmit={onSearch} className="relative w-full sm:w-auto">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+          <form onSubmit={onSearch} className="relative flex-[1_1_150px] sm:flex-none">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
             <input
               type="text"
-              className={`pl-9 pr-4 py-2 text-sm bg-white rounded-xl border border-slate-200 ${a.focus} focus:outline-none w-full sm:w-52 transition-colors`}
+              className="h-10 pl-9 pr-4 text-sm text-slate-700 placeholder:text-slate-500 bg-slate-200/70 hover:bg-slate-200 rounded-[10px] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 w-full sm:w-52 transition-colors"
               placeholder={searchPlaceholder}
               value={searchValue}
               onChange={e => onSearchChange(e.target.value)}
@@ -108,10 +112,12 @@ export default function PageHeader({
           <button
             type="button"
             onClick={onCtaClick}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl ${a.cta} text-white text-sm font-bold transition-colors`}
+            className={`h-10 flex items-center gap-2 px-4 rounded-[10px] ${a.cta} text-white text-sm font-bold transition-colors`}
           >
             <CtaIcon className="w-4 h-4" />
-            {ctaLabel}
+            {ctaShortLabel
+              ? <><span className="sm:hidden">{ctaShortLabel}</span><span className="max-sm:hidden">{ctaLabel}</span></>
+              : ctaLabel}
           </button>
         )}
       </div>

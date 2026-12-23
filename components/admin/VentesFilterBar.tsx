@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { SlidersHorizontal, X } from "lucide-react";
+import { ChevronDown, SlidersHorizontal, X } from "lucide-react";
 import { formatPrice } from "@/lib/utils";
 
 export interface VentesFilters {
@@ -43,7 +43,19 @@ const PERIODES = [
 const PAIEMENTS: Record<string, string> = { complet: "Payé en totalité", acompte: "Acompte", non_paye: "Non payé" };
 const STATUTS:   Record<string, string> = { valide: "Validé", brouillon: "Brouillon", annule: "Annulé" };
 
-const FIELD = "h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-700 focus:outline-none focus:border-emerald-600";
+// Exact radii: the theme makes the named ones (rounded-lg, rounded-xl…) much rounder
+const CONTROL = "h-10 px-3.5 rounded-[10px] text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600";
+const FIELD   = `${CONTROL} bg-slate-200/70 text-slate-700 hover:bg-slate-200`;
+
+/** Native list with its own arrow: the browser's one sticks to the right edge. */
+function Select({ className = "", ...props }: React.SelectHTMLAttributes<HTMLSelectElement>) {
+  return (
+    <span className={`relative inline-block ${className}`}>
+      <select {...props} className={`${FIELD} w-full appearance-none pr-9 font-normal`} />
+      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
+    </span>
+  );
+}
 
 interface Props {
   filters:  VentesFilters;
@@ -99,29 +111,29 @@ export default function VentesFilterBar({ filters, onChange, total, montant }: P
   return (
     <div className="space-y-2.5">
       <div className="relative flex flex-wrap items-center gap-2" ref={panel}>
-        <select aria-label="Période" value={periode} onChange={e => changePeriode(e.target.value)} className={FIELD}>
+        <Select aria-label="Période" value={periode} onChange={e => changePeriode(e.target.value)}>
           <option value="">Toutes les dates</option>
           {PERIODES.map(p => <option key={p.key} value={p.key}>{p.label}</option>)}
           <option value="custom">Dates précises…</option>
-        </select>
+        </Select>
 
         <button type="button" aria-expanded={open} aria-controls="ventes-filtres" onClick={() => setOpen(o => !o)}
-          className={`${FIELD} inline-flex items-center gap-2 font-semibold hover:bg-slate-50 ${open || active.length ? "border-emerald-700 text-emerald-800" : ""}`}>
+          className={`${active.length ? `${CONTROL} bg-emerald-100 text-emerald-800 hover:bg-emerald-200/70` : FIELD} inline-flex items-center gap-2 font-semibold`}>
           <SlidersHorizontal className="w-4 h-4" /> Filtres
           {active.length > 0 && (
-            <span className="min-w-5 h-5 px-1.5 rounded-full bg-emerald-800 text-white text-xs font-bold inline-flex items-center justify-center">{active.length}</span>
+            <span className="min-w-5 h-5 px-1.5 rounded-[10px] bg-emerald-800 text-white text-xs font-bold inline-flex items-center justify-center">{active.length}</span>
           )}
         </button>
 
         {open && (
-          <div id="ventes-filtres" className="absolute left-0 top-12 z-30 w-full sm:w-80 bg-white rounded-2xl border border-slate-200 shadow-xl p-4 space-y-3">
+          <div id="ventes-filtres" className="absolute left-0 top-12 z-30 w-full sm:w-80 bg-white rounded-[12px] shadow-xl p-4 space-y-3">
             {selects.map(s => (
               <label key={s.key} className="block text-xs font-semibold text-slate-500">
                 {s.label}
-                <select value={filters[s.key]} onChange={e => set({ [s.key]: e.target.value })} className={`${FIELD} mt-1 w-full font-normal`}>
+                <Select value={filters[s.key]} onChange={e => set({ [s.key]: e.target.value })} className="mt-1 w-full">
                   <option value="">{s.all}</option>
                   {Object.entries(s.options).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                </select>
+                </Select>
               </label>
             ))}
           </div>
@@ -147,7 +159,7 @@ export default function VentesFilterBar({ filters, onChange, total, montant }: P
             const label = (s.options as Record<string, string>)[filters[s.key]] ?? s.label;
             return (
               <button key={s.key} type="button" aria-label={`Retirer le filtre ${label}`} onClick={() => set({ [s.key]: "" })}
-                className="h-8 pl-3 pr-2 inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold hover:bg-emerald-100">
+                className="h-8 pl-3 pr-2 inline-flex items-center gap-1 rounded-[8px] bg-slate-200/70 text-slate-700 text-xs font-semibold hover:bg-slate-200">
                 {label} <X className="w-3.5 h-3.5" />
               </button>
             );

@@ -3,12 +3,11 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import {
-  TrendingUp, TrendingDown, Truck, Plus, Search,
+  TrendingUp, Truck, Plus, Search,
   Eye, Trash2, Printer, Loader2, ChevronLeft, ChevronRight,
   X, Check, AlertTriangle, Pencil, PackageCheck,
   CreditCard, Banknote, Smartphone, Building2, Package,
   ShoppingCart, Minus, MapPin, UserCheck,
-  Warehouse, DollarSign,
 } from "lucide-react";
 import PageHeader from "@/components/admin/PageHeader";
 import type { Facture, Livraison, BoutiqueStockItem } from "@/lib/admin-db";
@@ -16,26 +15,17 @@ import type { AnnulationPreview } from "@/lib/ventes";
 import { formatPrice } from "@/lib/utils";
 import BoutiqueDocPrint from "@/components/admin/BoutiqueDocPrint";
 import { useAdminSSE } from "@/components/admin/useAdminSSE";
+import VentesStats, { type VentesStatsData } from "@/components/admin/VentesStats";
 import VentesFilterBar, { fromAddress, hasFilters, toParams } from "@/components/admin/VentesFilterBar";
 import type { VentesFilters } from "@/components/admin/VentesFilterBar";
 import EcheancePicker, { dateInDays } from "@/components/admin/EcheancePicker";
 
 /* ─── Types ─── */
 
-interface Stats {
-  factures: number; livraisons: number; ca_total: number; factures_payees: number;
-  ventes_jour_montant: number; ventes_jour_count: number;
-  commandes_livrees_jour_count: number;
-  depenses_jour: number; rentrees_jour: number;
-  solde_jour: number;
-  total_recettes: number; total_depenses: number; solde_net: number;
-  stock_produits: number; stock_epuises: number;
-}
-
 interface Props {
   initialFactures:   Facture[];
   initialLivraisons: Livraison[];
-  initialStats:      Stats;
+  initialStats:      VentesStatsData;
   totalFactures:     number;
   totalLivraisons:   number;
   canCreate?:        boolean;
@@ -185,7 +175,7 @@ export default function VentesManager({
 }: Props) {
 
   /* ── State principal ── */
-  const [stats,      setStats]      = useState<Stats>(initialStats);
+  const [stats,      setStats]      = useState<VentesStatsData>(initialStats);
   const [factures,   setFactures]   = useState<Facture[]>(initialFactures);
   const [livraisons, setLivraisons] = useState<Livraison[]>(initialLivraisons);
   const [totals,     setTotals]     = useState({ factures: totalFactures, livraisons: totalLivraisons });
@@ -654,7 +644,6 @@ export default function VentesManager({
 
       <PageHeader
         title="Ventes"
-        subtitle="Gérez vos ventes et livraisons"
         accent="amber"
         searchValue={filters.q}
         onSearchChange={q => applyFilters({ ...filters, q })}
@@ -663,91 +652,11 @@ export default function VentesManager({
         onRefresh={() => fetchTab(filters, offset)}
         refreshLoading={loading}
         ctaLabel="Nouvelle vente"
+        ctaShortLabel="Vente"
         onCtaClick={canCreate ? openModal : undefined}
       />
 
-      {/* KPI Dashboard */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Produits en stock */}
-        <div className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
-          <div className="flex items-start justify-between mb-1">
-            <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Produits en stock</p>
-            <Warehouse className="w-8 h-8 text-slate-400 opacity-30" />
-          </div>
-          <p className="text-2xl font-bold text-slate-900 tabular-nums">{new Intl.NumberFormat("fr-FR").format(stats.stock_produits)}</p>
-          {stats.stock_epuises > 0 && (
-            <span className="mt-3 inline-flex px-2.5 py-1 rounded-full text-xs font-semibold bg-red-50 text-red-600 border border-red-100">
-              {stats.stock_epuises} produit{stats.stock_epuises > 1 ? "s" : ""} épuisé{stats.stock_epuises > 1 ? "s" : ""}
-            </span>
-          )}
-        </div>
-
-        {/* Solde du jour */}
-        <div className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
-          <div className="flex items-start justify-between mb-1">
-            <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Solde aujourd&apos;hui</p>
-            <Banknote className="w-8 h-8 text-emerald-400 opacity-40" />
-          </div>
-          {(() => {
-            const solde = stats.ventes_jour_montant + stats.rentrees_jour - stats.depenses_jour;
-            return (
-              <p className={`text-2xl font-bold tabular-nums ${solde >= 0 ? "text-slate-900" : "text-red-600"}`}>
-                {new Intl.NumberFormat("fr-FR").format(solde)}{" "}
-                <span className="text-sm font-semibold text-emerald-500">FCFA</span>
-              </p>
-            );
-          })()}
-        </div>
-
-        {/* Ventes aujourd'hui */}
-        <div className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
-          <div className="flex items-start justify-between mb-1">
-            <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Ventes aujourd&apos;hui</p>
-            <ShoppingCart className="w-8 h-8 text-slate-400 opacity-30" />
-          </div>
-          <p className="text-2xl font-bold text-slate-900 tabular-nums">
-            {new Intl.NumberFormat("fr-FR").format(stats.ventes_jour_montant)}{" "}
-            <span className="text-sm font-semibold text-emerald-500">FCFA</span>
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <span className="inline-flex px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-100">
-              {stats.ventes_jour_count} vente{stats.ventes_jour_count !== 1 ? "s" : ""}
-            </span>
-            {(stats.commandes_livrees_jour_count ?? 0) > 0 && (
-              <span className="inline-flex px-2.5 py-1 rounded-full text-xs font-semibold bg-violet-50 text-violet-700 border border-violet-100">
-                {stats.commandes_livrees_jour_count} commande{stats.commandes_livrees_jour_count !== 1 ? "s" : ""}
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Rentrées */}
-        <div className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
-          <div className="flex items-start justify-between mb-1">
-            <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Rentrées</p>
-            <DollarSign className="w-8 h-8 text-cyan-400 opacity-40" />
-          </div>
-          <p className="text-2xl font-bold text-slate-900 tabular-nums">
-            {new Intl.NumberFormat("fr-FR").format(stats.rentrees_jour)}{" "}
-            <span className="text-sm font-semibold text-cyan-500">FCFA</span>
-          </p>
-        </div>
-      </div>
-
-      {/* Dépenses */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
-          <div className="flex items-start justify-between mb-1">
-            <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Dépenses</p>
-            <TrendingDown className="w-8 h-8 text-red-400 opacity-40" />
-          </div>
-          <p className="text-2xl font-bold tabular-nums text-red-600">
-            {new Intl.NumberFormat("fr-FR").format(stats.depenses_jour)}{" "}
-            <span className="text-sm font-semibold text-red-400">FCFA</span>
-          </p>
-        </div>
-      </div>
-
+      <VentesStats stats={stats} />
 
       <VentesFilterBar filters={filters} onChange={applyFilters} total={totals.factures} montant={montant} />
 

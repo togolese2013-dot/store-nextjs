@@ -25,6 +25,8 @@ function can(session: AdminPayload, permission: string): boolean {
     hasPageAccess(session.role, session.permissions, "boutique", permission);
 }
 
+const canAny = (session: AdminPayload, ...permissions: string[]) => permissions.some(p => can(session, p));
+
 function sendError(res: express.Response, err: unknown) {
   if (err instanceof CreanceError) return res.status(err.status).json({ error: err.message });
   console.error("[ventes]", err);
@@ -64,6 +66,7 @@ function parseFilters(query: express.Request["query"]): FactureFilters {
 router.get("/api/admin/ventes/factures", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé." });
+  if (!canAny(session, "ventes")) return res.status(403).json({ error: "Accès refusé." });
   try {
     const filters = parseFilters(req.query);
     const limit   = Math.min(100, Number(req.query.limit) || 50);
@@ -96,6 +99,7 @@ router.get("/api/admin/ventes/factures", async (req, res) => {
 router.get("/api/admin/ventes/vendeurs", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé." });
+  if (!canAny(session, "ventes")) return res.status(403).json({ error: "Accès refusé." });
   try {
     res.json({ items: await listVendeurs() });
   } catch (err) {
@@ -156,6 +160,8 @@ router.post("/api/admin/ventes/factures", async (req, res) => {
 router.get("/api/admin/ventes/factures/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé." });
+  // Also opened from the debts and customer pages
+  if (!canAny(session, "ventes", "creances", "boutique-clients")) return res.status(403).json({ error: "Accès refusé." });
   const facture = await getFactureById(Number(req.params.id));
   if (!facture) return res.status(404).json({ error: "Introuvable." });
   res.json(facture);
@@ -306,6 +312,7 @@ router.delete("/api/admin/ventes/devis/:id", async (req, res) => {
 router.get("/api/admin/ventes/livraisons", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé." });
+  if (!canAny(session, "ventes", "livraisons")) return res.status(403).json({ error: "Accès refusé." });
   try {
     const limit  = Math.min(100, Number(req.query.limit) || 50);
     const offset = Math.max(0, Number(req.query.offset)  || 0);

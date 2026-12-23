@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Menu } from "lucide-react";
+import { AdminMenuButton, AdminMenuContext } from "@/components/admin/AdminMenuContext";
 import AdminSidebar from "./AdminSidebar";
 import OrderNotifier from "./OrderNotifier";
 import MessageNotifier from "./MessageNotifier";
@@ -22,6 +22,7 @@ function AdminShellContent({ nom, role, permissions, children }: Props) {
   const pathname    = usePathname();
   const router      = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const openMenu    = useCallback(() => setMobileOpen(true), []);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const { subscribe } = useAdminSSE();
@@ -62,17 +63,14 @@ function AdminShellContent({ nom, role, permissions, children }: Props) {
         setMobileOpen={setMobileOpen}
       />
       <div className="lg:pl-60 xl:pl-64 min-w-0">
-        <main className="min-h-screen p-4 sm:p-6 lg:p-8 min-w-0 overflow-x-hidden">
-          <div className="lg:hidden mb-4">
-            <button
-              onClick={() => setMobileOpen(true)}
-              className="flex items-center gap-2 px-3 py-2 rounded-xl border-2 border-brand-700 text-brand-700 text-sm font-semibold"
-            >
-              <Menu className="w-4 h-4" />
-              Menu
-            </button>
-          </div>
-          {children}
+        <main className="group/page min-h-screen p-4 sm:p-6 lg:p-8 min-w-0 overflow-x-hidden">
+          <AdminMenuContext.Provider value={openMenu}>
+            {/* Pages with a PageHeader show the button beside their title */}
+            <div className="lg:hidden mb-4 group-has-[[data-page-header]]/page:hidden">
+              <AdminMenuButton />
+            </div>
+            {children}
+          </AdminMenuContext.Provider>
         </main>
       </div>
       <OrderNotifier />

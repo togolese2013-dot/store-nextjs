@@ -3468,7 +3468,7 @@ async function getVentesStats() {
   if (_ventesStatsCache && _ventesStatsCache.expiresAt > now) return _ventesStatsCache.data;
   const SITE_JOIN2 = "LEFT JOIN orders _so ON _so.id = f.order_id AND _so.status IN ('confirmed','shipped','delivered')";
   const SITE_COND2 = "(f.source IS NULL OR f.source != 'site_order' OR _so.id IS NOT NULL)";
-  const [[f], [l], [ca], [fp], [tj], [cj]] = await Promise.all([
+  const [[f], [l], [ca], [fp], [tj], [cj], [pm]] = await Promise.all([
     db.execute(
       `SELECT COUNT(*) AS cnt FROM factures f ${SITE_JOIN2} WHERE ${SITE_COND2}`
     ),
@@ -3497,11 +3497,23 @@ async function getVentesStats() {
       `SELECT COUNT(*) AS cnt
        FROM orders o LEFT JOIN finance_entries e ON e.id = o.finance_entry_id
        WHERE o.status = 'delivered' AND (DATE(o.delivered_at) = CURDATE() OR DATE(e.date_entree) = CURDATE())`
-    ).catch(() => [[{ cnt: 0 }]])
+    ).catch(() => [[{ cnt: 0 }]]),
+    // From the invoices, not the cash register, which only holds what was paid
+    db.execute(
+      `SELECT AVG(f.total) AS panier FROM factures f ${SITE_JOIN2}
+       WHERE f.created_at >= CURDATE() AND f.statut NOT IN ('annule','brouillon') AND ${SITE_COND2}`
+    )
   ]);
   let depenses_jour = 0;
   let rentrees_jour = 0;
   let solde_jour = 0;
+  let depenses_jour_count = 0;
+  const jours = Array.from({ length: 7 }, (_, i) => ({
+    jour: new Date(Date.now() - (6 - i) * 864e5).toISOString().slice(0, 10),
+    ventes: 0,
+    rentrees: 0,
+    depenses: 0
+  }));
   try {
     const [[sj]] = await db.execute(
       `SELECT COALESCE(SUM(
@@ -3521,8 +3533,21 @@ async function getVentesStats() {
     solde_jour = Number(sj?.solde ?? 0);
     depenses_jour = Number(dj?.montant ?? 0);
     rentrees_jour = Number(rj?.montant ?? 0);
+    const [days] = await db.execute(
+      `SELECT DATEDIFF(CURDATE(), date_entree) AS ago, type, SUM(montant) AS montant, COUNT(*) AS cnt
+       FROM finance_entries
+       WHERE date_entree >= CURDATE() - INTERVAL 6 DAY AND date_entree < CURDATE() + INTERVAL 1 DAY
+         AND type IN ('vente','rentree','depense')
+       GROUP BY ago, type`
+    );
+    const FIELDS = { vente: "ventes", rentree: "rentrees", depense: "depenses" };
+    for (const d of days) {
+      jours[6 - Number(d.ago)][FIELDS[d.type]] = Number(d.montant);
+      if (d.type === "depense" && Number(d.ago) === 0) depenses_jour_count = Number(d.cnt);
+    }
   } catch {
   }
+  const panier = pm[0]?.panier;
   const result = {
     factures: Number(f[0]?.cnt ?? 0),
     livraisons: Number(l[0]?.cnt ?? 0),
@@ -3533,7 +3558,10 @@ async function getVentesStats() {
     commandes_livrees_jour_count: Number(cj[0]?.cnt ?? 0),
     depenses_jour,
     rentrees_jour,
-    solde_jour
+    solde_jour,
+    depenses_jour_count,
+    panier_moyen_jour: panier == null ? null : Math.round(Number(panier)),
+    jours
   };
   _ventesStatsCache = { data: result, expiresAt: Date.now() + 6e4 };
   return result;
@@ -7124,6 +7152,7 @@ var DEVIS_STATUTS = ["brouillon", "envoye", "accepte", "refuse", "expire"];
 function can(session, permission) {
   return ["super_admin", "admin"].includes(session.role) || hasPageAccess(session.role, session.permissions, "boutique", permission);
 }
+var canAny = (session, ...permissions) => permissions.some((p) => can(session, p));
 function sendError(res, err) {
   if (err instanceof CreanceError) return res.status(err.status).json({ error: err.message });
   console.error("[ventes]", err);
@@ -7157,6 +7186,7 @@ function parseFilters(query) {
 router6.get("/api/admin/ventes/factures", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+  if (!canAny(session, "ventes")) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
   try {
     const filters = parseFilters(req.query);
     const limit = Math.min(100, Number(req.query.limit) || 50);
@@ -7188,6 +7218,7 @@ router6.get("/api/admin/ventes/factures", async (req, res) => {
 router6.get("/api/admin/ventes/vendeurs", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+  if (!canAny(session, "ventes")) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
   try {
     res.json({ items: await listVendeurs() });
   } catch (err) {
@@ -7244,6 +7275,7 @@ router6.post("/api/admin/ventes/factures", async (req, res) => {
 router6.get("/api/admin/ventes/factures/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+  if (!canAny(session, "ventes", "creances", "boutique-clients")) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
   const facture = await getFactureById(Number(req.params.id));
   if (!facture) return res.status(404).json({ error: "Introuvable." });
   res.json(facture);
@@ -7381,6 +7413,7 @@ router6.delete("/api/admin/ventes/devis/:id", async (req, res) => {
 router6.get("/api/admin/ventes/livraisons", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+  if (!canAny(session, "ventes", "livraisons")) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
   try {
     const limit = Math.min(100, Number(req.query.limit) || 50);
     const offset = Math.max(0, Number(req.query.offset) || 0);

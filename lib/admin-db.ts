@@ -3194,6 +3194,8 @@ export async function deleteFinanceEntry(id: number) {
   await db.execute("DELETE FROM finance_entries WHERE id = ?", [id]);
 }
 
+export interface VentesJour { jour: string; ventes: number; rentrees: number; depenses: number }
+
 // ── In-memory cache for getVentesStats — 60s TTL ─────────────────────────────
 type VentesStatsResult = {
   factures: number; livraisons: number;
@@ -3201,19 +3203,14 @@ type VentesStatsResult = {
   ventes_jour_montant: number; ventes_jour_count: number;
   commandes_livrees_jour_count: number;
   depenses_jour: number; rentrees_jour: number; solde_jour: number;
+  depenses_jour_count: number;
+  panier_moyen_jour: number | null; // average amount of the sales made today, null without any
+  jours: VentesJour[];              // last 7 days, oldest first
 };
 let _ventesStatsCache: { data: VentesStatsResult; expiresAt: number } | null = null;
 export function invalidateVentesStats() { _ventesStatsCache = null; }
 
-export async function getVentesStats(): Promise<{
-  factures: number; livraisons: number;
-  ca_total: number; factures_payees: number;
-  ventes_jour_montant: number; ventes_jour_count: number;
-  commandes_livrees_jour_count: number;
-  depenses_jour: number;
-  rentrees_jour: number;
-  solde_jour: number;
-}> {
+export async function getVentesStats(): Promise<VentesStatsResult> {
   const now = Date.now();
   if (_ventesStatsCache && _ventesStatsCache.expiresAt > now) return _ventesStatsCache.data;
 
@@ -3221,7 +3218,7 @@ export async function getVentesStats(): Promise<{
   // Include confirmed/shipped/delivered site orders (not just delivered) so cash+MM confirmed orders show in ventes
   const SITE_JOIN = "LEFT JOIN orders _so ON _so.id = f.order_id AND _so.status IN ('confirmed','shipped','delivered')";
   const SITE_COND = "(f.source IS NULL OR f.source != 'site_order' OR _so.id IS NOT NULL)";
-  const [[f], [l], [ca], [fp], [tj], [cj]] = await Promise.all([
+  const [[f], [l], [ca], [fp], [tj], [cj], [pm]] = await Promise.all([
     db.execute<mysql.RowDataPacket[]>(
       `SELECT COUNT(*) AS cnt FROM factures f ${SITE_JOIN} WHERE ${SITE_COND}`),
     db.execute<mysql.RowDataPacket[]>("SELECT COUNT(*) AS cnt FROM livraisons_ventes"),
@@ -3247,12 +3244,20 @@ export async function getVentesStats(): Promise<{
        FROM orders o LEFT JOIN finance_entries e ON e.id = o.finance_entry_id
        WHERE o.status = 'delivered' AND (DATE(o.delivered_at) = CURDATE() OR DATE(e.date_entree) = CURDATE())`
     ).catch(() => [[{ cnt: 0 }]] as [mysql.RowDataPacket[]]),
+    // From the invoices, not the cash register, which only holds what was paid
+    db.execute<mysql.RowDataPacket[]>(
+      `SELECT AVG(f.total) AS panier FROM factures f ${SITE_JOIN}
+       WHERE f.created_at >= CURDATE() AND f.statut NOT IN ('annule','brouillon') AND ${SITE_COND}`),
   ]);
 
   // Finance queries are optional — table may not exist yet on fresh DBs
   let depenses_jour = 0;
   let rentrees_jour = 0;
   let solde_jour    = 0;
+  let depenses_jour_count = 0;
+  const jours: VentesJour[] = Array.from({ length: 7 }, (_, i) => ({
+    jour: new Date(Date.now() - (6 - i) * 864e5).toISOString().slice(0, 10), ventes: 0, rentrees: 0, depenses: 0,
+  }));
   try {
     const [[sj]] = await db.execute<mysql.RowDataPacket[]>(
       `SELECT COALESCE(SUM(
@@ -3272,8 +3277,22 @@ export async function getVentesStats(): Promise<{
     solde_jour    = Number((sj as mysql.RowDataPacket)?.solde   ?? 0);
     depenses_jour = Number((dj as mysql.RowDataPacket)?.montant ?? 0);
     rentrees_jour = Number((rj as mysql.RowDataPacket)?.montant ?? 0);
+
+    const [days] = await db.execute<mysql.RowDataPacket[]>(
+      `SELECT DATEDIFF(CURDATE(), date_entree) AS ago, type, SUM(montant) AS montant, COUNT(*) AS cnt
+       FROM finance_entries
+       WHERE date_entree >= CURDATE() - INTERVAL 6 DAY AND date_entree < CURDATE() + INTERVAL 1 DAY
+         AND type IN ('vente','rentree','depense')
+       GROUP BY ago, type`
+    );
+    const FIELDS = { vente: "ventes", rentree: "rentrees", depense: "depenses" } as const;
+    for (const d of days) {
+      jours[6 - Number(d.ago)][FIELDS[d.type as keyof typeof FIELDS]] = Number(d.montant);
+      if (d.type === "depense" && Number(d.ago) === 0) depenses_jour_count = Number(d.cnt);
+    }
   } catch { /* finance_entries table not yet created */ }
 
+  const panier = (pm as mysql.RowDataPacket[])[0]?.panier;
   const result: VentesStatsResult = {
     factures:               Number((f  as mysql.RowDataPacket[])[0]?.cnt     ?? 0),
     livraisons:             Number((l  as mysql.RowDataPacket[])[0]?.cnt     ?? 0),
@@ -3285,6 +3304,9 @@ export async function getVentesStats(): Promise<{
     depenses_jour,
     rentrees_jour,
     solde_jour,
+    depenses_jour_count,
+    panier_moyen_jour: panier == null ? null : Math.round(Number(panier)),
+    jours,
   };
   _ventesStatsCache = { data: result, expiresAt: Date.now() + 60_000 };
   return result;
