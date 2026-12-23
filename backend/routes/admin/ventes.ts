@@ -4,7 +4,7 @@ import { hasPageAccess } from "@/lib/admin-permissions";
 import { emitAdminEvent } from "../../lib/admin-events";
 import { sendBoutiqueVenteNotif } from "../../lib/whatsapp";
 import {
-  listFactures, createVenteWithStock, getVentesStats,
+  phoneKey, listFactures, createVenteWithStock, getVentesStats,
   updateFactureStatut, updateFacture, deleteFacture, getFactureById,
   listDevis, createDevis, listLivraisons,
   getFinanceStats, getStockBoutiqueStats,
@@ -62,6 +62,15 @@ router.post("/api/admin/ventes/factures", async (req, res) => {
     // Credit sales need a due date, so that they can be followed up in "Créances"
     const isCredit      = ["acompte", "non_paye"].includes(body.statut_paiement);
     const date_echeance = isCredit ? parseEcheance(body.date_echeance) : null;
+    if (phoneKey(String(body.client_tel ?? "")).length < 8) {
+      throw new CreanceError("Le numéro WhatsApp du client est obligatoire (8 chiffres minimum).");
+    }
+    if (body.statut_paiement === "acompte") {
+      const acompte = Number(body.montant_acompte);
+      if (!(acompte > 0 && acompte < Number(body.total))) {
+        throw new CreanceError("L'acompte doit être supérieur à 0 et inférieur au total.");
+      }
+    }
     await ensureCreancesSchema();
     const { id, reference } = await createVenteWithStock({ ...body, date_echeance, admin_id: session.id });
     emitAdminEvent("vente");

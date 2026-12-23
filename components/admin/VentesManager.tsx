@@ -77,6 +77,9 @@ const MODES_PAIEMENT = [
   { value: "virement_bancaire", label: "Virement bancaire",icon: Building2 },
 ];
 
+/** Sale confirmations and reminders need a full 8-digit number. */
+const hasFullPhone = (tel: string | null) => (tel ?? "").replace(/\D/g, "").length >= 8;
+
 const STATUTS_PAIEMENT = [
   { value: "paye_total", label: "Payé en totalité", color: "border-emerald-400 bg-emerald-50 text-emerald-700" },
   { value: "acompte",    label: "Acompte",          color: "border-amber-400 bg-amber-50 text-amber-700" },
@@ -202,6 +205,7 @@ export default function VentesManager({
   const [clientSuggestions, setClientSuggestions] = useState<{id:number;nom:string;telephone:string|null}[]>([]);
   const [showSuggestions,   setShowSuggestions]   = useState(false);
   const [isNewClient,       setIsNewClient]       = useState(false);
+  const [phoneMissing,      setPhoneMissing]      = useState(false); // saved client without a usable number
   const clientRef = useRef<HTMLDivElement>(null);
 
   /* ── Dette du client choisi ── */
@@ -210,7 +214,7 @@ export default function VentesManager({
   const clientTel = modal?.clientTel ?? "";
   useEffect(() => {
     setDette(null);
-    if (clientTel.replace(/\D/g, "").length < 8) return;
+    if (!hasFullPhone(clientTel)) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       fetch(`/api/admin/creances/client?tel=${encodeURIComponent(clientTel)}`, { signal: controller.signal })
@@ -236,6 +240,8 @@ export default function VentesManager({
   const totalVente  = Math.max(0, sousTotal - remise);
   const acompte     = modal ? Number(modal.montantAcompte) || 0 : 0;
   const resteAPayer = Math.max(0, totalVente - acompte);
+  const isCredit    = modal !== null && modal.statutPaiement !== "paye_total";
+  const resteCredit = modal?.statutPaiement === "acompte" ? resteAPayer : totalVente;
 
   function showFlash(msg: string) { setFlash(msg); setTimeout(() => setFlash(""), 3500); }
 
@@ -274,12 +280,14 @@ export default function VentesManager({
     setClientSuggestions([]);
     setShowSuggestions(false);
     setIsNewClient(false);
+    setPhoneMissing(false);
   }
 
   /* ── Client autocomplete handlers ── */
   async function handleClientNomChange(val: string) {
     setModal(m => m ? { ...m, clientNom: val, clientTel: "" } : m);
     setIsNewClient(false);
+    setPhoneMissing(false);
     if (val.trim().length < 2) {
       setClientSuggestions([]);
       setShowSuggestions(false);
@@ -297,6 +305,7 @@ export default function VentesManager({
 
   function selectClient(c: {id:number;nom:string;telephone:string|null}) {
     setModal(m => m ? { ...m, clientNom: c.nom, clientTel: c.telephone ?? "" } : m);
+    setPhoneMissing(!hasFullPhone(c.telephone));
     setClientSuggestions([]);
     setShowSuggestions(false);
     setIsNewClient(false);
@@ -406,7 +415,14 @@ export default function VentesManager({
       setModal(m => m ? { ...m, error: "Saisissez le montant de l'acompte." } : m);
       return;
     }
-    const isCredit = modal.statutPaiement !== "paye_total";
+    if (modal.statutPaiement === "acompte" && acompte >= totalVente) {
+      setModal(m => m ? { ...m, error: "L'acompte doit être inférieur au total. Sinon, choisissez « Payé en totalité »." } : m);
+      return;
+    }
+    if (!hasFullPhone(modal.clientTel)) {
+      setModal(m => m ? { ...m, error: "Le numéro WhatsApp du client est obligatoire (8 chiffres minimum)." } : m);
+      return;
+    }
     if (isCredit && !modal.dateEcheance) {
       setModal(m => m ? { ...m, error: "Choisissez une date d'échéance." } : m);
       return;
@@ -522,6 +538,29 @@ export default function VentesManager({
   /* ════════════════════════════════════
      RENDER
   ════════════════════════════════════ */
+  // Rendered in the right column on desktop, in the fixed footer on mobile
+  const saleActions = modal && (
+    <>
+      {modal.error && (
+        <div role="alert" className="flex items-center gap-2 px-3 py-2.5 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">
+          <AlertTriangle className="w-4 h-4 shrink-0" /> {modal.error}
+        </div>
+      )}
+      <div className="flex gap-2">
+        <button onClick={submitVente}
+          disabled={modal.saving || !modal.clientNom.trim() || items.length === 0}
+          className="flex-1 flex items-center justify-center gap-2 py-3 rounded-2xl bg-amber-500 text-white font-bold text-sm hover:bg-amber-600 disabled:opacity-50 transition-all">
+          {modal.saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+          Enregistrer
+        </button>
+        <button onClick={closeModal}
+          className="px-4 py-3 rounded-2xl border border-slate-200 text-slate-600 text-sm font-semibold hover:bg-slate-50 transition-colors">
+          Annuler
+        </button>
+      </div>
+    </>
+  );
+
   return (
     <div className="space-y-5">
 
@@ -810,12 +849,12 @@ export default function VentesManager({
           MODAL NOUVELLE VENTE
       ════════════════════════════════════ */}
       {modal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center md:p-4">
           <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={closeModal} />
-          <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-6xl flex flex-col" style={{ maxHeight: "92vh" }}>
+          <div className="relative bg-white md:rounded-2xl shadow-xl w-full max-w-6xl h-full md:h-auto md:max-h-[92vh] flex flex-col">
 
             {/* ── En-tête ── */}
-            <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-slate-100 shrink-0">
+            <div className="flex items-center justify-between px-4 md:px-6 py-3 md:pt-5 md:pb-4 border-b border-slate-100 shrink-0">
               <div className="flex items-center gap-3">
                 <div className="w-9 h-9 rounded-2xl bg-amber-50 flex items-center justify-center">
                   <ShoppingCart className="w-4.5 h-4.5 text-amber-700" />
@@ -830,11 +869,11 @@ export default function VentesManager({
               </button>
             </div>
 
-            {/* ── Corps 2 colonnes ── */}
-            <div className="flex-1 flex flex-col md:grid md:grid-cols-[3fr_2fr] min-h-0 overflow-hidden">
+            {/* ── Body: single scroll on mobile, 2 columns from md ── */}
+            <div className="flex-1 min-h-0 overflow-y-auto md:overflow-hidden md:grid md:grid-cols-[3fr_2fr]">
 
               {/* ── Colonne gauche : Articles ── */}
-              <div className="overflow-y-auto px-6 py-5 space-y-4 border-r border-slate-100">
+              <div className="md:overflow-y-auto px-4 md:px-6 py-5 space-y-4 border-b md:border-b-0 md:border-r border-slate-100">
 
                 <p className="text-xs font-bold text-slate-500 uppercase tracking-widest">Articles</p>
 
@@ -897,7 +936,7 @@ export default function VentesManager({
 
                 {/* Panier vide */}
                 {items.length === 0 && (
-                  <div className="flex flex-col items-center py-12 text-slate-300 gap-2">
+                  <div className="flex flex-col items-center py-6 md:py-12 text-slate-300 gap-2">
                     <ShoppingCart className="w-10 h-10" strokeWidth={1} />
                     <p className="text-sm font-semibold">Aucun article ajouté</p>
                   </div>
@@ -960,27 +999,28 @@ export default function VentesManager({
                               <p className="text-[10px] text-slate-400 font-mono">{item.reference}</p>
                             </div>
                             <button type="button" onClick={() => removeItem(item.item_key)}
-                              className="shrink-0 p-1 rounded-full bg-white border border-slate-200 shadow-sm text-slate-400 hover:bg-red-50 hover:text-red-500 hover:border-red-200 transition-colors">
-                              <X className="w-3 h-3" />
+                              aria-label="Retirer l'article"
+                              className="shrink-0 w-9 h-9 flex items-center justify-center rounded-full bg-white border border-slate-200 text-slate-500 hover:bg-red-50 hover:text-red-500 hover:border-red-200 transition-colors">
+                              <X className="w-4 h-4" />
                             </button>
                           </div>
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-1">
                               <button type="button" onClick={() => changeQty(item.item_key, -1)} disabled={item.qty <= 1}
-                                className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600 disabled:opacity-30 transition-colors">
+                                className="w-10 h-10 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600 disabled:opacity-30 transition-colors">
                                 <Minus className="w-3 h-3" />
                               </button>
                               <input type="number" min={1} max={item.stock_dispo} value={item.qty}
                                 onChange={e => setQtyDirect(item.item_key, e.target.value)}
                                 style={{ fontSize: '16px' }}
-                                className="w-12 text-center font-bold border border-slate-200 rounded-lg py-1 outline-none focus:border-amber-400" />
+                                className="w-14 h-10 text-center font-bold border border-slate-200 rounded-lg outline-none focus:border-amber-400" />
                               <button type="button" onClick={() => changeQty(item.item_key, +1)} disabled={item.qty >= item.stock_dispo}
-                                className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600 disabled:opacity-30 transition-colors">
+                                className="w-10 h-10 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600 disabled:opacity-30 transition-colors">
                                 <Plus className="w-3 h-3" />
                               </button>
                             </div>
-                            <div className="flex items-center gap-2 text-xs text-slate-500">
-                              <span>{formatPrice(item.prix_unitaire)} ×</span>
+                            <div className="flex flex-col items-end text-xs text-slate-500 whitespace-nowrap tabular-nums">
+                              <span>{formatPrice(item.prix_unitaire)} × {item.qty}</span>
                               <span className="font-bold text-amber-700 text-sm">{formatPrice(item.prix_unitaire * item.qty)}</span>
                             </div>
                           </div>
@@ -1031,7 +1071,7 @@ export default function VentesManager({
               </div>
 
               {/* ── Colonne droite : Client + Paiement ── */}
-              <div className="overflow-y-auto px-6 py-5 space-y-5 flex flex-col">
+              <div className="md:overflow-y-auto px-4 md:px-6 py-5 space-y-5 flex flex-col">
 
                 {/* Client */}
                 <div>
@@ -1048,7 +1088,7 @@ export default function VentesManager({
                         onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
                         onFocus={() => clientSuggestions.length > 0 && setShowSuggestions(true)}
                         placeholder="Ex : WADADA"
-                        autoFocus
+                        autoFocus={window.matchMedia("(min-width: 768px)").matches}
                         autoComplete="off"
                         style={{ fontSize: '16px' }}
                         className="w-full px-3 py-2.5 bg-white rounded-xl border border-slate-200 focus:outline-none focus:border-amber-400 transition-all"
@@ -1075,26 +1115,28 @@ export default function VentesManager({
                       {/* Badge client existant sélectionné */}
                       {!isNewClient && modal.clientNom && !showSuggestions && (
                         <p className="mt-1 text-xs text-emerald-600 flex items-center gap-1">
-                          <UserCheck className="w-3 h-3" /> Client enregistré
+                          <UserCheck className="w-3 h-3" /> Client enregistré{hasFullPhone(modal.clientTel) && `, WhatsApp : ${modal.clientTel}`}
                         </p>
                       )}
                     </div>
 
-                    {/* Téléphone — affiché seulement pour un nouveau client */}
-                    {isNewClient && modal.clientNom.trim().length >= 2 && (
+                    {/* Téléphone — nouveau client, ou client enregistré sans numéro complet */}
+                    {(isNewClient || phoneMissing) && modal.clientNom.trim().length >= 2 && (
                       <div>
                         <label className="block text-xs font-semibold text-slate-500 mb-1">
-                          Téléphone <span className="font-normal text-slate-400">(nouveau client)</span>
+                          Numéro WhatsApp * <span className="font-normal text-slate-400">({phoneMissing ? "numéro à compléter" : "nouveau client"})</span>
                         </label>
                         <input
-                          type="text"
+                          type="tel"
                           value={modal.clientTel}
                           onChange={e => setModal(m => m ? { ...m, clientTel: e.target.value } : m)}
                           placeholder="+228 90 00 00 00"
                           style={{ fontSize: '16px' }}
                           className="w-full px-3 py-2.5 bg-white rounded-xl border border-amber-300 focus:outline-none focus:border-amber-500 transition-all"
                         />
-                        <p className="mt-1 text-xs text-amber-600">Ce client sera enregistré automatiquement.</p>
+                        <p className="mt-1 text-xs text-amber-600">
+                          Ce numéro recevra les messages de vente et de relance. Le client sera enregistré automatiquement.
+                        </p>
                       </div>
                     )}
 
@@ -1181,42 +1223,65 @@ export default function VentesManager({
 
                 {/* Statut paiement */}
                 <div>
-                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Statut du paiement</label>
-                  <select
-                    value={modal.statutPaiement}
-                    onChange={e => setModal(m => m ? { ...m, statutPaiement: e.target.value } : m)}
-                    style={{ fontSize: '16px' }}
-                    className="w-full px-3 py-2.5 bg-white rounded-xl border border-slate-200 focus:outline-none focus:border-amber-400 transition-all font-semibold text-slate-700"
-                  >
+                  <p className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Statut du paiement</p>
+                  <div className="grid grid-cols-3 gap-2">
                     {STATUTS_PAIEMENT.map(s => (
-                      <option key={s.value} value={s.value}>{s.label}</option>
+                      <button
+                        key={s.value}
+                        type="button"
+                        aria-pressed={modal.statutPaiement === s.value}
+                        onClick={() => setModal(m => m ? { ...m, statutPaiement: s.value, error: "" } : m)}
+                        className={`min-h-11 px-2 rounded-xl border text-sm font-semibold leading-tight transition-colors ${
+                          modal.statutPaiement === s.value ? s.color : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                        }`}
+                      >
+                        {s.label}
+                      </button>
                     ))}
-                  </select>
+                  </div>
+                </div>
 
-                  {modal.statutPaiement === "acompte" && (
-                    <div className="mt-3 p-3 bg-amber-50 border border-amber-200 rounded-2xl space-y-2">
-                      <label className="block text-xs font-bold text-amber-700">Montant acompte (FCFA) *</label>
-                      <input type="number" min={0} max={totalVente} value={modal.montantAcompte}
-                        onChange={e => setModal(m => m ? { ...m, montantAcompte: e.target.value } : m)}
-                        placeholder="0"
-                        style={{ fontSize: '16px' }}
-                        className="w-full px-3 py-2 bg-white rounded-xl border-2 border-amber-300 focus:border-amber-500 outline-none font-bold" />
-                      {totalVente > 0 && acompte > 0 && (
-                        <div className="flex justify-between text-sm font-semibold text-amber-700">
-                          <span>Reste :</span>
-                          <span className="font-bold">{formatPrice(resteAPayer)}</span>
-                        </div>
-                      )}
-                    </div>
-                  )}
+                {/* Vente à crédit : acompte ou non payé */}
+                {isCredit && (
+                  <section aria-labelledby="vente-credit" className="p-4 bg-amber-50 border border-amber-200 rounded-2xl space-y-4">
+                    <h4 id="vente-credit" className="font-bold text-amber-800">Vente à crédit</h4>
 
-                  {modal.statutPaiement !== "paye_total" && (
-                    <div className="mt-3">
-                      <p className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Échéance du solde *</p>
+                    {modal.statutPaiement === "acompte" && (
+                      <label className="block">
+                        <span className="block text-sm font-semibold text-slate-700 mb-1">Montant de l&apos;acompte (FCFA) *</span>
+                        <input type="number" inputMode="numeric" min={1} max={totalVente} value={modal.montantAcompte}
+                          onChange={e => setModal(m => m ? { ...m, montantAcompte: e.target.value } : m)}
+                          placeholder="0"
+                          style={{ fontSize: '16px' }}
+                          className="w-full px-3 py-2.5 bg-white rounded-xl border border-amber-300 focus:border-amber-500 outline-none font-bold tabular-nums" />
+                      </label>
+                    )}
+
+                    <div>
+                      <p className="text-sm font-semibold text-slate-700 mb-1">Échéance du solde *</p>
                       <EcheancePicker value={modal.dateEcheance} onChange={date => setModal(m => m ? { ...m, dateEcheance: date } : m)} />
                     </div>
-                  )}
-                </div>
+
+                    <dl className="space-y-1.5 text-sm text-slate-700 tabular-nums">
+                      <div className="flex justify-between gap-3">
+                        <dt>Reste à payer</dt>
+                        <dd className="font-bold">{formatPrice(resteCredit)}</dd>
+                      </div>
+                      {dette && (
+                        <>
+                          <div className="flex justify-between gap-3">
+                            <dt>Dette actuelle</dt>
+                            <dd className="font-bold">{formatPrice(dette.montant)}</dd>
+                          </div>
+                          <div className="flex justify-between gap-3 pt-1.5 border-t border-amber-200 text-red-700 font-bold">
+                            <dt>Dette après cette vente</dt>
+                            <dd>{formatPrice(dette.montant + resteCredit)}</dd>
+                          </div>
+                        </>
+                      )}
+                    </dl>
+                  </section>
+                )}
 
                 {/* Note */}
                 <div>
@@ -1228,27 +1293,17 @@ export default function VentesManager({
                     className="w-full px-3 py-2.5 bg-white rounded-xl border border-slate-200 focus:outline-none focus:border-amber-400 transition-all resize-none" />
                 </div>
 
-                {/* Erreur */}
-                {modal.error && (
-                  <div className="flex items-center gap-2 px-3 py-2.5 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">
-                    <AlertTriangle className="w-4 h-4 shrink-0" /> {modal.error}
-                  </div>
-                )}
-
-                {/* Boutons */}
-                <div className="mt-auto pt-2 flex gap-2">
-                  <button onClick={submitVente}
-                    disabled={modal.saving || !modal.clientNom.trim() || items.length === 0}
-                    className="flex-1 flex items-center justify-center gap-2 py-3 rounded-2xl bg-amber-500 text-white font-bold text-sm hover:bg-amber-600 disabled:opacity-50 transition-all">
-                    {modal.saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                    Enregistrer
-                  </button>
-                  <button onClick={closeModal}
-                    className="px-4 py-3 rounded-2xl border border-slate-200 text-slate-600 text-sm font-semibold hover:bg-slate-50 transition-colors">
-                    Annuler
-                  </button>
-                </div>
+                <div className="hidden md:block mt-auto space-y-3">{saleActions}</div>
               </div>
+            </div>
+
+            {/* ── Mobile footer: total and actions always visible ── */}
+            <div className="md:hidden shrink-0 border-t border-slate-200 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-3">
+              <p className="flex items-center justify-between text-sm text-slate-600">
+                <span>Total</span>
+                <span className="text-lg font-bold text-slate-900 tabular-nums">{formatPrice(totalVente)}</span>
+              </p>
+              {saleActions}
             </div>
           </div>
         </div>
@@ -1261,7 +1316,7 @@ export default function VentesManager({
       {editState && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setEditState(null)} />
-          <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-md">
+          <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-slate-100">
               <div>
                 <h3 className="font-bold text-slate-900 text-lg">Modifier la vente</h3>

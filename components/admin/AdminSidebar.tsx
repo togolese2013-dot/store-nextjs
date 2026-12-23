@@ -158,7 +158,8 @@ const ROUTE_TO_MODULE: [string, string][] = [
 
 function getActiveModule(pathname: string): string | null {
   for (const [prefix, key] of ROUTE_TO_MODULE) {
-    if (pathname.startsWith(prefix)) return key;
+    // Whole path segments only: "/admin/stock" must not match "/admin/stock-boutique"
+    if (pathname === prefix || pathname.startsWith(`${prefix}/`)) return key;
   }
   return null;
 }

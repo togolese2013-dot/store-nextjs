@@ -6961,6 +6961,15 @@ router6.post("/api/admin/ventes/factures", async (req, res) => {
     }
     const isCredit = ["acompte", "non_paye"].includes(body.statut_paiement);
     const date_echeance = isCredit ? parseEcheance(body.date_echeance) : null;
+    if (phoneKey(String(body.client_tel ?? "")).length < 8) {
+      throw new CreanceError("Le num\xE9ro WhatsApp du client est obligatoire (8 chiffres minimum).");
+    }
+    if (body.statut_paiement === "acompte") {
+      const acompte = Number(body.montant_acompte);
+      if (!(acompte > 0 && acompte < Number(body.total))) {
+        throw new CreanceError("L'acompte doit \xEAtre sup\xE9rieur \xE0 0 et inf\xE9rieur au total.");
+      }
+    }
     await ensureCreancesSchema();
     const { id, reference } = await createVenteWithStock({ ...body, date_echeance, admin_id: session.id });
     emitAdminEvent("vente");
