@@ -108,7 +108,7 @@ const MODULES: Record<ModuleKey, { label: string; icon: React.ElementType; group
         { label: "Analytics site", href: "/admin/analytics", icon: Activity },
         { label: "Rapports", href: "/admin/rapports", icon: FileText },
         { label: "Tendances des ventes", href: "/admin/tendances", icon: BarChart2 },
-        { label: "Assistant", href: "/admin/assistant", icon: Sparkles },
+        { label: "Assistant IA", href: "/admin/assistant", icon: Sparkles },
       ] },
       { label: "Site", items: [
         { label: "Hero & Bannières", href: "/admin/settings/hero", icon: Image },

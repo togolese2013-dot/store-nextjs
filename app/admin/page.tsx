@@ -4,7 +4,7 @@ import type { AdminPermissions } from "@/lib/admin-permissions";
 import { ADMIN_MODULES, getAccessibleModules, type ModuleKey } from "@/lib/admin-permissions";
 import { canOpenPage } from "@/lib/admin-access";
 import Link from "next/link";
-import { Package, ShoppingBag, Settings, Users, ArrowRight, BarChart2 } from "lucide-react";
+import { Package, ShoppingBag, Settings, Users, ArrowRight, BarChart2, Sparkles } from "lucide-react";
 import AdminUserChip from "@/components/admin/AdminUserChip";
 
 export const metadata = { title: "Accueil Admin" };
@@ -62,6 +62,18 @@ const ALL_MODULES = [
   },
 ];
 
+// Not a module: a page of its own, shown to whoever may open it
+const ASSISTANT = {
+  key:   "assistant",
+  label: "Assistant IA",
+  sub:   "RÉSUMÉ & CONSEILS",
+  desc:  "Résumé du jour, prévisions de stock, anomalies, ventes à encaisser",
+  href:  "/admin/assistant",
+  icon:  Sparkles,
+  grad:  "from-slate-900 to-slate-800",
+  dot:   "bg-slate-400",
+};
+
 export default async function AdminHomePage() {
   const session = await getAdminSession();
 
@@ -108,6 +120,7 @@ export default async function AdminHomePage() {
       Array.isArray(allowed) && allowed.includes(id) && canOpenPage(account, `/admin/${id}`));
     return first ? { ...m, href: `/admin/${first.id}` } : m;
   });
+  if (session && canOpenPage(account, ASSISTANT.href)) MODULES.push(ASSISTANT);
 
   return (
     <div className="fixed inset-0 bg-slate-50 overflow-y-auto flex flex-col">
