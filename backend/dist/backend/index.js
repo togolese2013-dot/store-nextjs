@@ -739,7 +739,6 @@ __export(admin_db_exports, {
   ensureTombolaTable: () => ensureTombolaTable,
   ensureUtilisateursCols: () => ensureUtilisateursCols,
   fixPendingMmOrders: () => fixPendingMmOrders,
-  fixSiteOrderFinanceEntries: () => fixSiteOrderFinanceEntries,
   getAchatById: () => getAchatById,
   getAchatStats: () => getAchatStats,
   getAdminByEmail: () => getAdminByEmail,
@@ -4594,26 +4593,6 @@ async function ensureIndexes() {
     }
   }
 }
-async function fixSiteOrderFinanceEntries() {
-  return runOnce("fix_site_order_finance_delivery", async () => {
-    try {
-      const [result] = await db.execute(
-        `UPDATE finance_entries fe
-         JOIN orders o ON fe.description LIKE CONCAT('%', o.reference COLLATE utf8mb4_unicode_ci, '%')
-         SET fe.montant = fe.montant - o.delivery_fee
-         WHERE fe.description LIKE 'Commande site livr\xE9e%' COLLATE utf8mb4_unicode_ci
-           AND o.delivery_fee > 0
-           AND fe.montant > o.delivery_fee`
-      );
-      if (result.affectedRows > 0) {
-        console.log("[migration] fixed delivery_fee in " + result.affectedRows + " finance_entries");
-        invalidateVentesStats();
-      }
-    } catch (e) {
-      console.error("[migration] fixSiteOrderFinanceEntries failed:", e);
-    }
-  });
-}
 function mapTombolaRow(r) {
   return {
     id: Number(r.id),
@@ -6851,25 +6830,6 @@ async function recoverMixByYasEntries() {
     console.log(`[finance] recoverMixByYas: ${rows.length} entr\xE9e(s) trouv\xE9e(s) et r\xE9cup\xE9r\xE9e(s).`);
   } catch (err) {
     console.error("[finance/recoverMixByYas]", err);
-  }
-}
-async function recoverCouponFinanceEntries() {
-  try {
-    const [rows] = await db.execute(`
-      SELECT o.id, o.reference, o.total, o.coupon_remise, o.finance_entry_id,
-             fe.montant AS entry_montant
-      FROM orders o
-      JOIN finance_entries fe ON fe.id = o.finance_entry_id
-      WHERE o.coupon_remise > 0
-        AND ABS(fe.montant - (o.total - o.coupon_remise)) > 0.01
-    `);
-    for (const row of rows) {
-      const correct = Number(row.total) - Number(row.coupon_remise);
-      await db.execute("UPDATE finance_entries SET montant = ? WHERE id = ?", [correct, row.finance_entry_id]);
-    }
-    console.log(`[finance] recoverCoupon: ${rows.length} entr\xE9e(s) corrig\xE9e(s).`);
-  } catch (err) {
-    console.error("[finance/recoverCoupon]", err);
   }
 }
 router8.delete("/api/admin/finance", async (req, res) => {
@@ -12591,12 +12551,6 @@ app.listen(PORT, async () => {
     console.error("[backend] ensureIndexes failed:", e);
   }
   try {
-    await fixSiteOrderFinanceEntries();
-    console.log("[backend] site order finance entries OK");
-  } catch (e) {
-    console.error("[backend] fixSiteOrderFinanceEntries failed:", e);
-  }
-  try {
     await ensureWaMessagesTable();
     console.log("[backend] wa_messages table OK");
   } catch (e) {
@@ -12615,7 +12569,6 @@ app.listen(PORT, async () => {
     console.error("[backend] ensureEntrepotsTable failed:", e);
   }
   recoverMixByYasEntries();
-  recoverCouponFinanceEntries();
   startReviewNotifier();
   fixPendingMmOrders();
 });

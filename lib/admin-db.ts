@@ -4459,28 +4459,6 @@ export async function ensureIndexes(): Promise<void> {
   }
 }
 
-// ─── Correct delivery-fee in existing site order finance entries ──────────────
-export async function fixSiteOrderFinanceEntries(): Promise<void> {
-  return runOnce("fix_site_order_finance_delivery", async () => {
-    try {
-      const [result] = await db.execute<mysql.ResultSetHeader>(
-        `UPDATE finance_entries fe
-         JOIN orders o ON fe.description LIKE CONCAT('%', o.reference COLLATE utf8mb4_unicode_ci, '%')
-         SET fe.montant = fe.montant - o.delivery_fee
-         WHERE fe.description LIKE 'Commande site livrée%' COLLATE utf8mb4_unicode_ci
-           AND o.delivery_fee > 0
-           AND fe.montant > o.delivery_fee`
-      );
-      if (result.affectedRows > 0) {
-        console.log("[migration] fixed delivery_fee in " + result.affectedRows + " finance_entries");
-        invalidateVentesStats();
-      }
-    } catch (e) {
-      console.error("[migration] fixSiteOrderFinanceEntries failed:", e);
-    }
-  });
-}
-
 // ─── TOMBOLA ──────────────────────────────────────────────────────────────────
 
 export interface TombolaSession {
