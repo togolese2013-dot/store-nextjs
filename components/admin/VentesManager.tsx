@@ -659,7 +659,7 @@ export default function VentesManager({
         searchValue={filters.q}
         onSearchChange={q => applyFilters({ ...filters, q })}
         onSearch={e => { e.preventDefault(); applyFilters(filters); }}
-        searchPlaceholder="Nom, référence, téléphone"
+        searchPlaceholder="Nom, réf., tél."
         onRefresh={() => fetchTab(filters, offset)}
         refreshLoading={loading}
         ctaLabel="Nouvelle vente"

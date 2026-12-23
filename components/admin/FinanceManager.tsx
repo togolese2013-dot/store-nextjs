@@ -112,7 +112,8 @@ function EntryModal({ initialType, entry, onClose, onSaved }: EntryModalProps) {
         mode_paiement: modePaiement,
         description:   description || null,
         montant:       Number(montant),
-        date_entree:   new Date().toISOString().slice(0, 10),
+        // A correction keeps the original day, otherwise the totals of both days would change
+        ...(isEdit ? {} : { date_entree: new Date().toISOString().slice(0, 10) }),
       };
       const res = isEdit
         ? await fetch(`/api/admin/finance/${entry!.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
