@@ -83,6 +83,7 @@ const PAGE_RULES: Record<string, PageRule> = {
   "analytics":             { title: "Analytics site",        rule: ["admin:analytics"] },
   "rapports":              { title: "Rapports",              rule: ["admin:rapports"] },
   "tendances":             { title: "Tendances ventes",      rule: ["admin:tendances"] },
+  "assistant":             { title: "Assistant",             rule: "admins" },
   "settings":              { title: "Réglages",              rule: "admins" },
   "users":                 { title: "Utilisateurs",          rule: "super_admin" },
 };

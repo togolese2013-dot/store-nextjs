@@ -63,6 +63,7 @@ import adminEntrepotsRoutes, { ensureEntrepotsTable } from "./routes/admin/entre
 import adminTombolaRoutes from "./routes/admin/tombola";
 import adminBackupRoutes   from "./routes/admin/backup";
 import { startReviewNotifier } from "./lib/review-notifier";
+import { startDailySummary } from "./lib/daily-summary";
 
 const app  = express();
 const PORT = Number(process.env.PORT) || 4000;
@@ -307,6 +308,7 @@ try {
     console.error("[backend] ensureCloturesSchema failed:", e);
   }
   startReviewNotifier();
+  startDailySummary().catch(e => console.error("[daily-summary] startup error:", e));
   // Fix old MM orders where payment was confirmed but order status stayed pending
   fixPendingMmOrders();
 

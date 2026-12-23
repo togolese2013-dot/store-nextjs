@@ -7,7 +7,7 @@ import {
   DollarSign, FilePlus, FileText, FolderOpen, Gift, Globe, HandCoins, Image,
   LayoutGrid, Link2, LogOut, Mail, MapPin, Megaphone, MessageCircle, MoreVertical,
   Package, PackageSearch, Palette, PieChart, Settings, Share2, ShieldCheck, ShoppingCart,
-  Star, Store, Tag, Ticket, TrendingUp, Truck, UserCheck, Users,
+  Sparkles, Star, Store, Tag, Ticket, TrendingUp, Truck, UserCheck, Users,
   Warehouse, X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -108,6 +108,7 @@ const MODULES: Record<ModuleKey, { label: string; icon: React.ElementType; group
         { label: "Analytics site", href: "/admin/analytics", icon: Activity },
         { label: "Rapports", href: "/admin/rapports", icon: FileText },
         { label: "Tendances des ventes", href: "/admin/tendances", icon: BarChart2 },
+        { label: "Assistant", href: "/admin/assistant", icon: Sparkles },
       ] },
       { label: "Site", items: [
         { label: "Hero & Bannières", href: "/admin/settings/hero", icon: Image },
@@ -159,6 +160,7 @@ const ROUTE_TO_MODULE: [string, ModuleKey][] = [
   ["/admin/rapports",              "admin"],
   ["/admin/tendances",             "admin"],
   ["/admin/analytics",             "admin"],
+  ["/admin/assistant",             "admin"],
   ["/admin/social",                "crm"],
   ["/admin/crm",                   "crm"],
   ["/admin/serena",                "crm"],
