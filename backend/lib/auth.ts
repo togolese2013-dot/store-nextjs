@@ -62,7 +62,19 @@ export async function verifyToken(token: string): Promise<AdminPayload | null> {
   }
 }
 
-export async function getSession(req: Request): Promise<AdminPayload | null> {
+const sessions = new WeakMap<Request, Promise<AdminPayload | null>>();
+
+/** Signed-in account, resolved once per request (the access table and the route both ask). */
+export function getSession(req: Request): Promise<AdminPayload | null> {
+  let session = sessions.get(req);
+  if (!session) {
+    session = readSession(req);
+    sessions.set(req, session);
+  }
+  return session;
+}
+
+async function readSession(req: Request): Promise<AdminPayload | null> {
   const token = req.cookies?.[COOKIE_NAME];
   if (!token) return null;
   const payload = await verifyToken(token);

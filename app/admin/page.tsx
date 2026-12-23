@@ -1,7 +1,8 @@
 import { getAdminSession } from "@/lib/auth";
 import { getAdminById, getUtilisateurById } from "@/lib/admin-db";
 import type { AdminPermissions } from "@/lib/admin-permissions";
-import { getAccessibleModules } from "@/lib/admin-permissions";
+import { ADMIN_MODULES, getAccessibleModules, type ModuleKey } from "@/lib/admin-permissions";
+import { canOpenPage } from "@/lib/admin-access";
 import Link from "next/link";
 import { Package, ShoppingBag, Settings, Users, ArrowRight, BarChart2 } from "lucide-react";
 import AdminUserChip from "@/components/admin/AdminUserChip";
@@ -98,7 +99,15 @@ export default async function AdminHomePage() {
     ? new Set(getAccessibleModules(role, permissions))
     : new Set<string>();
 
-  const MODULES = ALL_MODULES.filter(m => accessible.has(m.key));
+  // A card opens its usual page, or the first one of the module this account may open
+  const account = { role, permissions };
+  const MODULES = ALL_MODULES.filter(m => accessible.has(m.key)).map(m => {
+    if (canOpenPage(account, m.href)) return m;
+    const allowed = permissions?.[m.key as ModuleKey];
+    const first   = ADMIN_MODULES[m.key as ModuleKey].pages.find(({ id }) =>
+      Array.isArray(allowed) && allowed.includes(id) && canOpenPage(account, `/admin/${id}`));
+    return first ? { ...m, href: `/admin/${first.id}` } : m;
+  });
 
   return (
     <div className="fixed inset-0 bg-slate-50 overflow-y-auto flex flex-col">

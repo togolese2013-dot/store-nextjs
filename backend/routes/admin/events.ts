@@ -25,9 +25,13 @@ router.get("/api/admin/sse", async (req, res) => {
 
   // Incoming WhatsApp messages carry the customer's text
   const canReadMessages = sessionCan(session, "boutique", "whatsapp");
+  // New orders carry the customer's name and the amount
+  const canReadOrders = sessionCan(session, "store", "orders");
 
   const handler = (event: Record<string, unknown>) => {
     if (event.type === "message" && !canReadMessages) return;
+    // Screens still need to know that something changed, without the details
+    if (event.type === "commande" && !canReadOrders) event = { type: "refresh" };
     try { res.write(`data: ${JSON.stringify(event)}\n\n`); } catch { /* client gone */ }
   };
 

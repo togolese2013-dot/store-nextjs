@@ -1,5 +1,5 @@
 import express from "express";
-import { getSession } from "../../lib/auth";
+import { getSession, sessionCan } from "../../lib/auth";
 import { emitAdminEvent } from "../../lib/admin-events";
 import { sendWaDeliveryConfirmation } from "../../lib/whatsapp";
 import { db } from "@/lib/db";
@@ -95,6 +95,12 @@ router.patch("/api/admin/orders/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé." });
   const id = Number(req.params.id);
+
+  // From the sales screen, people without the orders right may only confirm a delivery
+  const onlyDelivers = req.body.status === "delivered" && req.body.field === undefined;
+  if (!sessionCan(session, "store", "orders") && !(onlyDelivers && sessionCan(session, "boutique", "add_paiement"))) {
+    return res.status(403).json({ error: "Accès refusé." });
+  }
 
   /* ── Status change ── */
   if (req.body.status !== undefined && req.body.field !== "update") {

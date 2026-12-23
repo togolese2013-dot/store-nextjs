@@ -32,6 +32,8 @@ interface Props {
   canCreate?:        boolean;
   canEdit?:          boolean;
   canDelete?:        boolean;
+  /** Confirming a delivery also records the payment */
+  canDeliver?:       boolean;
 }
 
 interface VenteItem {
@@ -157,7 +159,7 @@ const emptyModal = (): NewVenteModal => ({
 export default function VentesManager({
   initialFactures, initialLivraisons,
   initialStats, totalFactures, totalLivraisons,
-  canCreate = true, canEdit = true, canDelete = true,
+  canCreate = true, canEdit = true, canDelete = true, canDeliver = true,
 }: Props) {
 
   /* ── State principal ── */
@@ -665,6 +667,7 @@ export default function VentesManager({
             ventes={factures}
             canEdit={canEdit}
             canDelete={canDelete}
+            canDeliver={canDeliver}
             onView={handleView}
             onEdit={handleEdit}
             onPrint={handlePrint}

@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { jwtVerify } from "jose";
+import { canOpenPage, DENIED_PATH } from "@/lib/admin-access";
+import type { AdminPermissions } from "@/lib/admin-permissions";
 
 // Absence of JWT_SECRET must deny access, never silently use a known fallback
 const _jwtSecretRaw = process.env.JWT_SECRET;
@@ -109,10 +111,25 @@ export async function middleware(request: NextRequest) {
 
     if (!token) return redirectToLogin();
 
+    let account: { role: string; permissions: AdminPermissions | null };
     try {
-      await jwtVerify(token, SECRET);
+      const { payload } = await jwtVerify(token, SECRET);
+      account = { role: String(payload.role ?? ""), permissions: (payload.permissions ?? null) as AdminPermissions | null };
     } catch {
       return redirectToLogin(true);
+    }
+
+    // Many admin pages read the database themselves, so the rights are checked before they run
+    if (isAdminRoute && pathname !== DENIED_PATH && !canOpenPage(account, pathname)) {
+      const url = request.nextUrl.clone();
+      url.pathname = DENIED_PATH;
+      url.search = "";
+      url.searchParams.set("page", pathname);
+      const deniedHeaders = new Headers(request.headers);
+      deniedHeaders.set("x-nonce", nonce);
+      const res = NextResponse.rewrite(url, { request: { headers: deniedHeaders } });
+      res.headers.set("Content-Security-Policy", buildCsp(nonce));
+      return res;
     }
   }
 
@@ -129,5 +146,7 @@ export const config = {
   // Run on all routes except static assets and Next.js internals
   matcher: [
     "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|woff2?)$).*)",
+    // The exclusion above goes by file extension: "/admin/orders/5.png" must still be checked
+    "/admin/:path*",
   ],
 };

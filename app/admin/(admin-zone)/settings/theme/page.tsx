@@ -1,4 +1,4 @@
-import { getSettings } from "@/lib/admin-db";
+import { getClientSettings } from "@/lib/admin-db";
 import ThemeSettingsForm from "@/components/admin/ThemeSettingsForm";
 import AdminZonePage from "@/components/admin/AdminZonePage";
 import { Palette } from "lucide-react";
@@ -6,7 +6,7 @@ import { Palette } from "lucide-react";
 export const metadata = { title: "Apparence" };
 
 export default async function ThemeSettingsPage() {
-  const settings = await getSettings();
+  const settings = await getClientSettings();
   return (
     <AdminZonePage
       title="Apparence"

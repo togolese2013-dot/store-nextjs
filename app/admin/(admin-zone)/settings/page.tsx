@@ -1,4 +1,4 @@
-import { getSettings } from "@/lib/admin-db";
+import { getClientSettings } from "@/lib/admin-db";
 import GeneralSettingsForm from "@/components/admin/GeneralSettingsForm";
 import AdminZonePage from "@/components/admin/AdminZonePage";
 import BackupManager from "@/components/admin/BackupManager";
@@ -7,7 +7,7 @@ import { Settings } from "lucide-react";
 export const metadata = { title: "Réglages généraux" };
 
 export default async function SettingsPage() {
-  const settings = await getSettings();
+  const settings = await getClientSettings();
   return (
     <AdminZonePage
       title="Réglages généraux"

@@ -1,4 +1,4 @@
-import { getSettings } from "@/lib/admin-db";
+import { getClientSettings } from "@/lib/admin-db";
 import HeroSettingsForm from "@/components/admin/HeroSettingsForm";
 import AdminZonePage from "@/components/admin/AdminZonePage";
 import { Megaphone } from "lucide-react";
@@ -6,7 +6,7 @@ import { Megaphone } from "lucide-react";
 export const metadata = { title: "Hero & Bannière" };
 
 export default async function HeroSettingsPage() {
-  const settings = await getSettings();
+  const settings = await getClientSettings();
   return (
     <AdminZonePage
       title="Hero & Bannière"

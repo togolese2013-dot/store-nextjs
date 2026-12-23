@@ -1,11 +1,11 @@
-import { getSettings } from "@/lib/admin-db";
+import { getClientSettings } from "@/lib/admin-db";
 import PaymentMethodsManager from "@/components/admin/PaymentMethodsManager";
 import { CreditCard } from "lucide-react";
 
 export const metadata = { title: "Moyens de paiement" };
 
 export default async function PaymentSettingsPage() {
-  const settings = await getSettings();
+  const settings = await getClientSettings();
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">

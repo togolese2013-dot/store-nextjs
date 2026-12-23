@@ -1008,6 +1008,15 @@ export async function getSettings(): Promise<Record<string, string>> {
   return loadSettings();
 }
 
+/** Settings that must never reach a browser, not even an administrator's. */
+const SECRET_SETTINGS = ["wa_access_token", "wa_webhook_verify_token"];
+
+/** Same as getSettings, without the secrets: use it for anything sent to the client. */
+export async function getClientSettings(): Promise<Record<string, string>> {
+  const all = await loadSettings();
+  return Object.fromEntries(Object.entries(all).filter(([key]) => !SECRET_SETTINGS.includes(key)));
+}
+
 export async function getSetting(key: string): Promise<string> {
   const all = await loadSettings();
   // Key already cached — return immediately

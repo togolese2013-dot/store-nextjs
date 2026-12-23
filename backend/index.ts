@@ -11,6 +11,7 @@ import cookieParser from "cookie-parser";
 import helmet from "helmet";
 import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 
+import adminPolicy from "./lib/admin-policy";
 import adminAuthRoutes      from "./routes/admin/auth";
 import adminProductsRoutes  from "./routes/admin/products";
 import adminVariantsRoutes  from "./routes/admin/variants";
@@ -167,6 +168,7 @@ app.use(express.urlencoded({ extended: true, limit: "15mb" }));
 app.use(cookieParser());
 
 // ── Routes ──────────────────────────────────────────────────────────────────
+app.use(adminPolicy); // who may call which /api/admin route
 app.use(adminAuthRoutes);
 app.use(adminProductsRoutes);
 app.use(adminVariantsRoutes);

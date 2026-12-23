@@ -6,10 +6,17 @@ import { Loader2, Save, ExternalLink, Copy, Check } from "lucide-react";
 const inputCls = "w-full px-4 py-2.5 text-sm bg-white rounded-2xl border border-slate-200 focus:border-emerald-500 outline-none transition-all font-sans font-mono";
 const labelCls = "block text-xs font-bold text-slate-600 mb-1.5";
 
-export default function WhatsAppAPISettingsForm({ settings }: { settings: Record<string, string> }) {
+interface Props {
+  settings:    Record<string, string>;
+  verifyToken: string;
+  /** An access token is stored; its value stays on the server */
+  hasToken:    boolean;
+}
+
+export default function WhatsAppAPISettingsForm({ settings, verifyToken, hasToken }: Props) {
   const [phoneId,   setPhoneId]   = useState(settings.wa_phone_number_id      ?? "");
-  const [token,     setToken]     = useState(settings.wa_access_token         ?? "");
-  const [verifyTok, setVerifyTok] = useState(settings.wa_webhook_verify_token ?? "");
+  const [token,     setToken]     = useState("");
+  const [verifyTok, setVerifyTok] = useState(verifyToken);
   const [bizId,     setBizId]     = useState(settings.wa_business_account_id  ?? "");
 
   // Notifications automatiques commandes store
@@ -34,6 +41,7 @@ export default function WhatsAppAPISettingsForm({ settings }: { settings: Record
   const [deliveryEnabled,  setDeliveryEnabled]  = useState(settings.wa_delivery_template_enabled === "1");
   const [deliveryTemplate, setDeliveryTemplate] = useState(settings.wa_delivery_template ?? "");
 
+  const [tokenSaved, setTokenSaved] = useState(hasToken);
   const [loading, setLoading] = useState(false);
   const [msg,     setMsg]     = useState("");
   const [copied,  setCopied]  = useState(false);
@@ -49,7 +57,7 @@ export default function WhatsAppAPISettingsForm({ settings }: { settings: Record
       headers: { "Content-Type": "application/json" },
       body:    JSON.stringify({
         wa_phone_number_id:      phoneId,
-        wa_access_token:         token,
+        ...(token.trim() ? { wa_access_token: token.trim() } : {}),
         wa_webhook_verify_token: verifyTok,
         wa_business_account_id:  bizId,
         wa_order_client_enabled:  clientEnabled  ? "1" : "0",
@@ -69,6 +77,7 @@ export default function WhatsAppAPISettingsForm({ settings }: { settings: Record
       }),
     });
     setLoading(false);
+    if (res.ok && token.trim()) { setTokenSaved(true); setToken(""); }
     setMsg(res.ok ? "Configuration sauvegardée ✓" : "Erreur lors de la sauvegarde");
   }
 
@@ -131,9 +140,15 @@ export default function WhatsAppAPISettingsForm({ settings }: { settings: Record
             placeholder="123456789012345" className={inputCls} />
         </div>
         <div>
-          <label className={labelCls}>Access Token (Bearer)</label>
-          <input type="password" value={token} onChange={e => setToken(e.target.value)}
-            placeholder="EAAxxxxx…" className={inputCls} />
+          <label htmlFor="wa-token" className={labelCls}>Access Token (Bearer)</label>
+          <input id="wa-token" type="password" autoComplete="new-password" value={token} onChange={e => setToken(e.target.value)}
+            placeholder={tokenSaved ? "Collez une nouvelle clé pour la remplacer" : "EAAxxxxx…"}
+            aria-describedby="wa-token-help" className={inputCls} />
+          <p id="wa-token-help" className="mt-1.5 text-xs text-slate-500">
+            {tokenSaved
+              ? "Une clé est enregistrée. Elle n'est plus jamais affichée ; laissez vide pour la garder."
+              : "Aucune clé enregistrée."}
+          </p>
         </div>
         <div>
           <label className={labelCls}>Business Account ID (WABA ID)</label>

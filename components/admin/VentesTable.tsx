@@ -10,6 +10,7 @@ interface Props {
   ventes:      Facture[];
   canEdit:     boolean;
   canDelete:   boolean;
+  canDeliver:  boolean;
   onView:      (f: Facture) => void;
   onEdit:      (f: Facture) => void;
   onPrint:     (f: Facture) => void;
@@ -70,7 +71,7 @@ const ICON_BUTTON = "w-9 h-9 inline-flex items-center justify-center rounded-[10
 const HEADERS = ["Date", "Référence", "Client", "Montant", "Statut", "Paiement", "Vendeur", "Actions"];
 const MENU_WIDTH = 264;
 
-export default function VentesTable({ ventes, canEdit, canDelete, onView, onEdit, onPrint, onDelete, onDelivered }: Props) {
+export default function VentesTable({ ventes, canEdit, canDelete, canDeliver, onView, onEdit, onPrint, onDelete, onDelivered }: Props) {
   // Fixed position: the table scrolls sideways and would cut a menu placed inside it
   // On phones ("sheet") it slides over the bottom of the screen instead.
   const [menu, setMenu] = useState<{ vente: Facture; left: number; top?: number; bottom?: number; sheet: boolean } | null>(null);
@@ -81,9 +82,9 @@ export default function VentesTable({ ventes, canEdit, canDelete, onView, onEdit
     { label: "Voir le détail", icon: Eye, run: () => onView(f), show: true },
     { label: "Modifier", icon: Pencil, run: () => onEdit(f), show: canEdit && f.statut !== "annule" },
     { label: "Valider la livraison", icon: Truck, run: () => onDelivered(f.order_id!),
-      show: f.source === "site_order" && !!f.order_id && f.order_status !== "delivered" && f.order_status !== "cancelled" },
+      show: canDeliver && f.source === "site_order" && !!f.order_id && f.order_status !== "delivered" && f.order_status !== "cancelled" },
     { label: "Supprimer", icon: Trash2, run: () => onDelete(f), show: canDelete && f.source !== "site_order", danger: true },
-  ].filter(a => a.show), [canEdit, canDelete, onView, onEdit, onDelete, onDelivered]);
+  ].filter(a => a.show), [canEdit, canDelete, canDeliver, onView, onEdit, onDelete, onDelivered]);
 
   function toggleMenu(e: React.MouseEvent<HTMLButtonElement>, vente: Facture) {
     if (menu?.vente.id === vente.id) { setMenu(null); return; }

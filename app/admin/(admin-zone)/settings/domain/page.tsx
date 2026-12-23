@@ -1,4 +1,4 @@
-import { getSettings } from "@/lib/admin-db";
+import { getClientSettings } from "@/lib/admin-db";
 import DomainSettingsForm from "@/components/admin/DomainSettingsForm";
 import AdminZonePage from "@/components/admin/AdminZonePage";
 import { Globe } from "lucide-react";
@@ -6,7 +6,7 @@ import { Globe } from "lucide-react";
 export const metadata = { title: "Domaine & URL" };
 
 export default async function DomainSettingsPage() {
-  const settings = await getSettings();
+  const settings = await getClientSettings();
   return (
     <AdminZonePage
       title="Domaine & URL"

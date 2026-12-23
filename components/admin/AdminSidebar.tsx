@@ -13,6 +13,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AdminPermissions, ModuleKey } from "@/lib/admin-permissions";
 import { hasPageAccess } from "@/lib/admin-permissions";
+import { canOpenPage } from "@/lib/admin-access";
 
 type NavItem = { label: string; href: string; icon: React.ElementType };
 
@@ -215,7 +216,8 @@ function SidebarContent({ nom, role, poste, permissions, waUnread, onClose }: Co
     label:  MODULES[key].label,
     icon:   MODULES[key].icon,
     groups: MODULES[key].groups
-      .map(g => ({ ...g, items: g.items.filter(i => hasPageAccess(role, permissions, key, hrefToPageId(i.href))) }))
+      .map(g => ({ ...g, items: g.items.filter(i =>
+        hasPageAccess(role, permissions, key, hrefToPageId(i.href)) && canOpenPage({ role, permissions }, i.href)) }))
       .filter(g => g.items.length > 0),
   })).filter(m => m.groups.length > 0);
 

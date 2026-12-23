@@ -751,6 +751,7 @@ __export(admin_db_exports, {
   getClientById: () => getClientById,
   getClientByPhone: () => getClientByPhone,
   getClientOrders: () => getClientOrders,
+  getClientSettings: () => getClientSettings,
   getClientStats: () => getClientStats,
   getDashboardStats: () => getDashboardStats,
   getDeliveryZones: () => getDeliveryZones,
@@ -1692,6 +1693,10 @@ async function loadSettings() {
 }
 async function getSettings() {
   return loadSettings();
+}
+async function getClientSettings() {
+  const all = await loadSettings();
+  return Object.fromEntries(Object.entries(all).filter(([key]) => !SECRET_SETTINGS.includes(key)));
 }
 async function getSetting(key) {
   const all = await loadSettings();
@@ -4393,17 +4398,17 @@ async function ensureTokenVersionCols() {
     }
   }
 }
-async function getTokenVersion(table, id) {
-  const col = table === "admin_users" ? "id" : "id";
+async function getTokenVersion(table2, id) {
+  const col = table2 === "admin_users" ? "id" : "id";
   const [rows] = await db.execute(
-    `SELECT token_version FROM ${table} WHERE ${col} = ? LIMIT 1`,
+    `SELECT token_version FROM ${table2} WHERE ${col} = ? LIMIT 1`,
     [id]
   );
   return Number(rows[0]?.token_version ?? 0);
 }
-async function incrementTokenVersion(table, id) {
+async function incrementTokenVersion(table2, id) {
   await db.execute(
-    `UPDATE ${table} SET token_version = token_version + 1 WHERE id = ?`,
+    `UPDATE ${table2} SET token_version = token_version + 1 WHERE id = ?`,
     [id]
   );
 }
@@ -4650,13 +4655,14 @@ async function backfillEntrepotBoutiqueFinance() {
   }
   return { updated, skipped };
 }
-var _ensurePromises, _settingsCache, FACTURES_FROM_SQL, VENDEUR_SQL, FACTURE_VISIBLE_SQL, FACTURE_PAYEE_SQL, PAIEMENT_SQL, _finCols, _lastFinanceRef, _ventesStatsCache, BC_PHONE_SQL, F_PHONE_SQL, FACTURE_CLIENT_JOINS_SQL, FACTURE_CLIENT_ID_SQL, CLIENT_FACTURES_SQL, CLIENT_SOLDE_SQL, CLIENTS_WITH_SOLDE_FROM, CLIENT_COLUMNS_SQL;
+var _ensurePromises, _settingsCache, SECRET_SETTINGS, FACTURES_FROM_SQL, VENDEUR_SQL, FACTURE_VISIBLE_SQL, FACTURE_PAYEE_SQL, PAIEMENT_SQL, _finCols, _lastFinanceRef, _ventesStatsCache, BC_PHONE_SQL, F_PHONE_SQL, FACTURE_CLIENT_JOINS_SQL, FACTURE_CLIENT_ID_SQL, CLIENT_FACTURES_SQL, CLIENT_SOLDE_SQL, CLIENTS_WITH_SOLDE_FROM, CLIENT_COLUMNS_SQL;
 var init_admin_db = __esm({
   "../lib/admin-db.ts"() {
     "use strict";
     init_db();
     _ensurePromises = /* @__PURE__ */ new Map();
     _settingsCache = null;
+    SECRET_SETTINGS = ["wa_access_token", "wa_webhook_verify_token"];
     FACTURES_FROM_SQL = `
   FROM factures f
   LEFT JOIN orders _so ON _so.id = f.order_id AND _so.status IN ('confirmed','shipped','delivered')
@@ -4724,20 +4730,14 @@ __export(index_exports, {
 module.exports = __toCommonJS(index_exports);
 var import_dotenv = require("dotenv");
 var import_path2 = require("path");
-var import_express46 = __toESM(require("express"));
+var import_express47 = __toESM(require("express"));
 var import_cors = __toESM(require("cors"));
 var import_cookie_parser = __toESM(require("cookie-parser"));
 var import_helmet = __toESM(require("helmet"));
 var import_express_rate_limit = require("express-rate-limit");
 
-// routes/admin/auth.ts
+// lib/admin-policy.ts
 var import_express = __toESM(require("express"));
-var import_bcryptjs = __toESM(require("bcryptjs"));
-init_admin_db();
-init_db();
-
-// lib/auth.ts
-var import_jose = require("jose");
 
 // ../lib/admin-permissions.ts
 function hasPageAccess(role, permissions, module2, pageId) {
@@ -4749,7 +4749,20 @@ function hasPageAccess(role, permissions, module2, pageId) {
   return perm.some((p) => pageId === p || pageId.startsWith(p + "/"));
 }
 
+// ../lib/admin-access.ts
+function isAllowed({ role, permissions }, rule) {
+  if (rule === "signed_in" || role === "super_admin") return true;
+  if (rule === "super_admin") return false;
+  if (role === "admin") return true;
+  if (rule === "admins") return false;
+  return rule.some((right) => {
+    const [module2, page] = right.split(":");
+    return hasPageAccess(role, permissions, module2, page);
+  });
+}
+
 // lib/auth.ts
+var import_jose = require("jose");
 init_admin_db();
 var jwtSecret = process.env.JWT_SECRET;
 if (!jwtSecret) {
@@ -4784,14 +4797,23 @@ async function verifyToken(token) {
     return null;
   }
 }
-async function getSession(req) {
+var sessions = /* @__PURE__ */ new WeakMap();
+function getSession(req) {
+  let session = sessions.get(req);
+  if (!session) {
+    session = readSession(req);
+    sessions.set(req, session);
+  }
+  return session;
+}
+async function readSession(req) {
   const token = req.cookies?.[COOKIE_NAME];
   if (!token) return null;
   const payload = await verifyToken(token);
   if (!payload) return null;
   try {
-    const table = payload.role === "staff" ? "utilisateurs" : "admin_users";
-    const dbVersion = await getTokenVersion(table, Number(payload.id));
+    const table2 = payload.role === "staff" ? "utilisateurs" : "admin_users";
+    const dbVersion = await getTokenVersion(table2, Number(payload.id));
     if (payload.token_version !== dbVersion) return null;
   } catch {
     return payload;
@@ -4820,6 +4842,246 @@ function clearAuthCookie(res) {
     secure: process.env.NODE_ENV === "production"
   });
 }
+
+// lib/admin-policy.ts
+var PRODUCTS = ["magasin:products"];
+var PRODUCT_SCREENS = ["magasin:products", "magasin:entrepots"];
+var CATEGORIES = ["magasin:categories"];
+var STOCK = ["magasin:stock", "magasin:products"];
+var ACHATS = ["magasin:achats"];
+var COMMERCIAUX = ["boutique:commerciaux"];
+var LIVRAISONS = ["boutique:livraisons", "boutique:livreurs"];
+var CLIENTS = ["boutique:boutique-clients"];
+var TOMBOLA = ["boutique:tombola"];
+var ORDERS = ["store:orders"];
+var PLANS = ["store:paiements"];
+var PLANS_IN_ORDERS = ["store:paiements", "store:orders"];
+var VERIFICATIONS = ["store:verifications"];
+var CRM = ["crm:crm"];
+var ADMIN_ROUTES = [
+  // Signing in and out, own password
+  ["post", "/auth/login", "own"],
+  ["post", "/auth/logout", "own"],
+  ["post", "/auth/refresh", "own"],
+  ["get", "/auth/me", "own"],
+  ["patch", "/auth/change-password", "own"],
+  // Live updates (filtered per account in the route)
+  ["get", "/sse", "own"],
+  ["get", "/events", "own"],
+  ["get", "/orders/sse", "own"],
+  // Products
+  ["get", "/products", ["magasin:products", "magasin:entrepots", "boutique:whatsapp-campagne", "boutique:commerciaux", "crm:social"]],
+  ["post", "/products", "own"],
+  ["get", "/products/stats", PRODUCTS],
+  ["get", "/products/export", "own"],
+  ["post", "/products/generate-slugs", "own"],
+  ["get", "/products/search", ["magasin:products", "store:orders"]],
+  ["get", "/products/:productId/variants", "own"],
+  // public: the shop reads it
+  ["post", "/products/:productId/variants", PRODUCT_SCREENS],
+  ["put", "/products/:productId/variants/:id", PRODUCT_SCREENS],
+  ["delete", "/products/:productId/variants/:id", PRODUCT_SCREENS],
+  ["patch", "/products/:productId/variants/:id/boutique-transfer", PRODUCT_SCREENS],
+  ["get", "/products/:id", PRODUCT_SCREENS],
+  ["patch", "/products/:id", PRODUCT_SCREENS],
+  ["delete", "/products/:id", "own"],
+  ["get", "/schema/columns", PRODUCT_SCREENS],
+  ["post", "/schema/migrate", "own"],
+  ["post", "/upload", PRODUCT_SCREENS],
+  ["get", "/categories", ["magasin:categories", "magasin:products", "magasin:entrepots"]],
+  ["post", "/categories", CATEGORIES],
+  ["patch", "/categories/:id", CATEGORIES],
+  ["delete", "/categories/:id", CATEGORIES],
+  ["get", "/marques", ["magasin:categories", "magasin:products", "magasin:entrepots"]],
+  ["post", "/marques", CATEGORIES],
+  ["patch", "/marques/:id", CATEGORIES],
+  ["delete", "/marques/:id", CATEGORIES],
+  ["get", "/entrepots", "own"],
+  ["post", "/entrepots", "own"],
+  ["delete", "/entrepots/:id", "own"],
+  // Suppliers and purchases
+  ["get", "/fournisseurs", ["magasin:fournisseurs", "magasin:achats"]],
+  ["post", "/fournisseurs", ["magasin:fournisseurs", "magasin:achats"]],
+  ["patch", "/fournisseurs/:id", ["magasin:fournisseurs"]],
+  ["delete", "/fournisseurs/:id", ["magasin:fournisseurs"]],
+  ["get", "/achats", ACHATS],
+  ["post", "/achats", ACHATS],
+  ["get", "/achats/:id", ACHATS],
+  ["patch", "/achats/:id", ACHATS],
+  ["delete", "/achats/:id", ACHATS],
+  // Warehouse stock
+  ["get", "/stock/produits", STOCK],
+  ["get", "/stock/entrepots", STOCK],
+  ["get", "/stock/mouvements", STOCK],
+  ["get", "/stock/ecarts", STOCK],
+  ["post", "/stock/entree", STOCK],
+  ["post", "/stock/sortie", STOCK],
+  ["post", "/stock/ajustement", STOCK],
+  ["get", "/stock/ecarts/export", "own"],
+  ["get", "/stock/history", "own"],
+  ["get", "/stock/pending", "own"],
+  ["post", "/stock/pending/:id/approve", "own"],
+  // Physical shop
+  ["get", "/stock-boutique", ["boutique:stock-boutique", "boutique:create_vente", "boutique:proforma"]],
+  ["get", "/stock-boutique/entrees", ["boutique:stock-boutique"]],
+  ["post", "/stock-boutique/mouvement", "own"],
+  ["get", "/boutique-clients", ["boutique:boutique-clients", "boutique:boutique-segmentation", "boutique:create_vente", "boutique:whatsapp-campagne"]],
+  ["post", "/boutique-clients", CLIENTS],
+  ["get", "/boutique-clients/:id", CLIENTS],
+  ["patch", "/boutique-clients/:id", CLIENTS],
+  ["delete", "/boutique-clients/:id", CLIENTS],
+  ["get", "/ventes/factures", "own"],
+  ["post", "/ventes/factures", "own"],
+  ["get", "/ventes/factures/:id", "own"],
+  ["get", "/ventes/factures/:id/annulation", "own"],
+  ["patch", "/ventes/factures/:id", "own"],
+  ["delete", "/ventes/factures/:id", "own"],
+  ["get", "/ventes/vendeurs", "own"],
+  ["get", "/ventes/livraisons", "own"],
+  ["get", "/ventes/devis", "own"],
+  ["post", "/ventes/devis", "own"],
+  ["patch", "/ventes/devis/:id", "own"],
+  ["delete", "/ventes/devis/:id", "own"],
+  ["post", "/ventes/backfill-entrepot-finance", "own"],
+  ["get", "/creances", "own"],
+  ["get", "/creances/client", "own"],
+  ["get", "/creances/:id/historique", "own"],
+  ["post", "/creances/:id/paiement", "own"],
+  ["post", "/creances/:id/echeance", "own"],
+  ["post", "/creances/:id/relance", "own"],
+  ["get", "/finance", "own"],
+  ["post", "/finance", "own"],
+  ["delete", "/finance", "own"],
+  ["get", "/finance/clotures", "own"],
+  ["post", "/finance/clotures", "own"],
+  ["patch", "/finance/:id", "own"],
+  ["delete", "/finance/:id", "own"],
+  ["get", "/livraisons", LIVRAISONS],
+  ["post", "/livraisons", LIVRAISONS],
+  ["patch", "/livraisons/:id", LIVRAISONS],
+  ["delete", "/livraisons/:id", LIVRAISONS],
+  ["get", "/livreurs", LIVRAISONS],
+  ["post", "/livreurs", LIVRAISONS],
+  ["patch", "/livreurs/:id", LIVRAISONS],
+  ["delete", "/livreurs/:id", LIVRAISONS],
+  // Approving a driver creates an account
+  ["get", "/livreur-inscriptions", "admins"],
+  ["post", "/livreur-inscriptions/:id/approve", "admins"],
+  ["post", "/livreur-inscriptions/:id/reject", "admins"],
+  ["get", "/commerciaux", COMMERCIAUX],
+  ["post", "/commerciaux", COMMERCIAUX],
+  ["get", "/commerciaux/stats", COMMERCIAUX],
+  ["get", "/commerciaux/commissions", COMMERCIAUX],
+  ["patch", "/commerciaux/commissions/:id", COMMERCIAUX],
+  ["patch", "/commerciaux/:id", COMMERCIAUX],
+  ["get", "/commerciaux/:id/produits", COMMERCIAUX],
+  ["put", "/commerciaux/:id/produits", COMMERCIAUX],
+  ["get", "/tombola", TOMBOLA],
+  ["post", "/tombola", TOMBOLA],
+  ["delete", "/tombola/:id", TOMBOLA],
+  ["get", "/tombola/:id/participants", TOMBOLA],
+  ["post", "/tombola/:id/spin", TOMBOLA],
+  ["post", "/tombola/:id/notify", TOMBOLA],
+  // WhatsApp
+  ["get", "/whatsapp/webhook", "own"],
+  // called by Meta
+  ["post", "/whatsapp/webhook", "own"],
+  // called by Meta
+  ["get", "/whatsapp/threads", "own"],
+  ["get", "/whatsapp/threads/:phone", "own"],
+  ["delete", "/whatsapp/threads/:phone", "own"],
+  ["post", "/whatsapp/threads/:phone/send", "own"],
+  ["post", "/whatsapp/threads/:phone/send-audio", "own"],
+  ["post", "/whatsapp/threads/:phone/send-image", "own"],
+  ["get", "/whatsapp/media/:mediaId", "own"],
+  ["get", "/whatsapp-campagne/preview", "own"],
+  ["post", "/whatsapp-campagne/send", "own"],
+  ["get", "/whatsapp-campagne/test-credentials", "own"],
+  // Online store
+  ["get", "/orders", ORDERS],
+  ["post", "/orders", ORDERS],
+  ["get", "/orders/clients-search", ORDERS],
+  ["get", "/orders/:id", ORDERS],
+  // Without "orders", the route only lets a delivery be confirmed (sales screen)
+  ["patch", "/orders/:id", ["store:orders", "boutique:add_paiement"]],
+  ["delete", "/orders/:id", "own"],
+  ["get", "/payment-plans", PLANS],
+  ["get", "/payment-plans/order/:orderId", PLANS_IN_ORDERS],
+  ["delete", "/payment-plans/:id", PLANS],
+  ["patch", "/payment-tranches/:id", PLANS_IN_ORDERS],
+  ["get", "/coupons", ["store:coupons"]],
+  ["post", "/coupons", "own"],
+  ["post", "/reviews", ["store:reviews"]],
+  ["get", "/verifications", VERIFICATIONS],
+  ["patch", "/verifications/:id", VERIFICATIONS],
+  ["get", "/delivery-zones", ["store:settings/delivery"]],
+  ["post", "/delivery-zones", "own"],
+  ["delete", "/delivery-zones/:id", "own"],
+  ["get", "/referrals/settings", "own"],
+  // two percentages, read at checkout
+  ["post", "/referrals/settings", "own"],
+  ["post", "/referrals", "own"],
+  ["delete", "/referrals/:id", "own"],
+  // CRM
+  ["get", "/clients", CRM],
+  ["post", "/clients", CRM],
+  ["get", "/clients/:id", CRM],
+  ["put", "/clients/:id", CRM],
+  ["delete", "/clients/:id", "own"],
+  ["get", "/newsletter", ["crm:newsletter"]],
+  ["delete", "/newsletter", ["crm:newsletter"]],
+  ["post", "/social/publish", ["crm:social"]],
+  // Reports
+  ["get", "/analytics", ["admin:analytics"]],
+  ["get", "/rapports", ["admin:rapports", "boutique:boutique-stats"]],
+  ["get", "/tendances", ["admin:tendances", "boutique:boutique-stats"]],
+  ["get", "/performance-produits", ["boutique:boutique-stats"]],
+  // Administration
+  ["get", "/settings", "admins"],
+  ["post", "/settings", "admins"],
+  ["get", "/security-logs", "own"],
+  ["post", "/backup", "own"],
+  ["get", "/backups", "own"],
+  ["get", "/backups/:filename", "own"],
+  ["get", "/users", "own"],
+  ["post", "/users", "own"],
+  ["patch", "/users/:id", "own"],
+  ["delete", "/users/:id", "own"],
+  ["get", "/users/:id/permissions", "own"],
+  ["put", "/users/:id/permissions", "own"],
+  ["get", "/team", "own"],
+  ["post", "/team", "own"],
+  ["patch", "/team/:id", "own"],
+  ["delete", "/team/:id", "own"],
+  ["get", "/team/:id/permissions", "own"],
+  ["put", "/team/:id/permissions", "own"]
+];
+async function enforce(rule, req, res, leave) {
+  if (rule === "own") return leave();
+  try {
+    const session = await getSession(req);
+    if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+    if (!isAllowed(session, rule)) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
+    leave();
+  } catch (err) {
+    console.error("[admin-policy]", err);
+    res.status(500).json({ error: "Erreur serveur." });
+  }
+}
+var table = import_express.default.Router();
+for (const [method, path, rule] of ADMIN_ROUTES) {
+  table[method](path, (req, res, next) => enforce(rule, req, res, () => next("router")));
+}
+table.use((req, res, next) => enforce("admins", req, res, () => next("router")));
+var adminPolicy = import_express.default.Router();
+adminPolicy.use("/api/admin", table);
+var admin_policy_default = adminPolicy;
+
+// routes/admin/auth.ts
+var import_express2 = __toESM(require("express"));
+var import_bcryptjs = __toESM(require("bcryptjs"));
+init_admin_db();
+init_db();
 
 // lib/security-log.ts
 init_db();
@@ -4862,7 +5124,7 @@ async function getSecurityLogs(limit = 100) {
 function getIp(req) {
   return req.headers["x-forwarded-for"]?.split(",")[0]?.trim() ?? req.socket?.remoteAddress ?? "unknown";
 }
-var router = import_express.default.Router();
+var router = import_express2.default.Router();
 var MAX_ATTEMPTS = 5;
 var LOCKOUT_MS = 15 * 60 * 1e3;
 var lockMap = /* @__PURE__ */ new Map();
@@ -5042,9 +5304,9 @@ router.patch("/api/admin/auth/change-password", async (req, res) => {
       const hash = await import_bcryptjs.default.hash(newPassword, 12);
       await updateAdminPassword(Number(session.id), hash, true);
     }
-    const table = session.role === "staff" ? "utilisateurs" : "admin_users";
-    await incrementTokenVersion(table, Number(session.id));
-    const newVersion = await getTokenVersion(table, Number(session.id));
+    const table2 = session.role === "staff" ? "utilisateurs" : "admin_users";
+    await incrementTokenVersion(table2, Number(session.id));
+    const newVersion = await getTokenVersion(table2, Number(session.id));
     const permissions = session.permissions ?? null;
     const newToken = await signToken({
       id: session.id,
@@ -5067,8 +5329,8 @@ router.patch("/api/admin/auth/change-password", async (req, res) => {
 router.post("/api/admin/auth/logout", async (req, res) => {
   const session = await getSession(req);
   if (session) {
-    const table = session.role === "staff" ? "utilisateurs" : "admin_users";
-    await incrementTokenVersion(table, Number(session.id)).catch(() => {
+    const table2 = session.role === "staff" ? "utilisateurs" : "admin_users";
+    await incrementTokenVersion(table2, Number(session.id)).catch(() => {
     });
     logSecurityEvent("logout", session.username, getIp(req), req.headers["user-agent"]);
   }
@@ -5118,7 +5380,7 @@ router.post("/api/admin/auth/refresh", async (req, res) => {
 var auth_default = router;
 
 // routes/admin/products.ts
-var import_express2 = __toESM(require("express"));
+var import_express3 = __toESM(require("express"));
 
 // lib/admin-events.ts
 var import_events = require("events");
@@ -5130,7 +5392,7 @@ function emitAdminEvent(type, payload) {
 // routes/admin/products.ts
 init_db();
 init_admin_db();
-var router2 = import_express2.default.Router();
+var router2 = import_express3.default.Router();
 function validateImageUrl(url) {
   if (!url || typeof url !== "string" || url.trim() === "") return null;
   const u = url.trim();
@@ -5635,9 +5897,9 @@ router2.delete("/api/admin/products/:id", async (req, res) => {
 var products_default = router2;
 
 // routes/admin/variants.ts
-var import_express3 = __toESM(require("express"));
+var import_express4 = __toESM(require("express"));
 init_db();
-var router3 = import_express3.default.Router();
+var router3 = import_express4.default.Router();
 var _variantsReady = false;
 async function ensureTable() {
   if (_variantsReady) return;
@@ -5792,9 +6054,9 @@ router3.delete("/api/admin/products/:productId/variants/:id", async (req, res) =
 var variants_default = router3;
 
 // routes/admin/stock.ts
-var import_express4 = __toESM(require("express"));
+var import_express5 = __toESM(require("express"));
 init_admin_db();
-var router4 = import_express4.default.Router();
+var router4 = import_express5.default.Router();
 router4.get("/api/admin/stock/produits", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -5980,10 +6242,10 @@ router4.post("/api/admin/stock/ajustement", async (req, res) => {
 var stock_default = router4;
 
 // routes/admin/stock-boutique.ts
-var import_express5 = __toESM(require("express"));
+var import_express6 = __toESM(require("express"));
 init_admin_db();
 init_db();
-var router5 = import_express5.default.Router();
+var router5 = import_express6.default.Router();
 router5.get("/api/admin/stock-boutique", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -6074,7 +6336,7 @@ router5.get("/api/admin/stock-boutique/entrees", async (req, res) => {
 var stock_boutique_default = router5;
 
 // routes/admin/ventes.ts
-var import_express6 = __toESM(require("express"));
+var import_express7 = __toESM(require("express"));
 
 // lib/whatsapp.ts
 init_admin_db();
@@ -7152,7 +7414,7 @@ async function supprimerCommande(id) {
 }
 
 // routes/admin/ventes.ts
-var router6 = import_express6.default.Router();
+var router6 = import_express7.default.Router();
 var MODES_PAIEMENT = ["especes", "mix_by_yas", "moov_money", "virement_bancaire"];
 var DEVIS_STATUTS = ["brouillon", "envoye", "accepte", "refuse", "expire"];
 function can(session, permission) {
@@ -7447,9 +7709,9 @@ router6.post("/api/admin/ventes/backfill-entrepot-finance", async (req, res) => 
 var ventes_default = router6;
 
 // routes/admin/creances.ts
-var import_express7 = __toESM(require("express"));
+var import_express8 = __toESM(require("express"));
 init_admin_db();
-var router7 = import_express7.default.Router();
+var router7 = import_express8.default.Router();
 var MODES_PAIEMENT2 = ["especes", "mix_by_yas", "moov_money", "virement_bancaire"];
 function guarded(permissions, handler) {
   return async (req, res) => {
@@ -7652,9 +7914,9 @@ async function cloturer(data, actor) {
 }
 
 // routes/admin/livraisons.ts
-var import_express8 = __toESM(require("express"));
+var import_express9 = __toESM(require("express"));
 init_admin_db();
-var router8 = import_express8.default.Router();
+var router8 = import_express9.default.Router();
 router8.get("/api/admin/livraisons", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -7737,10 +7999,10 @@ router8.delete("/api/admin/livreurs/:id", async (req, res) => {
 var livraisons_default = router8;
 
 // routes/admin/finance.ts
-var import_express9 = __toESM(require("express"));
+var import_express10 = __toESM(require("express"));
 init_admin_db();
 init_db();
-var router9 = import_express9.default.Router();
+var router9 = import_express10.default.Router();
 var ENTRY_TYPES = ["caisse", "depense", "rentree", "transfert"];
 var isAdmin = (s) => ["super_admin", "admin"].includes(s.role);
 var can2 = (s, ...permissions) => isAdmin(s) || permissions.some((p) => hasPageAccess(s.role, s.permissions, "boutique", p));
@@ -7830,9 +8092,9 @@ router9.delete("/api/admin/finance", guarded2((s) => s.role === "super_admin", a
 var finance_default = router9;
 
 // routes/admin/clients.ts
-var import_express10 = __toESM(require("express"));
+var import_express11 = __toESM(require("express"));
 init_admin_db();
-var router10 = import_express10.default.Router();
+var router10 = import_express11.default.Router();
 router10.get("/api/admin/clients", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -7901,7 +8163,7 @@ router10.delete("/api/admin/clients/:id", async (req, res) => {
 var clients_default = router10;
 
 // routes/admin/orders.ts
-var import_express11 = __toESM(require("express"));
+var import_express12 = __toESM(require("express"));
 init_db();
 init_admin_db();
 var _paymentColReady = false;
@@ -7916,7 +8178,7 @@ async function ensurePaymentColumn() {
   }
   _paymentColReady = true;
 }
-var router11 = import_express11.default.Router();
+var router11 = import_express12.default.Router();
 router11.get("/api/admin/orders", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -7981,6 +8243,10 @@ router11.patch("/api/admin/orders/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const id = Number(req.params.id);
+  const onlyDelivers = req.body.status === "delivered" && req.body.field === void 0;
+  if (!sessionCan(session, "store", "orders") && !(onlyDelivers && sessionCan(session, "boutique", "add_paiement"))) {
+    return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
+  }
   if (req.body.status !== void 0 && req.body.field !== "update") {
     const { status, note } = req.body;
     const actor = { id: typeof session.id === "number" ? session.id : void 0, nom: session.nom };
@@ -8106,7 +8372,7 @@ router11.delete("/api/admin/orders/:id", async (req, res) => {
 var orders_default = router11;
 
 // routes/admin/upload.ts
-var import_express12 = __toESM(require("express"));
+var import_express13 = __toESM(require("express"));
 var import_cloudinary = require("cloudinary");
 import_cloudinary.v2.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -8122,7 +8388,7 @@ function detectMimeFromBuffer(buf) {
   if (buf.length >= 12 && buf[0] === 82 && buf[1] === 73 && buf[2] === 70 && buf[3] === 70 && buf[8] === 87 && buf[9] === 69 && buf[10] === 66 && buf[11] === 80) return "image/webp";
   return null;
 }
-var router12 = import_express12.default.Router();
+var router12 = import_express13.default.Router();
 async function uploadToCloudinary(buffer, _clientType) {
   if (buffer.length > MAX_SIZE) throw new Error("Fichier trop volumineux (max 10 Mo)");
   const realMime = detectMimeFromBuffer(buffer);
@@ -8165,30 +8431,29 @@ router12.post("/api/admin/upload", async (req, res) => {
 var upload_default = router12;
 
 // routes/admin/settings.ts
-var import_express13 = __toESM(require("express"));
+var import_express14 = __toESM(require("express"));
 init_admin_db();
-var router13 = import_express13.default.Router();
+var router13 = import_express14.default.Router();
 router13.get("/api/admin/settings", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
-  const settings = await getSettings();
-  res.json(settings);
+  if (!isAdminRole(session)) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
+  res.json(await getClientSettings());
 });
 router13.post("/api/admin/settings", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
-  if (!["super_admin", "admin"].includes(session.role)) {
-    return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
-  }
-  await setSettings(req.body);
+  if (!isAdminRole(session)) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
+  const { wa_access_token: waToken, ...entries } = req.body ?? {};
+  await setSettings(String(waToken ?? "").trim() ? { ...entries, wa_access_token: String(waToken).trim() } : entries);
   res.json({ ok: true });
 });
 var settings_default = router13;
 
 // routes/admin/fournisseurs.ts
-var import_express14 = __toESM(require("express"));
+var import_express15 = __toESM(require("express"));
 init_admin_db();
-var router14 = import_express14.default.Router();
+var router14 = import_express15.default.Router();
 router14.get("/api/admin/fournisseurs", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -8281,9 +8546,9 @@ router14.delete("/api/admin/achats/:id", async (req, res) => {
 var fournisseurs_default = router14;
 
 // routes/admin/categories.ts
-var import_express15 = __toESM(require("express"));
+var import_express16 = __toESM(require("express"));
 init_admin_db();
-var router15 = import_express15.default.Router();
+var router15 = import_express16.default.Router();
 router15.get("/api/admin/categories", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -8340,9 +8605,9 @@ router15.delete("/api/admin/marques/:id", async (req, res) => {
 var categories_default = router15;
 
 // routes/admin/boutique-clients.ts
-var import_express16 = __toESM(require("express"));
+var import_express17 = __toESM(require("express"));
 init_admin_db();
-var router16 = import_express16.default.Router();
+var router16 = import_express17.default.Router();
 router16.get("/api/admin/boutique-clients", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -8417,9 +8682,9 @@ router16.delete("/api/admin/boutique-clients/:id", async (req, res) => {
 var boutique_clients_default = router16;
 
 // routes/admin/newsletter.ts
-var import_express17 = __toESM(require("express"));
+var import_express18 = __toESM(require("express"));
 init_admin_db();
-var router17 = import_express17.default.Router();
+var router17 = import_express18.default.Router();
 router17.get("/api/admin/newsletter", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -8445,17 +8710,17 @@ router17.delete("/api/admin/newsletter", async (req, res) => {
 var newsletter_default = router17;
 
 // routes/admin/schema.ts
-var import_express18 = __toESM(require("express"));
+var import_express19 = __toESM(require("express"));
 init_db();
-var router18 = import_express18.default.Router();
+var router18 = import_express19.default.Router();
 router18.get("/api/admin/schema/columns", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
-  const table = req.query.table || "produits";
+  const table2 = req.query.table || "produits";
   const [cols] = await db.execute(
     `SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS
      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,
-    [table]
+    [table2]
   );
   const names = new Set(cols.map((r) => r.COLUMN_NAME.toLowerCase()));
   res.json({
@@ -8500,8 +8765,8 @@ router18.post("/api/admin/schema/migrate", async (req, res) => {
 var schema_default = router18;
 
 // routes/admin/events.ts
-var import_express19 = __toESM(require("express"));
-var router19 = import_express19.default.Router();
+var import_express20 = __toESM(require("express"));
+var router19 = import_express20.default.Router();
 function sseSetup(res) {
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -8519,8 +8784,10 @@ router19.get("/api/admin/sse", async (req, res) => {
 
 `);
   const canReadMessages = sessionCan(session, "boutique", "whatsapp");
+  const canReadOrders = sessionCan(session, "store", "orders");
   const handler = (event) => {
     if (event.type === "message" && !canReadMessages) return;
+    if (event.type === "commande" && !canReadOrders) event = { type: "refresh" };
     try {
       res.write(`data: ${JSON.stringify(event)}
 
@@ -8561,10 +8828,10 @@ router19.get("/api/admin/orders/sse", async (req, res) => res.redirect(307, "/ap
 var events_default = router19;
 
 // routes/admin/users.ts
-var import_express20 = __toESM(require("express"));
+var import_express21 = __toESM(require("express"));
 var import_bcryptjs2 = __toESM(require("bcryptjs"));
 init_admin_db();
-var router20 = import_express20.default.Router();
+var router20 = import_express21.default.Router();
 async function requireSuperAdmin(req, res) {
   const session = await getSession(req);
   if (!session) {
@@ -8768,9 +9035,9 @@ router20.put("/api/admin/team/:id/permissions", async (req, res) => {
 var users_default = router20;
 
 // routes/admin/reviews.ts
-var import_express21 = __toESM(require("express"));
+var import_express22 = __toESM(require("express"));
 init_admin_db();
-var router21 = import_express21.default.Router();
+var router21 = import_express22.default.Router();
 router21.post("/api/admin/reviews", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9" });
@@ -8790,10 +9057,10 @@ router21.post("/api/admin/reviews", async (req, res) => {
 var reviews_default = router21;
 
 // routes/admin/payment-plans.ts
-var import_express22 = __toESM(require("express"));
+var import_express23 = __toESM(require("express"));
 init_admin_db();
 init_db();
-var router22 = import_express22.default.Router();
+var router22 = import_express23.default.Router();
 var _paymentTablesReady = false;
 async function ensurePaymentTables() {
   if (_paymentTablesReady) return;
@@ -8883,9 +9150,9 @@ router22.delete("/api/admin/payment-plans/:id", async (req, res) => {
 var payment_plans_default = router22;
 
 // routes/admin/verifications.ts
-var import_express23 = __toESM(require("express"));
+var import_express24 = __toESM(require("express"));
 init_db();
-var router23 = import_express23.default.Router();
+var router23 = import_express24.default.Router();
 router23.get("/api/admin/verifications", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9" });
@@ -8938,9 +9205,9 @@ router23.patch("/api/admin/verifications/:id", async (req, res) => {
 var verifications_default = router23;
 
 // routes/admin/commerciaux.ts
-var import_express24 = __toESM(require("express"));
+var import_express25 = __toESM(require("express"));
 init_db();
-var router24 = import_express24.default.Router();
+var router24 = import_express25.default.Router();
 var pool = db;
 async function ensureCommerciauxTables() {
   await pool.execute(`
@@ -9109,10 +9376,10 @@ router24.put("/api/admin/commerciaux/:id/produits", async (req, res) => {
 var commerciaux_default = router24;
 
 // routes/livreur.ts
-var import_express25 = __toESM(require("express"));
+var import_express26 = __toESM(require("express"));
 init_admin_db();
 init_db();
-var router25 = import_express25.default.Router();
+var router25 = import_express26.default.Router();
 async function requireLivreur(req, res) {
   const session = await getSession(req);
   if (!session) {
@@ -9437,10 +9704,10 @@ router25.patch("/api/livreur/orders/:id/fail", async (req, res) => {
 var livreur_default = router25;
 
 // routes/public.ts
-var import_express26 = __toESM(require("express"));
+var import_express27 = __toESM(require("express"));
 init_db();
 init_admin_db();
-var router26 = import_express26.default.Router();
+var router26 = import_express27.default.Router();
 function seededShuffle(arr, seed) {
   const result = [...arr];
   let s = seed | 0;
@@ -9800,7 +10067,7 @@ router26.get("/api/public/delivery-zones", async (_req, res) => {
 var public_default = router26;
 
 // routes/account.ts
-var import_express27 = __toESM(require("express"));
+var import_express28 = __toESM(require("express"));
 var import_bcryptjs3 = __toESM(require("bcryptjs"));
 init_db();
 init_admin_db();
@@ -9842,7 +10109,7 @@ function clearClientCookie(res) {
 }
 
 // routes/account.ts
-var router27 = import_express27.default.Router();
+var router27 = import_express28.default.Router();
 var tableReady = false;
 async function ensureTable2() {
   if (tableReady) return;
@@ -10286,7 +10553,7 @@ router27.delete("/api/account/addresses/:id", async (req, res) => {
 var account_default = router27;
 
 // routes/orders.ts
-var import_express28 = __toESM(require("express"));
+var import_express29 = __toESM(require("express"));
 init_admin_db();
 init_db();
 var import_cloudinary2 = require("cloudinary");
@@ -10317,7 +10584,7 @@ async function uploadScreenshotToCloudinary(base64Data) {
     stream.end(buffer);
   });
 }
-var router28 = import_express28.default.Router();
+var router28 = import_express29.default.Router();
 function normalizeTogoPhone(raw) {
   const digits = String(raw ?? "").replace(/\D/g, "");
   const local = digits.startsWith("228") ? digits.slice(3) : digits;
@@ -10670,10 +10937,10 @@ router28.post("/api/orders", async (req, res) => {
 var orders_default2 = router28;
 
 // routes/mobile-money.ts
-var import_express29 = __toESM(require("express"));
+var import_express30 = __toESM(require("express"));
 init_db();
 init_admin_db();
-var router29 = import_express29.default.Router();
+var router29 = import_express30.default.Router();
 var FEDAPAY_BASE = "https://api.fedapay.com/v1";
 function fedapayHeaders() {
   return {
@@ -10816,8 +11083,8 @@ var mobile_money_default = router29;
 init_admin_db();
 
 // routes/admin/security-logs.ts
-var import_express30 = __toESM(require("express"));
-var router30 = import_express30.default.Router();
+var import_express31 = __toESM(require("express"));
+var router30 = import_express31.default.Router();
 router30.get("/api/admin/security-logs", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -10831,9 +11098,9 @@ router30.get("/api/admin/security-logs", async (req, res) => {
 var security_logs_default = router30;
 
 // routes/admin/rapports.ts
-var import_express31 = __toESM(require("express"));
+var import_express32 = __toESM(require("express"));
 init_db();
-var router31 = import_express31.default.Router();
+var router31 = import_express32.default.Router();
 function periodClause(col, periode) {
   switch (periode) {
     case "aujourd_hui":
@@ -11182,9 +11449,9 @@ router31.get("/api/admin/rapports", async (req, res) => {
 var rapports_default = router31;
 
 // routes/admin/tendances.ts
-var import_express32 = __toESM(require("express"));
+var import_express33 = __toESM(require("express"));
 init_db();
-var router32 = import_express32.default.Router();
+var router32 = import_express33.default.Router();
 var MOIS_LABELS = ["Jan", "F\xE9v", "Mar", "Avr", "Mai", "Jun", "Jul", "Ao\xFB", "Sep", "Oct", "Nov", "D\xE9c"];
 var SITE_JOIN = `LEFT JOIN orders _so ON _so.id = f.order_id AND _so.status = 'delivered'`;
 var SITE_COND = `(f.source IS NULL OR f.source != 'site_order' OR _so.id IS NOT NULL)`;
@@ -11380,9 +11647,9 @@ router32.get("/api/admin/tendances", async (req, res) => {
 var tendances_default = router32;
 
 // routes/admin/performance-produits.ts
-var import_express33 = __toESM(require("express"));
+var import_express34 = __toESM(require("express"));
 init_db();
-var router33 = import_express33.default.Router();
+var router33 = import_express34.default.Router();
 async function ensurePrixAchat() {
   try {
     await db.execute(`ALTER TABLE products ADD COLUMN prix_achat DECIMAL(12,2) NULL DEFAULT NULL`);
@@ -11506,10 +11773,10 @@ router33.get("/api/admin/performance-produits", async (req, res) => {
 var performance_produits_default = router33;
 
 // routes/admin/whatsapp-inbox.ts
-var import_express34 = __toESM(require("express"));
+var import_express35 = __toESM(require("express"));
 init_db();
 init_admin_db();
-var router34 = import_express34.default.Router();
+var router34 = import_express35.default.Router();
 var WA_GRAPH = "https://graph.facebook.com/v18.0";
 async function ensureWaMessagesCols() {
   const alters = [
@@ -11751,10 +12018,10 @@ router34.delete("/api/admin/whatsapp/threads/:phone", async (req, res) => {
 var whatsapp_inbox_default = router34;
 
 // routes/whatsapp-webhook.ts
-var import_express35 = __toESM(require("express"));
+var import_express36 = __toESM(require("express"));
 init_db();
 init_admin_db();
-var router35 = import_express35.default.Router();
+var router35 = import_express36.default.Router();
 var FALLBACK_VERIFY_TOKEN = process.env.WA_VERIFY_TOKEN ?? "togolese_webhook";
 async function ensureWaMessagesTable() {
   try {
@@ -11828,10 +12095,10 @@ router35.post("/api/webhooks/whatsapp", async (req, res) => {
 var whatsapp_webhook_default = router35;
 
 // routes/analytics.ts
-var import_express36 = __toESM(require("express"));
+var import_express37 = __toESM(require("express"));
 init_db();
 var import_http = __toESM(require("http"));
-var router36 = import_express36.default.Router();
+var router36 = import_express37.default.Router();
 async function ensurePageViewsTable() {
   await db.execute(`
     CREATE TABLE IF NOT EXISTS page_views (
@@ -12135,10 +12402,10 @@ router36.get("/api/admin/analytics", async (req, res) => {
 var analytics_default = router36;
 
 // routes/referrals.ts
-var import_express37 = __toESM(require("express"));
+var import_express38 = __toESM(require("express"));
 init_db();
 init_admin_db();
-var router37 = import_express37.default.Router();
+var router37 = import_express38.default.Router();
 async function ensureReferralsTable() {
   await db.execute(`
     CREATE TABLE IF NOT EXISTS referrals (
@@ -12323,10 +12590,10 @@ router37.post("/api/admin/referrals", async (req, res) => {
 var referrals_default = router37;
 
 // routes/admin/delivery-zones.ts
-var import_express38 = __toESM(require("express"));
+var import_express39 = __toESM(require("express"));
 init_admin_db();
 init_db();
-var router38 = import_express38.default.Router();
+var router38 = import_express39.default.Router();
 async function ensureDeliveryZonesTable() {
   await db.execute(`
     CREATE TABLE IF NOT EXISTS delivery_zones (
@@ -12399,10 +12666,10 @@ router38.delete("/api/admin/delivery-zones/:id", async (req, res) => {
 var delivery_zones_default = router38;
 
 // routes/admin/coupons.ts
-var import_express39 = __toESM(require("express"));
+var import_express40 = __toESM(require("express"));
 init_admin_db();
 init_db();
-var router39 = import_express39.default.Router();
+var router39 = import_express40.default.Router();
 async function ensureCouponsTable2() {
   await db.execute(`
     CREATE TABLE IF NOT EXISTS coupons (
@@ -12477,8 +12744,8 @@ router39.post("/api/admin/coupons", async (req, res) => {
 var coupons_default = router39;
 
 // routes/admin/social.ts
-var import_express40 = __toESM(require("express"));
-var router40 = import_express40.default.Router();
+var import_express41 = __toESM(require("express"));
+var router40 = import_express41.default.Router();
 var N8N_WEBHOOK = "https://n8n.togolese.fr/webhook/facebook-publisher";
 var AD_ACCOUNT_ID = "act_976291178146381";
 var PAGE_ID = "1110500725482756";
@@ -12591,9 +12858,9 @@ router40.post("/api/admin/social/publish", async (req, res) => {
 var social_default = router40;
 
 // routes/admin/whatsapp-campagne.ts
-var import_express41 = __toESM(require("express"));
+var import_express42 = __toESM(require("express"));
 init_db();
-var router41 = import_express41.default.Router();
+var router41 = import_express42.default.Router();
 function formatTgPhone(num) {
   const digits = num.replace(/[\s+\-()]/g, "");
   if (digits.startsWith("228")) return digits;
@@ -12701,7 +12968,7 @@ router41.post("/api/admin/whatsapp-campagne/send", async (req, res) => {
 var whatsapp_campagne_default = router41;
 
 // routes/admin/livreur-inscriptions.ts
-var import_express42 = __toESM(require("express"));
+var import_express43 = __toESM(require("express"));
 var import_bcryptjs4 = __toESM(require("bcryptjs"));
 var import_cloudinary3 = require("cloudinary");
 init_admin_db();
@@ -12711,7 +12978,7 @@ import_cloudinary3.v2.config({
   api_key: process.env.CLOUDINARY_API_KEY,
   api_secret: process.env.CLOUDINARY_API_SECRET
 });
-var router42 = import_express42.default.Router();
+var router42 = import_express43.default.Router();
 async function requireAdmin(req, res) {
   const session = await getSession(req);
   if (!session) {
@@ -12843,9 +13110,9 @@ router42.post("/api/admin/livreur-inscriptions/:id/reject", async (req, res) => 
 var livreur_inscriptions_default = router42;
 
 // routes/admin/entrepots.ts
-var import_express43 = __toESM(require("express"));
+var import_express44 = __toESM(require("express"));
 init_admin_db();
-var router43 = import_express43.default.Router();
+var router43 = import_express44.default.Router();
 router43.get("/api/admin/entrepots", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -12890,15 +13157,15 @@ router43.delete("/api/admin/entrepots/:id", async (req, res) => {
 var entrepots_default = router43;
 
 // routes/admin/tombola.ts
-var import_express44 = __toESM(require("express"));
+var import_express45 = __toESM(require("express"));
 init_admin_db();
-var router44 = import_express44.default.Router();
+var router44 = import_express45.default.Router();
 router44.get("/api/admin/tombola", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non authentifi\xE9" });
   try {
-    const sessions = await listTombolaSessions();
-    res.json({ data: sessions });
+    const sessions2 = await listTombolaSessions();
+    res.json({ data: sessions2 });
   } catch {
     res.status(500).json({ error: "Erreur serveur" });
   }
@@ -12994,13 +13261,13 @@ router44.delete("/api/admin/tombola/:id", async (req, res) => {
 var tombola_default = router44;
 
 // routes/admin/backup.ts
-var import_express45 = __toESM(require("express"));
+var import_express46 = __toESM(require("express"));
 var import_child_process = require("child_process");
 var import_zlib = require("zlib");
 var import_fs = require("fs");
 var import_path = require("path");
 var import_promise2 = __toESM(require("mysql2/promise"));
-var router45 = import_express45.default.Router();
+var router45 = import_express46.default.Router();
 var BACKUP_DIR = "/tmp/togolese-backups";
 var MAX_BACKUPS = 7;
 function ensureDir() {
@@ -13343,7 +13610,7 @@ function startReviewNotifier() {
 (0, import_dotenv.config)({ path: (0, import_path2.resolve)(process.cwd(), ".env") });
 (0, import_dotenv.config)({ path: (0, import_path2.resolve)(__dirname, "../.env.local") });
 (0, import_dotenv.config)({ path: (0, import_path2.resolve)(__dirname, "../.env") });
-var app = (0, import_express46.default)();
+var app = (0, import_express47.default)();
 var PORT = Number(process.env.PORT) || 4e3;
 function splitEnvList(value) {
   return value?.split(",").map((v) => v.trim()).filter(Boolean) ?? [];
@@ -13424,9 +13691,10 @@ var reviewsLimiter = (0, import_express_rate_limit.rateLimit)({
   message: { error: "Trop d'avis soumis. R\xE9essayez dans 10 minutes." }
 });
 app.use("/api/reviews", reviewsLimiter);
-app.use(import_express46.default.json({ limit: "15mb" }));
-app.use(import_express46.default.urlencoded({ extended: true, limit: "15mb" }));
+app.use(import_express47.default.json({ limit: "15mb" }));
+app.use(import_express47.default.urlencoded({ extended: true, limit: "15mb" }));
 app.use((0, import_cookie_parser.default)());
+app.use(admin_policy_default);
 app.use(auth_default);
 app.use(products_default);
 app.use(variants_default);

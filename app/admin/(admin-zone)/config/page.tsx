@@ -1,4 +1,5 @@
 import { getAdminSession } from "@/lib/auth";
+import { canOpenPage } from "@/lib/admin-access";
 import Link from "next/link";
 import {
   BarChart2, Settings, Megaphone, Palette,
@@ -67,7 +68,8 @@ const ITEMS = [
 ];
 
 export default async function AdminConfigPage() {
-  await getAdminSession();
+  const session = await getAdminSession();
+  const items   = session ? ITEMS.filter(i => canOpenPage(session, i.href)) : [];
 
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 py-10">
@@ -81,7 +83,7 @@ export default async function AdminConfigPage() {
       </div>
 
       <div className="grid sm:grid-cols-2 gap-3">
-        {ITEMS.map(({ label, desc, href, icon: Icon, color }) => (
+        {items.map(({ label, desc, href, icon: Icon, color }) => (
           <Link
             key={href}
             href={href}
