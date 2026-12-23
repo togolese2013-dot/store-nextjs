@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Eye, MoreVertical, PackageCheck, Pencil, Printer, Trash2 } from "lucide-react";
+import { Eye, MoreVertical, Pencil, Printer, Trash2, Truck } from "lucide-react";
 import type { Facture, FactureItem } from "@/lib/admin-db";
 import { formatPrice } from "@/lib/utils";
 
@@ -66,20 +66,21 @@ function Tag({ label, color }: { label: string; color: string }) {
   return <span className={`inline-flex px-2 py-0.5 rounded-[8px] text-xs font-semibold whitespace-nowrap ${color}`}>{label}</span>;
 }
 
-const ICON_BUTTON = "w-9 h-9 inline-flex items-center justify-center rounded-[10px] text-slate-600 hover:bg-slate-200/70 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600";
+const ICON_BUTTON = "w-9 h-9 inline-flex items-center justify-center rounded-[10px] text-slate-600 hover:bg-slate-200/70 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 aria-expanded:bg-emerald-800 aria-expanded:text-white";
 const HEADERS = ["Date", "Référence", "Client", "Montant", "Statut", "Paiement", "Vendeur", "Actions"];
-const MENU_WIDTH = 208;
+const MENU_WIDTH = 264;
 
 export default function VentesTable({ ventes, canEdit, canDelete, onView, onEdit, onPrint, onDelete, onDelivered }: Props) {
   // Fixed position: the table scrolls sideways and would cut a menu placed inside it
-  const [menu, setMenu] = useState<{ vente: Facture; left: number; top: number } | null>(null);
+  // On phones ("sheet") it slides over the bottom of the screen instead.
+  const [menu, setMenu] = useState<{ vente: Facture; left: number; top?: number; bottom?: number; sheet: boolean } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const opener  = useRef<HTMLButtonElement | null>(null);
 
   const actionsOf = useCallback((f: Facture) => [
     { label: "Voir le détail", icon: Eye, run: () => onView(f), show: true },
     { label: "Modifier", icon: Pencil, run: () => onEdit(f), show: canEdit && f.statut !== "annule" },
-    { label: "Valider la livraison", icon: PackageCheck, run: () => onDelivered(f.order_id!),
+    { label: "Valider la livraison", icon: Truck, run: () => onDelivered(f.order_id!),
       show: f.source === "site_order" && !!f.order_id && f.order_status !== "delivered" && f.order_status !== "cancelled" },
     { label: "Supprimer", icon: Trash2, run: () => onDelete(f), show: canDelete && f.source !== "site_order", danger: true },
   ].filter(a => a.show), [canEdit, canDelete, onView, onEdit, onDelete, onDelivered]);
@@ -87,23 +88,24 @@ export default function VentesTable({ ventes, canEdit, canDelete, onView, onEdit
   function toggleMenu(e: React.MouseEvent<HTMLButtonElement>, vente: Facture) {
     if (menu?.vente.id === vente.id) { setMenu(null); return; }
     const box    = e.currentTarget.getBoundingClientRect();
-    const height = actionsOf(vente).length * 44 + 12;
+    const height = actionsOf(vente).length * 42 + 90; // rows, sale reminder, separators and padding
     opener.current = e.currentTarget;
     setMenu({
       vente,
+      sheet: window.innerWidth < 768,
       left: Math.max(8, Math.min(box.right, window.innerWidth - 8) - MENU_WIDTH),
-      top:  box.bottom + height + 8 > window.innerHeight ? Math.max(8, box.top - height - 4) : box.bottom + 4,
+      ...(box.bottom + height + 8 > window.innerHeight && box.top > height
+        ? { bottom: window.innerHeight - box.top + 4 }
+        : { top: box.bottom + 4 }),
     });
   }
 
   useEffect(() => {
     if (!menu) return;
-    menuRef.current?.querySelector("button")?.focus({ preventScroll: true });
+    // The sheet takes the focus itself, so that no action looks already chosen
+    if (menu.sheet) menuRef.current?.focus({ preventScroll: true });
+    else menuRef.current?.querySelector("button")?.focus({ preventScroll: true });
     const close     = () => setMenu(null);
-    const onPointer = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (!menuRef.current?.contains(target) && !opener.current?.contains(target)) close();
-    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") { close(); opener.current?.focus(); }
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -112,12 +114,12 @@ export default function VentesTable({ ventes, canEdit, canDelete, onView, onEdit
       const next    = buttons.indexOf(document.activeElement as HTMLButtonElement) + (e.key === "ArrowDown" ? 1 : -1);
       buttons[(next + buttons.length) % buttons.length]?.focus();
     };
-    document.addEventListener("pointerdown", onPointer);
     document.addEventListener("keydown", onKey);
-    window.addEventListener("scroll", close, true);
-    window.addEventListener("resize", close);
+    if (!menu.sheet) {
+      window.addEventListener("scroll", close, true);
+      window.addEventListener("resize", close);
+    }
     return () => {
-      document.removeEventListener("pointerdown", onPointer);
       document.removeEventListener("keydown", onKey);
       window.removeEventListener("scroll", close, true);
       window.removeEventListener("resize", close);
@@ -216,15 +218,40 @@ export default function VentesTable({ ventes, canEdit, canDelete, onView, onEdit
       </div>
 
       {menu && (
-        <div ref={menuRef} role="menu" aria-label={`Actions pour ${menu.vente.reference}`}
-          style={{ left: menu.left, top: menu.top, width: MENU_WIDTH }} className="fixed z-40 bg-white rounded-[12px] shadow-xl p-1.5">
-          {actionsOf(menu.vente).map(a => (
-            <button key={a.label} type="button" role="menuitem" onClick={() => { setMenu(null); a.run(); }}
-              className={`w-full h-11 px-3 flex items-center gap-2.5 rounded-[8px] text-sm font-medium text-left focus:outline-none ${a.danger ? "text-red-700 hover:bg-red-50 focus-visible:bg-red-50" : "text-slate-700 hover:bg-slate-100 focus-visible:bg-slate-100"}`}>
-              <a.icon className="w-4 h-4" /> {a.label}
-            </button>
-          ))}
-        </div>
+        <>
+          {/* Catches the closing click, which would otherwise open the sale underneath */}
+          <div className={`fixed inset-0 z-50 ${menu.sheet ? "bg-slate-900/50" : ""}`} onClick={() => setMenu(null)} />
+          <div ref={menuRef} role="menu" tabIndex={-1} aria-label={`Actions pour ${menu.vente.reference}`}
+            style={menu.sheet ? undefined : { left: menu.left, top: menu.top, bottom: menu.bottom, width: MENU_WIDTH }}
+            className={`fixed z-50 bg-white shadow-xl focus:outline-none ${menu.sheet
+              ? "inset-x-0 bottom-0 rounded-t-[18px] px-3 pt-2.5 pb-[max(1rem,env(safe-area-inset-bottom))]"
+              : "rounded-[12px] p-1.5"}`}>
+            {menu.sheet && <div aria-hidden="true" className="w-10 h-1 mx-auto mb-2 rounded-full bg-slate-300" />}
+            <div className="px-2.5 pt-1.5 pb-2">
+              <p className="text-xs text-slate-600">{describe(menu.vente).reference}</p>
+              <p className={`flex gap-1 font-semibold text-slate-900 ${menu.sheet ? "text-base" : "text-sm"}`}>
+                <span className="truncate">{menu.vente.client_nom}</span>
+                <span className="shrink-0">· {formatPrice(describe(menu.vente).total)}</span>
+              </p>
+            </div>
+            {actionsOf(menu.vente).map((a, i) => (
+              <div key={a.label} role="none">
+                {(i === 0 || a.danger) && <div aria-hidden="true" className="h-px mx-1 my-1 bg-slate-200" />}
+                <button type="button" role="menuitem" onClick={() => { setMenu(null); a.run(); }}
+                  className={`w-full flex items-center gap-2.5 px-2.5 rounded-[9px] font-medium text-left transition-colors focus:outline-none ${menu.sheet ? "h-[52px] text-[15px]" : "h-[42px] text-sm"} ${a.danger
+                    ? "text-red-700 hover:bg-red-50 focus:bg-red-50"
+                    : "text-slate-700 hover:bg-emerald-100 hover:text-emerald-800 focus:bg-emerald-100 focus:text-emerald-800"}`}>
+                  {menu.sheet ? (
+                    <span className={`w-8 h-8 shrink-0 inline-flex items-center justify-center rounded-[9px] ${a.danger ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-800"}`}>
+                      <a.icon className="w-[18px] h-[18px]" />
+                    </span>
+                  ) : <a.icon className="w-[18px] h-[18px] shrink-0" />}
+                  {a.label}
+                </button>
+              </div>
+            ))}
+          </div>
+        </>
       )}
     </>
   );

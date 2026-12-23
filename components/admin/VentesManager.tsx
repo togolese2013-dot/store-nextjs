@@ -80,9 +80,9 @@ const STATUTS_PAIEMENT = [
   { value: "non_paye",   label: "Non payé",         color: "border-red-400 bg-red-50 text-red-700" },
 ];
 
-const FACTURE_STATUTS: { value: Facture["statut"]; label: string; color: string }[] = [
-  { value: "brouillon", label: "Brouillon", color: "bg-slate-100 text-slate-600" },
-  { value: "valide",    label: "Validé",    color: "bg-blue-100 text-blue-700" },
+const FACTURE_STATUTS: { value: Facture["statut"]; label: string }[] = [
+  { value: "brouillon", label: "Brouillon" },
+  { value: "valide",    label: "Validé" },
 ];
 
 const isPaid = (f: Facture) => f.statut === "paye" || f.statut_paiement === "paye_total" || f.statut_paiement === "paye";
@@ -1153,27 +1153,28 @@ export default function VentesManager({
       ════════════════════════════════════ */}
       {editState && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setEditState(null)} />
-          <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto">
-            <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-slate-100">
-              <div>
-                <h3 className="font-bold text-slate-900 text-lg">Modifier la vente</h3>
-                <p className="text-xs text-slate-400 font-mono mt-0.5">{editState.facture.reference.replace(/-\d{4}$/, "")}</p>
+          <div className="absolute inset-0 bg-slate-900/50" onClick={() => setEditState(null)} />
+          <div role="dialog" aria-modal="true" aria-labelledby="modifier-vente"
+            className="relative bg-white rounded-[12px] shadow-xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-4 border-b border-slate-200">
+              <div className="min-w-0">
+                <h3 id="modifier-vente" className="font-bold text-slate-900 text-lg">Modifier la vente</h3>
+                <p className="mt-0.5 text-sm text-slate-600 break-words">{editState.facture.reference.replace(/-\d{4}$/, "")} · {editState.facture.client_nom}</p>
               </div>
-              <button onClick={() => setEditState(null)} className="p-2 rounded-xl hover:bg-slate-100 text-slate-500 transition-colors"><X className="w-4 h-4" /></button>
+              <button type="button" aria-label="Fermer" onClick={() => setEditState(null)} className="w-10 h-10 -mt-1.5 -mr-2 shrink-0 inline-flex items-center justify-center rounded-[10px] hover:bg-slate-100 text-slate-600 transition-colors"><X className="w-5 h-5" /></button>
             </div>
-            <div className="px-6 py-5 space-y-4">
+            <div className="p-5 space-y-5">
               {/* Statut facture: "Payé" and "Annulé" are the result of a payment or a cancellation */}
               {["brouillon", "valide"].includes(editState.facture.statut) && (
                 <div>
-                  <p className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Statut</p>
+                  <p className="mb-2 text-sm font-semibold text-slate-700">Statut</p>
                   <div className="grid grid-cols-2 gap-2">
                     {FACTURE_STATUTS.map(s => (
                       <button key={s.value} type="button"
                         aria-pressed={editState.statut === s.value}
                         onClick={() => setEditState(p => p ? { ...p, statut: s.value } : p)}
-                        className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-all ${editState.statut === s.value ? `${s.color} border-current ring-2 ring-offset-1 ring-current` : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>
-                        {s.label}
+                        className={`h-11 px-3 inline-flex items-center justify-center gap-2 rounded-[10px] text-sm font-semibold transition-colors ${editState.statut === s.value ? "bg-emerald-100 text-emerald-800" : "bg-slate-200/70 text-slate-700 hover:bg-slate-200"}`}>
+                        {editState.statut === s.value && <Check className="w-4 h-4 shrink-0" />} {s.label}
                       </button>
                     ))}
                   </div>
@@ -1181,48 +1182,49 @@ export default function VentesManager({
               )}
               {/* Paiement: recorded on the sale page, so that the cash register is updated */}
               {editState.facture.source !== "site_order" && !isPaid(editState.facture) && (
-                <div className="flex items-center justify-between gap-3 p-3 bg-amber-50 border border-amber-200 rounded-xl">
+                <div className="flex items-center justify-between gap-3 p-3 bg-amber-100 rounded-[10px]">
                   <p className="text-sm text-amber-800">
                     {editState.facture.statut_paiement === "acompte" ? "Acompte versé, solde à encaisser." : "Vente non payée."}
                   </p>
                   <button type="button" onClick={() => router.push(`/admin/ventes/${editState.facture.id}?encaisser=1`)}
-                    className="shrink-0 px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition-colors">
+                    className="shrink-0 h-10 px-4 rounded-[10px] bg-emerald-800 text-white text-sm font-semibold hover:bg-emerald-900 transition-colors">
                     Encaisser
                   </button>
                 </div>
               )}
               {/* Mode paiement */}
               <div>
-                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Mode de paiement</label>
+                <p className="mb-2 text-sm font-semibold text-slate-700">Mode de paiement</p>
                 <div className="grid grid-cols-2 gap-2">
                   {MODES_PAIEMENT.map(m => (
-                    <button key={m.value}
+                    <button key={m.value} type="button"
+                      aria-pressed={editState.mode_paiement === m.value}
                       onClick={() => setEditState(p => p ? { ...p, mode_paiement: m.value } : p)}
-                      className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold transition-all ${editState.mode_paiement === m.value ? "border-amber-400 bg-amber-50 text-amber-700 ring-2 ring-offset-1 ring-amber-300" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>
-                      <m.icon className="w-3.5 h-3.5" /> {m.label}
+                      className={`min-h-11 px-3 py-1.5 flex items-center gap-2 rounded-[10px] text-sm font-semibold text-left leading-tight transition-colors ${editState.mode_paiement === m.value ? "bg-emerald-100 text-emerald-800" : "bg-slate-200/70 text-slate-700 hover:bg-slate-200"}`}>
+                      <m.icon className="w-4 h-4 shrink-0" /> {m.label}
                     </button>
                   ))}
                 </div>
               </div>
               {editState.error && (
-                <div className="flex items-center gap-2 px-3 py-2.5 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">
+                <div className="flex items-center gap-2 px-3 py-2.5 bg-red-100 rounded-[10px] text-red-800 text-sm">
                   <AlertTriangle className="w-4 h-4 shrink-0" /> {editState.error}
                 </div>
               )}
               <div className="flex gap-2 pt-1">
                 <button onClick={submitEdit} disabled={editState.saving}
-                  className="flex-1 flex items-center justify-center gap-2 py-3 rounded-2xl bg-amber-500 text-white font-bold text-sm hover:bg-amber-600 disabled:opacity-50 transition-all">
+                  className="flex-1 h-11 flex items-center justify-center gap-2 rounded-[10px] bg-emerald-800 text-white font-semibold text-sm hover:bg-emerald-900 disabled:opacity-50 transition-colors">
                   {editState.saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
                   Enregistrer
                 </button>
                 <button onClick={() => setEditState(null)}
-                  className="px-4 py-3 rounded-2xl border border-slate-200 text-slate-600 text-sm font-semibold hover:bg-slate-50 transition-colors">
-                  Annuler
+                  className="h-11 px-4 rounded-[10px] bg-slate-200/70 text-slate-700 text-sm font-semibold hover:bg-slate-200 transition-colors">
+                  Fermer
                 </button>
               </div>
               {editState.facture.source !== "site_order" && (
                 <button type="button" onClick={() => openCancel(editState.facture)}
-                  className="w-full py-2.5 text-sm font-semibold text-red-600 hover:bg-red-50 rounded-xl transition-colors">
+                  className="w-full h-11 text-sm font-semibold text-red-700 hover:bg-red-50 rounded-[10px] transition-colors">
                   Annuler la vente…
                 </button>
               )}
