@@ -3,75 +3,35 @@ import { getAdminById, getUtilisateurById } from "@/lib/admin-db";
 import type { AdminPermissions } from "@/lib/admin-permissions";
 import { ADMIN_MODULES, getAccessibleModules, type ModuleKey } from "@/lib/admin-permissions";
 import { canOpenPage } from "@/lib/admin-access";
+import Image from "next/image";
 import Link from "next/link";
-import { Package, ShoppingBag, Settings, Users, ArrowRight, BarChart2, Sparkles } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import AdminUserChip from "@/components/admin/AdminUserChip";
+import WorkspaceArt, { type WorkspaceKey } from "@/components/admin/WorkspaceArt";
 
 export const metadata = { title: "Accueil Admin" };
 
-const ALL_MODULES = [
-  {
-    key:   "magasin",
-    label: "Magasin",
-    sub:   "GESTION DES STOCKS",
-    desc:  "Produits, catégories, marques, fournisseurs, achats",
-    href:  "/admin/products",
-    icon:  Package,
-    grad:  "from-brand-900 to-brand-800",
-    dot:   "bg-brand-400",
-  },
-  {
-    key:   "boutique",
-    label: "Boutique",
-    sub:   "VENTES & CAISSE",
-    desc:  "Ventes du jour, stock boutique, finance, clients physiques",
-    href:  "/admin/ventes",
-    icon:  ShoppingBag,
-    grad:  "from-amber-600 to-amber-500",
-    dot:   "bg-amber-300",
-  },
-  {
-    key:   "store",
-    label: "Store",
-    sub:   "E-COMMERCE",
-    desc:  "Commandes en ligne, coupons, zones de livraison, paiements",
-    href:  "/admin/store",
-    icon:  Settings,
-    grad:  "from-emerald-800 to-emerald-700",
-    dot:   "bg-emerald-400",
-  },
-  {
-    key:   "crm",
-    label: "CRM",
-    sub:   "RELATION CLIENT",
-    desc:  "Comptes clients, fidélité, parrainage, newsletter, WhatsApp",
-    href:  "/admin/crm",
-    icon:  Users,
-    grad:  "from-indigo-800 to-indigo-700",
-    dot:   "bg-indigo-400",
-  },
-  {
-    key:   "admin",
-    label: "Admin",
-    sub:   "CONFIG & RAPPORTS",
-    desc:  "Réglages, apparence, hero, domaine, utilisateurs, rapports",
-    href:  "/admin/config",
-    icon:  BarChart2,
-    grad:  "from-violet-800 to-violet-700",
-    dot:   "bg-violet-400",
-  },
+interface Workspace {
+  key:   WorkspaceKey;
+  label: string;
+  desc:  string;
+  href:  string;
+  /** Card colour, and the text colour that reads on it */
+  color: string;
+  ink:   string;
+}
+
+const ALL_MODULES: Workspace[] = [
+  { key: "magasin",  label: "Magasin",  desc: "Produits, stock et achats", href: "/admin/products", color: "#14532D", ink: "#FFFFFF" },
+  { key: "boutique", label: "Boutique", desc: "Ventes, caisse et clients", href: "/admin/ventes",   color: "#FBB434", ink: "#2A1800" },
+  { key: "store",    label: "Store",    desc: "Commandes en ligne",        href: "/admin/store",    color: "#8FDDB8", ink: "#06291F" },
+  { key: "crm",      label: "CRM",      desc: "Clients et messages",       href: "/admin/crm",      color: "#3B3FA8", ink: "#FFFFFF" },
+  { key: "admin",    label: "Admin",    desc: "Réglages et rapports",      href: "/admin/config",   color: "#CDBDF5", ink: "#23124F" },
 ];
 
 // Not a module: a page of its own, shown to whoever may open it
-const ASSISTANT = {
-  key:   "assistant",
-  label: "Assistant IA",
-  sub:   "RÉSUMÉ & CONSEILS",
-  desc:  "Résumé du jour, prévisions de stock, anomalies, ventes à encaisser",
-  href:  "/admin/assistant",
-  icon:  Sparkles,
-  grad:  "from-slate-900 to-slate-800",
-  dot:   "bg-slate-400",
+const ASSISTANT: Workspace = {
+  key: "assistant", label: "Assistant IA", desc: "Résumé et conseils", href: "/admin/assistant", color: "#141A1F", ink: "#FFFFFF",
 };
 
 export default async function AdminHomePage() {
@@ -123,68 +83,51 @@ export default async function AdminHomePage() {
   if (session && canOpenPage(account, ASSISTANT.href)) MODULES.push(ASSISTANT);
 
   return (
-    <div className="fixed inset-0 bg-slate-50 overflow-y-auto flex flex-col">
+    <div className="fixed inset-0 bg-[#E9EEEB] sm:bg-white overflow-y-auto">
       {session && <AdminUserChip nom={session.nom} role={role} />}
-      <div className="flex-1 flex flex-col items-center px-6 sm:px-10 pt-[10vh] pb-16">
-        <div className="w-full max-w-3xl">
 
-          <div className="text-center mb-10">
-            <h1 className="font-display font-800 text-3xl sm:text-4xl text-slate-900 mb-2">
-              Que souhaitez-vous gérer ?
-            </h1>
-            <p className="text-slate-400 text-sm">Sélectionnez un espace de travail</p>
-          </div>
-
-          {MODULES.length === 0 ? (
-            <div className="text-center py-16 text-slate-400">
-              <p className="text-lg font-semibold mb-2">Aucun accès configuré</p>
-              <p className="text-sm">Contactez votre administrateur pour obtenir des permissions.</p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-3 sm:gap-5">
-              {MODULES.map(({ key, label, sub, desc, href, icon: Icon, grad, dot }, idx) => (
-                <Link
-                  key={key}
-                  href={href}
-                  className={[
-                    `group relative flex flex-col justify-between bg-gradient-to-br ${grad}`,
-                    "rounded-2xl p-4 sm:p-7 min-h-[155px] sm:min-h-[200px] overflow-hidden",
-                    "hover:shadow-2xl hover:-translate-y-1 transition-all duration-300",
-                    idx === MODULES.length - 1 && MODULES.length % 2 !== 0
-                      ? "col-span-2 max-w-sm mx-auto w-full"
-                      : "",
-                  ].filter(Boolean).join(" ")}
-                >
-                  <div className="absolute -top-8 -right-8 w-32 h-32 rounded-full bg-white/5 pointer-events-none" />
-                  <div className="absolute -bottom-6 -left-6 w-24 h-24 rounded-full bg-white/5 pointer-events-none" />
-
-                  <div className="flex items-start justify-between relative z-10 gap-1">
-                    <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-2xl bg-white/20 backdrop-blur-sm flex items-center justify-center shrink-0">
-                      <Icon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                    </div>
-                    <span className="flex items-center gap-1 px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded-full bg-white/15 border border-white/20 text-white/70 text-[8px] sm:text-[10px] font-bold tracking-widest leading-tight text-right">
-                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dot}`} />
-                      <span className="hidden sm:inline">{sub}</span>
-                      <span className="sm:hidden">{sub.split(" ")[0]}</span>
-                    </span>
-                  </div>
-
-                  <div className="relative z-10 mt-3">
-                    <h2 className="font-display font-800 text-xl sm:text-3xl text-white leading-none mb-1.5">
-                      {label}
-                    </h2>
-                    <p className="text-white/55 text-[11px] sm:text-sm leading-snug line-clamp-2 mb-3">{desc}</p>
-                    <div className="flex items-center gap-1 text-white/0 group-hover:text-white/80 transition-all duration-200 text-xs font-semibold">
-                      Accéder <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
-                    </div>
-                  </div>
-                </Link>
-              ))}
-            </div>
-          )}
-
-        </div>
+      <div className="flex items-center gap-3 h-[76px] px-5 sm:px-8">
+        <Image src="/logo-togolese-icon.svg" alt="" width={36} height={36} unoptimized />
+        <span className="font-display font-bold text-lg tracking-tight text-[#10201A]">Togolese Shop</span>
       </div>
+
+      <main className="max-w-[1160px] mx-auto px-5 sm:px-8 pt-2 sm:pt-5 pb-7 sm:pb-10">
+        <h1 className="font-display font-bold text-[22px] sm:text-[44px] leading-[1.15] text-[#10201A] mb-5 sm:mb-8">
+          Que souhaitez-vous gérer&nbsp;?
+        </h1>
+
+        {MODULES.length === 0 ? (
+          <div className="text-center py-16 text-slate-600">
+            <p className="text-lg font-semibold mb-2">Aucun accès configuré</p>
+            <p className="text-sm">Contactez votre administrateur pour obtenir des permissions.</p>
+          </div>
+        ) : (
+          // Phone: a list of white rows. From sm: large cards in the colour of the workspace.
+          <nav aria-label="Espaces de travail" className="grid gap-2.5 sm:gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {MODULES.map(({ key, label, desc, href, color, ink }) => (
+              <Link
+                key={key}
+                href={href}
+                style={{ "--card": color, "--ink": ink } as React.CSSProperties}
+                className="flex items-center gap-3 p-2.5 rounded-[16px] bg-white text-[#10201A] transition-shadow
+                  sm:flex-col sm:items-stretch sm:justify-between sm:gap-3 sm:min-h-[280px] sm:p-6 sm:rounded-[24px]
+                  sm:bg-[var(--card)] sm:text-[var(--ink)] sm:hover:shadow-xl
+                  focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#10201A]"
+              >
+                <span className="flex items-center justify-center shrink-0 w-[88px] h-[84px] rounded-[10px] bg-[var(--card)]
+                  sm:order-last sm:self-end sm:w-auto sm:h-auto sm:bg-transparent">
+                  <WorkspaceArt name={key} className="w-[68px] sm:w-[168px] h-auto" />
+                </span>
+                <span className="flex-1 sm:flex-none min-w-0">
+                  <span className="block font-display font-bold text-xl sm:text-[32px] leading-[1.1] tracking-tight">{label}</span>
+                  <span className="block mt-1 sm:mt-1.5 text-[13px] sm:text-base leading-snug text-[#53645C] sm:text-inherit">{desc}</span>
+                </span>
+                <ChevronRight className="w-5 h-5 shrink-0 text-[#53645C] sm:hidden" aria-hidden="true" />
+              </Link>
+            ))}
+          </nav>
+        )}
+      </main>
     </div>
   );
 }
