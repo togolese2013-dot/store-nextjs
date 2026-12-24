@@ -63,7 +63,7 @@ export default function AdminLoginPage() {
   }
 
   return (
-    <main className="min-h-dvh flex sm:items-center justify-center bg-white sm:bg-surface-3 sm:p-6">
+    <main className="min-h-dvh flex items-center justify-center bg-white sm:bg-surface-3 sm:p-6">
       <div className="w-full max-w-[420px] px-6 py-12 sm:p-9 bg-white sm:rounded-2xl sm:border sm:border-slate-200 sm:shadow-sm">
         <h1 className="font-display font-bold text-2xl text-slate-900">Se connecter</h1>
         <p className="mt-1 mb-7 text-sm text-slate-600">Accéder à l&apos;administration</p>
