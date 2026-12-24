@@ -34,6 +34,8 @@ interface Dette  { montant: number; factures: number; jours_retard: number; depu
 const SHOW_FAVORIS: boolean = false;
 /** Hidden too. A sale put on hold with a delivery still shows it, so that none is created unseen. */
 const SHOW_LIVRAISON: boolean = false;
+/** Putting a sale on hold, and the list of held sales: hidden too, the shop does not use them. */
+const SHOW_ATTENTE: boolean = false;
 // 16px text on phones: iPhones zoom in on smaller fields
 const FIELD = INPUT.replace("h-11 ", "");
 
@@ -157,6 +159,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
   const [attente,     setAttente]     = useState<VenteEnAttente[]>([]);
   const [showAttente, setShowAttente] = useState(false);
   const loadAttente = useCallback(() => {
+    if (!SHOW_ATTENTE) return;
     fetch("/api/admin/ventes/attente")
       .then(res => (res.ok ? res.json() : null))
       .then(data => { if (data) setAttente(data.items); })
@@ -368,10 +371,12 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
           <h1 className="text-xl font-bold text-slate-900 leading-tight">Nouvelle vente</h1>
           {proforma && devisId && <p className="text-[13px] text-slate-600">Depuis le proforma {proforma.reference}</p>}
         </div>
-        <div className="flex gap-2 max-sm:w-full">
-          <button type="button" onClick={() => { loadAttente(); setShowAttente(true); }} className={`${SECONDARY} shrink-0 whitespace-nowrap`}>En attente ({attente.length})</button>
-          <button type="button" onClick={mettreEnAttente} disabled={saving} className={`${SECONDARY} whitespace-nowrap max-sm:flex-1`}><PauseCircle className="w-4 h-4" /> Mettre en attente</button>
-        </div>
+        {SHOW_ATTENTE && (
+          <div className="flex gap-2 max-sm:w-full">
+            <button type="button" onClick={() => { loadAttente(); setShowAttente(true); }} className={`${SECONDARY} shrink-0 whitespace-nowrap`}>En attente ({attente.length})</button>
+            <button type="button" onClick={mettreEnAttente} disabled={saving} className={`${SECONDARY} whitespace-nowrap max-sm:flex-1`}><PauseCircle className="w-4 h-4" /> Mettre en attente</button>
+          </div>
+        )}
       </div>
 
       <div className={`${COMPACT} mt-3 sm:mt-5 grid gap-2.5 lg:gap-3 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_360px] items-start`}>

@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Printer, X } from "lucide-react";
+import { Loader2, Printer, X } from "lucide-react";
 import type { Devis } from "@/lib/admin-db";
 import { montantEnLettres } from "@/lib/montant-en-lettres";
 import { parseItems } from "@/lib/recu";
@@ -56,8 +56,23 @@ export default function ProformaDocPrint({ devis, onClose }: { devis: Devis; onC
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  async function print() {
-    await document.fonts.ready;
+  // The font is loaded before the button can be used. A slow network must not block it for long.
+  const [ready, setReady] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setReady(true), 3000);
+    return () => clearTimeout(timer);
+  }, []);
+  useEffect(() => { if (ready) button.current?.focus(); }, [ready]);
+
+  function fontListed() {
+    Promise.all([400, 600, 700].map(weight => document.fonts.load(`${weight} 1em Montserrat`)))
+      .catch(() => { /* printed with the fallback font */ })
+      .finally(() => setReady(true));
+  }
+
+  // Nothing may be awaited here: iPhones can block a print that does not start right from the tap
+  function print() {
     // Browsers name the PDF after the title of the page
     const title = document.title;
     document.title = `Proforma ${reference}`;
@@ -69,13 +84,13 @@ export default function ProformaDocPrint({ devis, onClose }: { devis: Devis; onC
     <div id="proforma-print" role="dialog" aria-modal="true" aria-label={`Proforma ${reference}`}
       className="fixed inset-0 z-50 overflow-auto bg-black/70 p-4 pt-20 print:static print:overflow-visible print:bg-white print:p-0">
       {/* The shop's theme names this font without loading it */}
-      <link rel="stylesheet" href={fontUrl("Montserrat")} />
+      <link rel="stylesheet" href={fontUrl("Montserrat")} onLoad={fontListed} onError={() => setReady(true)} />
       <style>{PRINT_CSS}</style>
 
       <div className="fixed top-4 right-4 z-10 flex items-center gap-2 print:hidden">
-        <button type="button" autoFocus onClick={print}
-          className="h-11 px-5 inline-flex items-center gap-2 rounded-[10px] bg-emerald-800 hover:bg-emerald-900 text-white text-sm font-semibold shadow-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
-          <Printer className="w-4 h-4" /> Imprimer ou PDF
+        <button ref={button} type="button" onClick={print} disabled={!ready}
+          className="h-11 px-5 inline-flex items-center gap-2 rounded-[10px] bg-emerald-800 hover:bg-emerald-900 text-white text-sm font-semibold shadow-lg transition-colors disabled:cursor-wait focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+          {ready ? <Printer className="w-4 h-4" /> : <Loader2 className="w-4 h-4 animate-spin" />} Imprimer ou PDF
         </button>
         <button type="button" aria-label="Fermer" onClick={onClose}
           className="w-11 h-11 inline-flex items-center justify-center rounded-[10px] bg-white hover:bg-slate-100 text-slate-700 shadow-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600">
