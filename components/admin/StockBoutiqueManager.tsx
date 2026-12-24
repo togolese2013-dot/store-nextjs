@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowDownLeft, QrCode, Check, ChevronLeft, ChevronRight, Loader2, Package, Search, X } from "lucide-react";
 import type { BoutiqueJour, BoutiqueMouvement, BoutiqueStats, BoutiqueStockItem } from "@/lib/admin-db";
+import { moment } from "@/lib/moment";
 import PageHeader from "@/components/admin/PageHeader";
 import StockBoutiqueStats from "@/components/admin/StockBoutiqueStats";
 import StockBoutiqueTable, { canWithdraw } from "@/components/admin/StockBoutiqueTable";
@@ -58,16 +59,6 @@ const LOAD_ERROR = "Le stock n'a pas pu être chargé. Vérifiez la connexion pu
 
 const units     = (n: number) => `${n} unité${n > 1 ? "s" : ""}`;
 const normalize = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-
-/** Day and time in Lomé, identical on the server and in the browser. */
-function moment(value: string) {
-  const date = new Date(value), timeZone = "Africa/Lome";
-  const iso  = (d: Date) => d.toISOString().slice(0, 10); // Lomé is on UTC all year
-  const jour = iso(date) === iso(new Date()) ? "Aujourd'hui"
-    : iso(date) === iso(new Date(Date.now() - 864e5)) ? "Hier"
-    : date.toLocaleDateString("fr-FR", { timeZone });
-  return { jour, heure: date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone }) };
-}
 
 /** An adjustment holds the new stock level, the other movements a number of units. */
 function quantity(m: BoutiqueMouvement) {

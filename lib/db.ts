@@ -278,6 +278,15 @@ async function _ensureReviewsRatingCol() {
   } catch { /* ignore — table may not exist yet */ }
 }
 
+/** Store room stock of a product `p`: the sum of its variants when it has some. */
+const MAGASIN_STOCK = "COALESCE((SELECT SUM(pv.stock) FROM product_variants pv WHERE pv.produit_id = p.id), p.stock_magasin, 0)";
+
+/** Supplier products are left out: they have no stock here. */
+function magasinStatut(statut: "disponible" | "faible" | "epuise"): string {
+  const level = { disponible: "> 5", faible: "BETWEEN 1 AND 5", epuise: "<= 0" }[statut];
+  return `p.entrepot_id IS NULL AND ${MAGASIN_STOCK} ${level}`;
+}
+
 /* ─── Queries ─── */
 export async function getProducts(opts?: {
   categoryId?: number;
@@ -317,9 +326,7 @@ export async function getProducts(opts?: {
   }
   if (promoOnly && cols.remise)  { conditions.push("p.remise > 0"); }
   if (newOnly   && cols.neuf)    { conditions.push("p.neuf = 1"); }
-  if (statut === "disponible")   { conditions.push("COALESCE(p.stock_boutique, 0) > 5"); }
-  if (statut === "faible")       { conditions.push("COALESCE(p.stock_boutique, 0) > 0 AND COALESCE(p.stock_boutique, 0) <= 5"); }
-  if (statut === "epuise")       { conditions.push("COALESCE(p.stock_boutique, 0) = 0"); }
+  if (statut) { conditions.push(magasinStatut(statut)); }
   if (inStock)                   { conditions.push("COALESCE(p.stock_boutique, 0) > 0"); }
   if (minPrice != null && !isNaN(minPrice)) { conditions.push("(CAST(p.prix_unitaire AS SIGNED) - COALESCE(CAST(p.remise AS DECIMAL(10,2)), 0)) >= ?"); params.push(minPrice); }
   if (maxPrice != null && !isNaN(maxPrice)) { conditions.push("(CAST(p.prix_unitaire AS SIGNED) - COALESCE(CAST(p.remise AS DECIMAL(10,2)), 0)) <= ?"); params.push(maxPrice); }
@@ -547,9 +554,7 @@ export async function getProductCount(opts?: {
   if (promoOnly && cols.remise) { conditions.push("p.remise > 0"); }
   if (newOnly   && cols.neuf)   { conditions.push("p.neuf = 1"); }
   if (inStock)  { conditions.push("COALESCE(p.stock_boutique, 0) > 0"); }
-  if (statut === "disponible")  { conditions.push("COALESCE(p.stock_boutique, 0) > 5"); }
-  if (statut === "faible")      { conditions.push("COALESCE(p.stock_boutique, 0) > 0 AND COALESCE(p.stock_boutique, 0) <= 5"); }
-  if (statut === "epuise")      { conditions.push("COALESCE(p.stock_boutique, 0) = 0"); }
+  if (statut) { conditions.push(magasinStatut(statut)); }
   if (minPrice != null && !isNaN(minPrice)) { conditions.push("(CAST(p.prix_unitaire AS SIGNED) - COALESCE(CAST(p.remise AS DECIMAL(10,2)), 0)) >= ?"); params.push(minPrice); }
   if (maxPrice != null && !isNaN(maxPrice)) { conditions.push("(CAST(p.prix_unitaire AS SIGNED) - COALESCE(CAST(p.remise AS DECIMAL(10,2)), 0)) <= ?"); params.push(maxPrice); }
   if (entrepotId != null) { conditions.push("p.entrepot_id = ?"); params.push(entrepotId); }

@@ -38,21 +38,25 @@ interface FenetreProps {
   /** While saving, the window cannot be closed by mistake */
   busy?:     boolean;
   wide?:     boolean;
+  /** Long form: only the cross or its button closes it, so that nothing typed is lost by mistake */
+  stay?:     boolean;
   onClose:   () => void;
   children:  React.ReactNode;
 }
 
 /** Window of the admin: title, content, closed by Escape, the cross or a click outside. */
-export default function Fenetre({ title, subtitle, busy = false, wide = false, onClose, children }: FenetreProps) {
+export default function Fenetre({ title, subtitle, busy = false, wide = false, stay = false, onClose, children }: FenetreProps) {
   const id    = useId();
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(() => {});
   close.current = () => { if (!busy) onClose(); };
+  const locked = useRef(stay);
+  locked.current = stay;
 
   useEffect(() => {
     const opener = document.activeElement;
     if (!panel.current?.contains(opener)) panel.current?.focus({ preventScroll: true });
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close.current(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !locked.current) close.current(); };
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
@@ -62,7 +66,7 @@ export default function Fenetre({ title, subtitle, busy = false, wide = false, o
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-slate-900/50" onClick={() => close.current()} />
+      <div className="absolute inset-0 bg-slate-900/50" onClick={() => { if (!stay) close.current(); }} />
       <div ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={id}
         className={`relative bg-white rounded-[12px] shadow-xl w-full ${wide ? "max-w-3xl" : "max-w-md"} max-h-[calc(100dvh-2rem)] overflow-y-auto focus:outline-none`}>
         <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-4 border-b border-slate-200">

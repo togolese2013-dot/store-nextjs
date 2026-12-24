@@ -2003,6 +2003,46 @@ export async function getStockStats() {
   };
 }
 
+export interface MagasinResume {
+  /** Products of the shop by stock level, supplier products left out */
+  niveaux: { disponible: number; faible: number; epuise: number };
+  /** Units in and out over the last 7 days, oldest first */
+  jours:   { jour: string; entrees: number; sorties: number }[];
+}
+
+/** Figures of the store room, with the stock of the variants. */
+export async function getMagasinResume(): Promise<MagasinResume> {
+  const [[levels], [moves]] = await Promise.all([
+    db.execute<mysql.RowDataPacket[]>(
+      `SELECT SUM(s.stock > 5) AS disponible, SUM(s.stock BETWEEN 1 AND 5) AS faible, SUM(s.stock <= 0) AS epuise
+       FROM (
+         SELECT COALESCE(v.stock, p.stock_magasin, 0) AS stock
+         FROM produits p
+         LEFT JOIN (SELECT produit_id, SUM(stock) AS stock FROM product_variants GROUP BY produit_id) v ON v.produit_id = p.id
+         WHERE p.entrepot_id IS NULL
+       ) s`
+    ),
+    db.execute<mysql.RowDataPacket[]>(
+      `SELECT DATEDIFF(CURDATE(), created_at) AS ago,
+              SUM(CASE WHEN type = 'entree' THEN quantite ELSE 0 END)                        AS entrees,
+              SUM(CASE WHEN type IN ('retrait','sortie','vente') THEN quantite ELSE 0 END)   AS sorties
+       FROM stock_mouvements
+       WHERE created_at >= CURDATE() - INTERVAL 6 DAY AND created_at < CURDATE() + INTERVAL 1 DAY
+         AND status = 'approved'
+       GROUP BY ago`
+    ),
+  ]);
+  const jours = Array.from({ length: 7 }, (_, i) => ({
+    jour: new Date(Date.now() - (6 - i) * 864e5).toISOString().slice(0, 10), entrees: 0, sorties: 0,
+  }));
+  for (const r of moves) {
+    const day = jours[6 - Number(r.ago)];
+    if (day) { day.entrees = Number(r.entrees); day.sorties = Number(r.sorties); }
+  }
+  const l = levels[0];
+  return { niveaux: { disponible: Number(l?.disponible ?? 0), faible: Number(l?.faible ?? 0), epuise: Number(l?.epuise ?? 0) }, jours };
+}
+
 /* ─── Stock Boutique (tables dédiées boutique_stock + boutique_mouvements) ─── */
 export interface BoutiqueStockItem {
   produit_id:    number;

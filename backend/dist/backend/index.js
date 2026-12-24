@@ -293,6 +293,10 @@ async function _ensureReviewsRatingCol() {
   } catch {
   }
 }
+function magasinStatut(statut) {
+  const level = { disponible: "> 5", faible: "BETWEEN 1 AND 5", epuise: "<= 0" }[statut];
+  return `p.entrepot_id IS NULL AND ${MAGASIN_STOCK} ${level}`;
+}
 async function getProducts(opts) {
   const {
     categoryId,
@@ -336,14 +340,8 @@ async function getProducts(opts) {
   if (newOnly && cols.neuf) {
     conditions.push("p.neuf = 1");
   }
-  if (statut === "disponible") {
-    conditions.push("COALESCE(p.stock_boutique, 0) > 5");
-  }
-  if (statut === "faible") {
-    conditions.push("COALESCE(p.stock_boutique, 0) > 0 AND COALESCE(p.stock_boutique, 0) <= 5");
-  }
-  if (statut === "epuise") {
-    conditions.push("COALESCE(p.stock_boutique, 0) = 0");
+  if (statut) {
+    conditions.push(magasinStatut(statut));
   }
   if (inStock) {
     conditions.push("COALESCE(p.stock_boutique, 0) > 0");
@@ -565,14 +563,8 @@ async function getProductCount(opts) {
   if (inStock) {
     conditions.push("COALESCE(p.stock_boutique, 0) > 0");
   }
-  if (statut === "disponible") {
-    conditions.push("COALESCE(p.stock_boutique, 0) > 5");
-  }
-  if (statut === "faible") {
-    conditions.push("COALESCE(p.stock_boutique, 0) > 0 AND COALESCE(p.stock_boutique, 0) <= 5");
-  }
-  if (statut === "epuise") {
-    conditions.push("COALESCE(p.stock_boutique, 0) = 0");
+  if (statut) {
+    conditions.push(magasinStatut(statut));
   }
   if (minPrice != null && !isNaN(minPrice)) {
     conditions.push("(CAST(p.prix_unitaire AS SIGNED) - COALESCE(CAST(p.remise AS DECIMAL(10,2)), 0)) >= ?");
@@ -655,7 +647,7 @@ async function getProductVariants(productId) {
     return [];
   }
 }
-var import_promise, db, _cols, _hasReviews;
+var import_promise, db, _cols, _hasReviews, MAGASIN_STOCK;
 var init_db = __esm({
   "../lib/db.ts"() {
     "use strict";
@@ -664,6 +656,7 @@ var init_db = __esm({
     db = getOrCreatePool();
     _cols = null;
     _hasReviews = null;
+    MAGASIN_STOCK = "COALESCE((SELECT SUM(pv.stock) FROM product_variants pv WHERE pv.produit_id = p.id), p.stock_magasin, 0)";
   }
 });
 
@@ -766,6 +759,7 @@ __export(admin_db_exports, {
   getLivreurInscriptionById: () => getLivreurInscriptionById,
   getLoyaltyHistory: () => getLoyaltyHistory,
   getLoyaltyStats: () => getLoyaltyStats,
+  getMagasinResume: () => getMagasinResume,
   getOrderById: () => getOrderById,
   getOrderEvents: () => getOrderEvents,
   getOrdersStats: () => getOrdersStats,
@@ -2512,6 +2506,42 @@ async function getStockStats() {
     entrees_jour: 0,
     sorties_jour: 0
   };
+}
+async function getMagasinResume() {
+  const [[levels], [moves]] = await Promise.all([
+    db.execute(
+      `SELECT SUM(s.stock > 5) AS disponible, SUM(s.stock BETWEEN 1 AND 5) AS faible, SUM(s.stock <= 0) AS epuise
+       FROM (
+         SELECT COALESCE(v.stock, p.stock_magasin, 0) AS stock
+         FROM produits p
+         LEFT JOIN (SELECT produit_id, SUM(stock) AS stock FROM product_variants GROUP BY produit_id) v ON v.produit_id = p.id
+         WHERE p.entrepot_id IS NULL
+       ) s`
+    ),
+    db.execute(
+      `SELECT DATEDIFF(CURDATE(), created_at) AS ago,
+              SUM(CASE WHEN type = 'entree' THEN quantite ELSE 0 END)                        AS entrees,
+              SUM(CASE WHEN type IN ('retrait','sortie','vente') THEN quantite ELSE 0 END)   AS sorties
+       FROM stock_mouvements
+       WHERE created_at >= CURDATE() - INTERVAL 6 DAY AND created_at < CURDATE() + INTERVAL 1 DAY
+         AND status = 'approved'
+       GROUP BY ago`
+    )
+  ]);
+  const jours = Array.from({ length: 7 }, (_, i) => ({
+    jour: new Date(Date.now() - (6 - i) * 864e5).toISOString().slice(0, 10),
+    entrees: 0,
+    sorties: 0
+  }));
+  for (const r of moves) {
+    const day = jours[6 - Number(r.ago)];
+    if (day) {
+      day.entrees = Number(r.entrees);
+      day.sorties = Number(r.sorties);
+    }
+  }
+  const l = levels[0];
+  return { niveaux: { disponible: Number(l?.disponible ?? 0), faible: Number(l?.faible ?? 0), epuise: Number(l?.epuise ?? 0) }, jours };
 }
 async function getProduitColsAdmin() {
   const [rows] = await db.execute(

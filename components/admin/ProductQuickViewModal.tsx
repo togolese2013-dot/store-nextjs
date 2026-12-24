@@ -1,270 +1,102 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { X, Package, Tag, Boxes, ExternalLink, ChevronLeft, ChevronRight } from "lucide-react";
-import Link from "next/link";
-import { formatPrice } from "@/lib/utils";
+import { useEffect, useState } from "react";
+import { ChevronLeft, ChevronRight, ExternalLink, Package, Pencil } from "lucide-react";
+import { finalPrice, formatPrice, type Product } from "@/lib/utils";
+import Fenetre from "@/components/admin/Fenetre";
+import { niveau, photoUrl } from "@/components/admin/produitStock";
+import { Tag } from "@/components/admin/VentesTable";
+import { PRIMARY, SECONDARY } from "@/components/admin/ui";
 
-interface Product {
-  id:             number;
-  reference:      string;
-  nom:            string;
-  description:    string | null;
-  categorie_nom:  string | null;
-  prix_unitaire:  number;
-  remise:         number;
-  stock_boutique: number;
-  stock_magasin:  number;
-  image_url:      string | null;
-  images:         string[];
-  entrepot_id?:   number | null;
-  entrepot_nom?:  string | null;
-}
+interface Stocks { magasin: number; boutique: number; variantes: number }
 
-interface Props {
-  product: Product;
-  onClose: () => void;
-}
+const ARROW = "absolute top-1/2 -translate-y-1/2 w-9 h-9 inline-flex items-center justify-center rounded-[10px] bg-white/95 text-slate-700 shadow-sm hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600";
 
-function normalizeUrl(url: string): string {
-  if (url.startsWith("http") || url.startsWith("/")) return url;
-  return `/api/uploads/${url}`;
-}
+export default function ProductQuickViewModal({ product, onClose, onEdit }: { product: Product; onClose: () => void; onEdit: () => void }) {
+  const externe = !!product.entrepot_id;
+  // With variants, the stock is the sum of theirs. null while loading
+  const [stocks, setStocks] = useState<Stocks | null>(null);
+  const [index,  setIndex]  = useState(0);
 
-export default function ProductQuickViewModal({ product, onClose }: Props) {
-  const price    = product.remise > 0 ? Math.max(0, product.prix_unitaire - product.remise) : product.prix_unitaire;
-  const hasPromo = product.remise > 0;
-
-  // Fetch variant stocks to display sums (only for non-external products)
-  // undefined = still fetching | null = fetched, no variants | array = fetched, has variants
-  const [variantStocks, setVariantStocks] = useState<{ stock: number; stock_boutique: number }[] | null | undefined>(
-    product.entrepot_id ? null : undefined
-  );
   useEffect(() => {
-    if (product.entrepot_id) return;
-    setVariantStocks(undefined); // reset to loading on product change
-    fetch(`/api/admin/products/${product.id}/variants`)
-      .then(r => r.json())
-      .then((data: unknown) => {
-        if (Array.isArray(data) && data.length > 0) setVariantStocks(data as { stock: number; stock_boutique: number }[]);
-        else setVariantStocks(null); // no variants → use product fields
+    if (externe) return;
+    let current = true;
+    const alone = { magasin: Number(product.stock_magasin ?? 0), boutique: Number(product.stock_boutique ?? 0), variantes: 0 };
+    fetch(`/api/admin/products/${product.id}/variants`).then(r => r.ok ? r.json() : [])
+      .then((list: { stock: number; stock_boutique: number }[]) => {
+        if (!current) return;
+        setStocks(Array.isArray(list) && list.length ? {
+          magasin:   list.reduce((sum, v) => sum + Number(v.stock), 0),
+          boutique:  list.reduce((sum, v) => sum + Number(v.stock_boutique ?? 0), 0),
+          variantes: list.length,
+        } : alone);
       })
-      .catch(() => setVariantStocks(null));
-  }, [product.id, product.entrepot_id]);
+      .catch(() => { if (current) setStocks(alone); });
+    return () => { current = false; };
+  }, [product, externe]);
 
-  // undefined = loading (show —), null = no variants (use product fields), array = use variant sums
-  const displayMagasin  = variantStocks === undefined ? null
-    : variantStocks ? variantStocks.reduce((s, v) => s + Number(v.stock), 0)
-    : (product.stock_magasin  ?? 0);
-  const displayBoutique = variantStocks === undefined ? null
-    : variantStocks ? variantStocks.reduce((s, v) => s + Number(v.stock_boutique), 0)
-    : (product.stock_boutique ?? 0);
-
-  // Build image list: main photo first, then secondary (deduplicated)
-  const mainUrl = product.image_url ? normalizeUrl(product.image_url) : null;
-  const allImages: string[] = [
-    ...(mainUrl ? [mainUrl] : []),
-    ...(product.images || [])
-      .filter(url => url !== product.image_url)
-      .map(normalizeUrl),
-  ];
-
-  const [activeIdx, setActiveIdx] = useState(0);
-  const mainImg = allImages[activeIdx] ?? null;
-
-  const stockTotal = (product.stock_magasin ?? 0) + (product.stock_boutique ?? 0);
-  const stockStatus =
-    stockTotal === 0 ? { label: "Épuisé",     cls: "bg-red-100 text-red-700",     dot: "bg-red-500"   } :
-    stockTotal <= 5  ? { label: "Stock faible", cls: "bg-amber-100 text-amber-700", dot: "bg-amber-500" } :
-                       { label: "Disponible",  cls: "bg-emerald-100 text-emerald-700", dot: "bg-emerald-500" };
+  const photos = [product.image_url, ...(product.images ?? []).filter(url => url !== product.image_url)].map(photoUrl).filter((u): u is string => !!u);
+  const photo  = photos[index];
+  const step   = (by: number) => setIndex(i => (i + by + photos.length) % photos.length);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-      onClick={e => { if (e.target === e.currentTarget) onClose(); }}
-    >
-      <div className="bg-white rounded-3xl shadow-2xl w-full max-w-3xl overflow-hidden flex flex-col max-h-[92vh]">
-
-        {/* ── Header ── */}
-        <div className="flex items-center justify-between px-7 py-5 border-b border-slate-100 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className={`flex-shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold ${stockStatus.cls}`}>
-              <span className={`w-1.5 h-1.5 rounded-full ${stockStatus.dot}`} />
-              {stockStatus.label}
-            </span>
-            <h2 className="font-bold text-lg text-slate-900 truncate">{product.nom}</h2>
+    <Fenetre title={product.nom} subtitle={[product.reference, product.categorie_nom].filter(Boolean).join(" · ")} wide onClose={onClose}>
+      <div className="grid md:grid-cols-[260px_minmax(0,1fr)] gap-6">
+        <div>
+          <div className="relative aspect-square max-md:max-w-72 mx-auto rounded-[12px] bg-slate-100 overflow-hidden">
+            {photo
+              // eslint-disable-next-line @next/next/no-img-element
+              ? <img src={photo} alt={product.nom} className="w-full h-full object-contain" />
+              : <span className="w-full h-full flex items-center justify-center text-slate-400"><Package className="w-12 h-12" /></span>}
+            {photos.length > 1 && (
+              <>
+                <button type="button" aria-label="Photo précédente" onClick={() => step(-1)} className={`${ARROW} left-2`}><ChevronLeft className="w-4 h-4" /></button>
+                <button type="button" aria-label="Photo suivante" onClick={() => step(1)} className={`${ARROW} right-2`}><ChevronRight className="w-4 h-4" /></button>
+              </>
+            )}
           </div>
-          <button
-            onClick={onClose}
-            className="ml-3 flex-shrink-0 p-2 rounded-xl hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          {photos.length > 1 && (
+            <div className="mt-2 flex flex-wrap justify-center gap-1.5">
+              {photos.map((url, i) => (
+                <button key={url + i} type="button" aria-label={`Photo ${i + 1}`} aria-pressed={i === index} onClick={() => setIndex(i)}
+                  className={`w-11 h-11 rounded-[8px] bg-slate-100 overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${i === index ? "ring-2 ring-emerald-700" : ""}`}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={url} alt="" className="w-full h-full object-contain" />
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* ── Body ── */}
-        <div className="flex flex-col md:flex-row flex-1 min-h-0 overflow-auto">
+        <div className="min-w-0 space-y-4">
+          <div>
+            <p className="text-2xl font-bold text-slate-900 tabular-nums">{formatPrice(finalPrice(product))}</p>
+            {product.remise > 0 && <p className="mt-0.5 text-sm text-slate-600"><s>{formatPrice(product.prix_unitaire)}</s> · remise de {formatPrice(product.remise)}</p>}
+          </div>
 
-          {/* Left — Gallery */}
-          <div className="md:w-72 shrink-0 bg-slate-50 flex flex-col items-center justify-start p-6 gap-4 border-b md:border-b-0 md:border-r border-slate-100">
-            {/* Main image */}
-            <div className="relative w-full aspect-square rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-sm">
-              {mainImg ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={mainImg} alt={product.nom} className="absolute inset-0 w-full h-full object-contain p-3" />
-              ) : (
-                <div className="absolute inset-0 flex items-center justify-center text-slate-200">
-                  <Package className="w-16 h-16" strokeWidth={1} />
-                </div>
-              )}
-
-              {/* Image nav arrows (if multiple images) */}
-              {allImages.length > 1 && (
-                <>
-                  <button
-                    onClick={() => setActiveIdx(i => (i - 1 + allImages.length) % allImages.length)}
-                    className="absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-white/90 shadow flex items-center justify-center text-slate-600 hover:bg-white transition-colors"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={() => setActiveIdx(i => (i + 1) % allImages.length)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-white/90 shadow flex items-center justify-center text-slate-600 hover:bg-white transition-colors"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                  <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-md bg-black/40 text-white text-[10px] font-bold">
-                    {activeIdx + 1}/{allImages.length}
-                  </span>
-                </>
-              )}
-            </div>
-
-            {/* Thumbnails */}
-            {allImages.length > 1 && (
-              <div className="flex flex-wrap gap-2 justify-center">
-                {allImages.map((url, idx) => (
-                  <button
-                    key={idx}
-                    onClick={() => setActiveIdx(idx)}
-                    className={`w-12 h-12 rounded-xl overflow-hidden border-2 transition-all ${
-                      idx === activeIdx
-                        ? "border-emerald-500 shadow-md"
-                        : "border-transparent hover:border-slate-300"
-                    }`}
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={url} alt="" className="w-full h-full object-contain p-0.5 bg-white" />
-                  </button>
+          {externe
+            ? <p className="text-sm text-slate-600">Produit externe{product.entrepot_nom ? `, récupéré chez ${product.entrepot_nom}` : ""}.</p>
+            : (
+              <div className="grid grid-cols-2 gap-2">
+                {([["Stock magasin", stocks?.magasin], ["Stock boutique", stocks?.boutique]] as const).map(([label, value]) => (
+                  <div key={label} className="p-3 rounded-[12px] bg-slate-100">
+                    <p className="text-xs font-medium text-slate-600">{label}</p>
+                    <p className="my-0.5 text-xl font-bold text-slate-900 tabular-nums">{value ?? "…"}</p>
+                    {value !== undefined && <Tag {...niveau(value)} />}
+                  </div>
                 ))}
+                {!!stocks?.variantes && <p className="col-span-2 text-xs text-slate-600">Total de {stocks.variantes} variante{stocks.variantes > 1 ? "s" : ""}</p>}
               </div>
             )}
 
-            {allImages.length === 0 && (
-              <p className="text-xs text-slate-400 text-center">Aucune image</p>
-            )}
+          {product.description && <p className="text-sm text-slate-700 leading-relaxed break-words">{product.description}</p>}
+
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={onEdit} className={`${PRIMARY} flex-1`}><Pencil className="w-4 h-4" /> Modifier</button>
+            <a href={`/products/${product.slug || product.reference}`} target="_blank" rel="noopener" className={`${SECONDARY} flex-1 whitespace-nowrap`}><ExternalLink className="w-4 h-4" /> Voir sur le site</a>
           </div>
-
-          {/* Right — Info */}
-          <div className="flex-1 p-7 space-y-5 overflow-y-auto">
-
-            {/* Reference + Category + badge externe */}
-            <div className="flex flex-wrap gap-2">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 font-mono text-xs text-slate-600 font-semibold">
-                {product.reference}
-              </span>
-              {product.categorie_nom && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 text-blue-700 text-xs font-bold uppercase tracking-wide">
-                  <Tag className="w-3 h-3" />
-                  {product.categorie_nom.toUpperCase()}
-                </span>
-              )}
-              {product.entrepot_id && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-100 text-violet-700 text-xs font-bold uppercase tracking-wide">
-                  <ExternalLink className="w-3 h-3" />
-                  {product.entrepot_nom ? `Externe · ${product.entrepot_nom}` : "Produit externe"}
-                </span>
-              )}
-            </div>
-
-            {/* Price */}
-            <div className="bg-gradient-to-br from-emerald-50 to-emerald-100/50 rounded-2xl p-4 border border-emerald-100">
-              <p className="text-xs font-bold text-emerald-600 uppercase tracking-widest mb-1">Prix final</p>
-              <p className="font-bold text-3xl text-slate-900">{formatPrice(price)}</p>
-              {hasPromo && (
-                <p className="text-sm text-slate-400 mt-1">
-                  Prix initial : <span className="line-through">{formatPrice(product.prix_unitaire)}</span>
-                  {" · "}
-                  <span className="text-emerald-600 font-semibold">
-                    -{formatPrice(product.remise)} de réduction
-                  </span>
-                </p>
-              )}
-            </div>
-
-            {/* Stock grid — masqué pour les produits externes */}
-            {!product.entrepot_id && (
-              <div className="grid grid-cols-2 gap-3">
-                <div className="bg-slate-50 rounded-2xl p-4 border border-slate-100">
-                  <div className="flex items-center gap-2 mb-2">
-                    <Boxes className="w-4 h-4 text-slate-400" />
-                    <p className="text-xs font-bold text-slate-400 uppercase tracking-wide">Stock magasin</p>
-                  </div>
-                  <p className={`font-bold text-2xl ${
-                    displayMagasin === null ? "text-slate-300" :
-                    displayMagasin === 0   ? "text-red-500" :
-                    displayMagasin <= 5    ? "text-amber-500" : "text-emerald-600"
-                  }`}>
-                    {displayMagasin === null ? "—" : displayMagasin}
-                  </p>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    {variantStocks ? `${variantStocks.length} variante(s)` : "unités en stock"}
-                  </p>
-                </div>
-
-                <div className="bg-slate-50 rounded-2xl p-4 border border-slate-100">
-                  <div className="flex items-center gap-2 mb-2">
-                    <Boxes className="w-4 h-4 text-slate-400" />
-                    <p className="text-xs font-bold text-slate-400 uppercase tracking-wide">Stock boutique</p>
-                  </div>
-                  <p className={`font-bold text-2xl ${
-                    displayBoutique === null ? "text-slate-300" :
-                    displayBoutique === 0   ? "text-red-500" :
-                    displayBoutique <= 5    ? "text-amber-500" : "text-emerald-600"
-                  }`}>
-                    {displayBoutique === null ? "—" : displayBoutique}
-                  </p>
-                  <p className="text-xs text-slate-400 mt-0.5">unités disponibles</p>
-                </div>
-              </div>
-            )}
-
-            {/* Description */}
-            {product.description && (
-              <div>
-                <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-2">Description</p>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  {product.description.length > 250
-                    ? product.description.slice(0, 250) + "…"
-                    : product.description}
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* ── Footer ── */}
-        <div className="px-7 py-5 border-t border-slate-100 shrink-0 flex gap-3 bg-slate-50/60">
-          <Link
-            href={`/products/${product.reference}`}
-            target="_blank"
-            className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-600 text-sm font-semibold hover:bg-slate-50 transition-colors"
-          >
-            <ExternalLink className="w-4 h-4" />
-            Voir en boutique
-          </Link>
         </div>
       </div>
-    </div>
+    </Fenetre>
   );
 }
