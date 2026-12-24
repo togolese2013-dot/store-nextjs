@@ -48,6 +48,7 @@ const PAGE_RULES: Record<string, PageRule> = {
 
   // These four pages show their own message
   "ventes":                { title: "Ventes",                rule: "signed_in" },
+  "ventes/nouvelle":       { title: "Créer une vente",       rule: ["boutique:create_vente"] },
   "finance":               { title: "Finance",               rule: "signed_in" },
   "creances":              { title: "Créances",              rule: "signed_in" },
   "whatsapp-campagne":     { title: "Campagnes WhatsApp",    rule: "signed_in" },

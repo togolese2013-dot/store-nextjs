@@ -1,42 +1,25 @@
 "use client";
 
+import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Phone, Mail, MapPin, Plus, Pencil, Eye } from "lucide-react";
+import { ChevronLeft, Eye, Mail, MapPin, Pencil, Phone, Plus } from "lucide-react";
 import type { BoutiqueClient, Facture } from "@/lib/admin-db";
 import { formatPrice } from "@/lib/utils";
-import { MOBILE_CARDS } from "./mobileCards";
-
-const STATUT_COLORS: Record<string, string> = {
-  brouillon: "bg-slate-100 text-slate-600",
-  valide:    "bg-blue-100 text-blue-700",
-  paye:      "bg-emerald-100 text-emerald-700",
-  annule:    "bg-red-100 text-red-700",
-};
+import ClientFormModal from "@/components/admin/ClientFormModal";
+import { ICON_BUTTON } from "@/components/admin/RowMenu";
+import { GREEN, GREY, RED, Tag } from "@/components/admin/VentesTable";
+import { CARD, PRIMARY, SECONDARY, TD, TH, TH_END, THEAD } from "@/components/admin/ui";
 
 function derivedStatut(f: Facture): { label: string; color: string } {
-  if (f.statut === "annule")               return { label: "Annulé",   color: STATUT_COLORS.annule };
-  if (f.statut_paiement === "paye_total")  return { label: "Payé",     color: STATUT_COLORS.paye   };
-  if (f.statut === "paye")                 return { label: "Payé",     color: STATUT_COLORS.paye   };
-  if (f.statut === "valide")               return { label: "Validé",   color: STATUT_COLORS.valide };
-  return { label: "Brouillon", color: STATUT_COLORS.brouillon };
+  if (f.statut === "annule")                                    return { label: "Annulé", color: RED };
+  if (f.statut_paiement === "paye_total" || f.statut === "paye") return { label: "Payé",   color: GREEN };
+  if (f.statut === "valide")                                    return { label: "Validé", color: GREEN };
+  return { label: "Brouillon", color: GREY };
 }
 
-function formatDate(d: string) {
-  return new Date(d).toLocaleDateString("fr-FR", {
-    day: "2-digit", month: "2-digit", year: "numeric",
-    hour: "2-digit", minute: "2-digit",
-  });
-}
-
-function avatarColor(nom: string) {
-  const colors = [
-    "bg-blue-500", "bg-indigo-500", "bg-violet-500", "bg-emerald-500",
-    "bg-amber-500", "bg-rose-500", "bg-cyan-500", "bg-teal-500",
-  ];
-  let h = 0;
-  for (let i = 0; i < nom.length; i++) h = nom.charCodeAt(i) + ((h << 5) - h);
-  return colors[Math.abs(h) % colors.length];
-}
+const formatDate = (d: string) =>
+  new Date(d).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
 interface Props {
   client:   BoutiqueClient;
@@ -44,209 +27,113 @@ interface Props {
 }
 
 export default function ClientDetailPage({ client, factures }: Props) {
-  const router  = useRouter();
-  const initial = client.nom.trim().charAt(0).toUpperCase();
+  const router = useRouter();
+  const [editing, setEditing] = useState(false);
   const totalDu = factures.reduce((acc, f) => {
     if (f.statut === "annule") return acc;
     const paye = f.statut_paiement === "paye_total" ? f.total : (f.montant_acompte ?? 0);
     return acc + Math.max(0, f.total - paye);
   }, 0);
+  const contacts = [
+    { icon: Phone,  value: client.telephone },
+    { icon: Mail,   value: client.email },
+    { icon: MapPin, value: client.localisation },
+  ].filter(c => c.value);
+
+  const rows = factures.map(f => ({ f, statut: derivedStatut(f), reference: f.reference.replace(/-\d{4}$/, "") }));
 
   return (
-    <div className="space-y-6 max-w-5xl">
-
-      {/* ── Breadcrumb + actions ── */}
-      <div className="flex flex-col sm:flex-row items-start justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-1.5 text-xs text-brand-700 font-semibold mb-2">
-            <button onClick={() => router.push("/admin")} className="hover:underline">Tableau de bord</button>
-            <span className="text-slate-300">/</span>
-            <button onClick={() => router.push("/admin/boutique-clients")} className="hover:underline">Clients</button>
-            <span className="text-slate-300">/</span>
-            <span className="text-slate-500">Détails</span>
+    <div className="space-y-5 max-w-5xl">
+      <div data-page-header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <Link href="/admin/boutique-clients" aria-label="Retour aux clients" className="w-11 h-11 shrink-0 inline-flex items-center justify-center rounded-[10px] bg-slate-200/70 text-slate-700 hover:bg-slate-200 transition-colors">
+            <ChevronLeft className="w-5 h-5" />
+          </Link>
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold text-slate-900 leading-tight break-words">{client.nom}</h1>
+            <p className="text-sm text-slate-600">{client.type_client === "professionnel" ? "Professionnel" : "Particulier"}</p>
           </div>
-          <h1 className="text-2xl font-bold text-slate-900">Fiche Client</h1>
-          <p className="text-sm text-slate-500 mt-0.5 flex items-center gap-1.5">
-            <span className="w-4 h-4 rounded-full bg-slate-200 inline-flex items-center justify-center text-[9px] font-bold text-slate-500">i</span>
-            {client.nom}
-          </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => router.back()}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" /> Retour
-          </button>
-          <button
-            onClick={() => router.push(`/admin/boutique-clients?edit=${client.id}`)}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
-          >
-            <Pencil className="w-4 h-4" /> Modifier
-          </button>
-          <button
-            onClick={() => router.push("/admin/ventes?new=1")}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-900 text-white text-sm font-bold hover:bg-brand-800 transition-colors"
-          >
-            <Plus className="w-4 h-4" /> Nouvelle Vente
-          </button>
+        <div className="flex gap-2">
+          <button type="button" onClick={() => setEditing(true)} className={`${SECONDARY} max-sm:flex-1`}><Pencil className="w-4 h-4" /> Modifier</button>
+          <Link href="/admin/ventes/nouvelle" className={`${PRIMARY} max-sm:flex-1 max-sm:px-3 whitespace-nowrap`}><Plus className="w-4 h-4" /> Nouvelle vente</Link>
         </div>
       </div>
 
-      {/* ── 2 colonnes ── */}
-      <div className="grid lg:grid-cols-[320px_1fr] gap-5 items-start">
-
-        {/* ── Colonne gauche : infos client ── */}
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-100">
-            <h2 className="font-bold text-slate-900">Informations Client</h2>
-          </div>
-
-          <div className="px-5 py-6 space-y-5">
-            {/* Avatar */}
-            <div className="flex flex-col items-center gap-3">
-              <div className={`w-20 h-20 rounded-full flex items-center justify-center text-white text-3xl font-bold ${avatarColor(client.nom)}`}>
-                {initial}
-              </div>
-              <div className="text-center">
-                <p className="text-xl font-bold text-slate-900">{client.nom}</p>
-                <span className={`inline-block mt-1 px-3 py-0.5 rounded text-xs font-bold uppercase tracking-wide ${
-                  client.type_client === "professionnel" ? "bg-blue-100 text-blue-700" : "bg-slate-100 text-slate-600"
-                }`}>
-                  {client.type_client}
-                </span>
-              </div>
-            </div>
-
-            {/* Coordonnées */}
-            <div className="space-y-1">
-              <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Coordonnées</p>
-              <div className="h-px bg-slate-100" />
-              <div className="space-y-2 pt-1">
-                {client.telephone && (
-                  <div className="flex items-center gap-2 text-sm text-slate-600">
-                    <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                    {client.telephone}
-                  </div>
-                )}
-                {client.email && (
-                  <div className="flex items-center gap-2 text-sm text-slate-600">
-                    <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                    {client.email}
-                  </div>
-                )}
-                {client.localisation && (
-                  <div className="flex items-center gap-2 text-sm text-slate-600">
-                    <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                    {client.localisation}
-                  </div>
-                )}
-                {!client.telephone && !client.email && !client.localisation && (
-                  <p className="text-xs text-slate-300">Aucune coordonnée</p>
-                )}
-              </div>
-            </div>
-
-            {/* Solde */}
-            <div className="space-y-1">
-              <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Solde Client</p>
-              <div className="h-px bg-slate-100" />
-              <div className="flex justify-between items-center pt-2">
-                <span className="text-sm text-slate-600">Total dû :</span>
-                <span className={`text-lg font-bold ${totalDu > 0 ? "text-red-600" : "text-emerald-600"}`}>
-                  {formatPrice(totalDu)}
-                </span>
-              </div>
-              {client.solde !== 0 && (
-                <div className="flex justify-between items-center">
-                  <span className="text-xs text-slate-400">Solde compte :</span>
-                  <span className={`text-sm font-semibold ${client.solde > 0 ? "text-emerald-600" : "text-red-500"}`}>
-                    {formatPrice(client.solde)}
-                  </span>
-                </div>
-              )}
-            </div>
-
+      <div className="grid lg:grid-cols-[300px_minmax(0,1fr)] gap-3 items-start">
+        <div className="space-y-3">
+          <section className="p-5 rounded-[12px] bg-emerald-800 text-white">
+            <p className="text-sm text-emerald-100">Total dû</p>
+            <p className="mt-0.5 text-3xl font-bold tabular-nums whitespace-nowrap">{formatPrice(totalDu)}</p>
+            {client.solde !== 0 && <p className="mt-1 text-sm text-emerald-100">Solde du compte : <span className="font-semibold tabular-nums whitespace-nowrap">{formatPrice(client.solde)}</span></p>}
+          </section>
+          <section className={`${CARD} p-5 space-y-3`}>
+            <h2 className="font-bold text-slate-900">Coordonnées</h2>
+            {contacts.length === 0 && <p className="text-sm text-slate-600">Aucune coordonnée</p>}
+            {contacts.map(({ icon: Icon, value }) => (
+              <p key={value} className="flex items-center gap-2.5 text-sm text-slate-700 min-w-0"><Icon className="w-4 h-4 text-slate-500 shrink-0" /><span className="min-w-0 break-words">{value}</span></p>
+            ))}
             {client.notes && (
-              <div className="bg-amber-50 rounded-xl px-4 py-3">
-                <p className="text-xs font-bold text-amber-600 uppercase tracking-wider mb-1">Note</p>
-                <p className="text-sm text-amber-900">{client.notes}</p>
+              <div className="pt-3 border-t border-slate-200">
+                <p className="text-sm font-semibold text-slate-700">Note</p>
+                <p className="mt-0.5 text-sm text-slate-700 whitespace-pre-line break-words">{client.notes}</p>
               </div>
             )}
-          </div>
+          </section>
         </div>
 
-        {/* ── Colonne droite : historique ventes ── */}
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-          <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
-            <h2 className="font-bold text-slate-900">Historique des Ventes</h2>
-            {factures.length > 0 && (
-              <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-bold">
-                {factures.length} vente{factures.length > 1 ? "s" : ""}
-              </span>
-            )}
-          </div>
-
+        <section className="min-w-0 space-y-2">
+          <h2 className="font-bold text-slate-900">Ventes <span className="font-semibold text-slate-600 tabular-nums">{factures.length}</span></h2>
           {factures.length === 0 ? (
-            <div className="py-16 text-center text-slate-400">
-              <p className="font-semibold text-sm">Aucune vente enregistrée</p>
-              <p className="text-xs mt-1">Les factures de ce client apparaîtront ici</p>
-            </div>
+            <p className={`${CARD} py-16 text-center text-sm text-slate-600`}>Aucune vente enregistrée</p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className={`${MOBILE_CARDS} w-full text-sm`}>
-                <thead className="bg-slate-50 border-b border-slate-100">
-                  <tr>
-                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Référence</th>
-                    <th className="text-left px-4 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Date</th>
-                    <th className="text-right px-4 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Montant</th>
-                    <th className="text-left px-4 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Statut</th>
-                    <th className="text-left px-4 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Vendeur</th>
-                    <th className="text-right px-5 py-3.5 text-xs font-semibold text-slate-600 uppercase tracking-wider">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-50">
-                  {factures.map(f => {
-                    const s = derivedStatut(f);
-                    return (
-                      <tr key={f.id} className="hover:bg-slate-50 transition-colors">
-                        <td data-primary className="px-5 py-4">
-                          <span className="font-mono text-xs font-bold text-indigo-700 bg-indigo-50 px-2 py-1 rounded-md">
-                            {f.reference.replace(/-\d{4}$/, "")}
-                          </span>
-                        </td>
-                        <td data-label="Date" className="px-4 py-4 text-xs text-slate-500 whitespace-nowrap">
-                          {formatDate(f.created_at)}
-                        </td>
-                        <td data-label="Montant" className="px-4 py-4 text-right font-bold tabular-nums text-slate-900">
-                          {formatPrice(f.total)}
-                        </td>
-                        <td data-label="Statut" className="px-4 py-4">
-                          <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold ${s.color}`}>
-                            {s.label}
-                          </span>
-                        </td>
-                        <td data-label="Vendeur" className="px-4 py-4 text-xs text-slate-500">
-                          {f.vendeur ?? "—"}
-                        </td>
-                        <td data-actions className="px-5 py-4 text-right">
-                          <button
-                            onClick={() => router.push(`/admin/ventes/${f.id}`)}
-                            className="p-1.5 rounded-lg hover:bg-indigo-50 text-slate-400 hover:text-indigo-600 transition-colors"
-                            title="Voir la vente"
-                          >
-                            <Eye className="w-4 h-4" />
-                          </button>
+            <>
+              <div className="md:hidden grid gap-2">
+                {rows.map(({ f, statut, reference }) => (
+                  <Link key={f.id} href={`/admin/ventes/${f.id}`} className={`${CARD} block p-3.5 active:bg-slate-50`}>
+                    <span className="flex items-center justify-between gap-2 text-xs text-slate-600">{formatDate(f.created_at)}<Tag {...statut} /></span>
+                    <span className="mt-1 flex items-baseline justify-between gap-3">
+                      <span className="font-semibold text-slate-900">{reference}</span>
+                      <span className="text-lg font-bold text-slate-900 tabular-nums">{formatPrice(f.total)}</span>
+                    </span>
+                    {f.vendeur && <span className="block text-sm text-slate-600">{f.vendeur}</span>}
+                  </Link>
+                ))}
+              </div>
+              <div className={`hidden md:block ${CARD} overflow-x-auto`}>
+                <table className="w-full text-sm">
+                  <thead className={THEAD}>
+                    <tr>
+                      <th scope="col" className={TH}>Référence</th>
+                      <th scope="col" className={TH}>Date</th>
+                      <th scope="col" className={TH_END}>Montant</th>
+                      <th scope="col" className={TH}>Statut</th>
+                      <th scope="col" className={TH}>Vendeur</th>
+                      <th scope="col" className={TH_END}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {rows.map(({ f, statut, reference }) => (
+                      <tr key={f.id} onClick={() => router.push(`/admin/ventes/${f.id}`)} className="cursor-pointer hover:bg-slate-50 transition-colors">
+                        <td className={`${TD} font-semibold text-slate-900 whitespace-nowrap`}>{reference}</td>
+                        <td className={`${TD} text-slate-600 whitespace-nowrap`}>{formatDate(f.created_at)}</td>
+                        <td className={`${TD} text-right font-bold text-slate-900 tabular-nums whitespace-nowrap`}>{formatPrice(f.total)}</td>
+                        <td className={TD}><Tag {...statut} /></td>
+                        <td className={`${TD} text-slate-700`}>{f.vendeur ?? "—"}</td>
+                        <td className="px-2 py-2 text-right">
+                          <Link href={`/admin/ventes/${f.id}`} onClick={e => e.stopPropagation()} aria-label={`Voir le détail de ${reference}`} title="Voir le détail" className={ICON_BUTTON}><Eye className="w-4 h-4" /></Link>
                         </td>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
-        </div>
+        </section>
       </div>
+
+      {editing && <ClientFormModal client={client} onClose={() => setEditing(false)} onSaved={() => router.refresh()} />}
     </div>
   );
 }

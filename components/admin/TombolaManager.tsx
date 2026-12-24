@@ -1,7 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
-import { Trophy, Plus, Trash2, Settings, Users, RotateCcw, Send, ChevronDown, ChevronUp, Check, Loader2 } from "lucide-react";
+import { Trophy, Trash2, Users, RotateCcw, Send, Check, Loader2 } from "lucide-react";
+import PageHeader from "@/components/admin/PageHeader";
+import TabBar from "@/components/admin/TabBar";
+import Fenetre, { Boutons, Chargement, Confirmation, Erreur } from "@/components/admin/Fenetre";
+import { ICON_BUTTON } from "@/components/admin/RowMenu";
+import { AMBER, GREEN, GREY, Tag } from "@/components/admin/VentesTable";
+import { CARD, EMPTY, INPUT, LABEL, PRIMARY, ROW_CARDS, SECONDARY, TABLE_BOX, TD, TH, TH_END, THEAD } from "@/components/admin/ui";
 import { MOBILE_CARDS } from "./mobileCards";
 
 interface TombolaSession {
@@ -37,7 +43,45 @@ const SEGMENT_COLORS = [
 ];
 
 function formatPrice(n: number) {
-  return new Intl.NumberFormat("fr-FR").format(n) + " F";
+  return new Intl.NumberFormat("fr-FR").format(n) + " FCFA";
+}
+
+const STATUTS = {
+  termine: { label: "Terminé",   color: GREEN },
+  active:  { label: "Actif",     color: AMBER },
+  draft:   { label: "Brouillon", color: GREY },
+};
+
+type TombolaForm = { nom: string; min_montant: string; min_participants: string; prize_description: string };
+
+const EMPTY_FORM: TombolaForm = { nom: "", min_montant: "50000", min_participants: "10", prize_description: "" };
+
+function Champs({ form, disabled, onChange }: { form: TombolaForm; disabled?: boolean; onChange: (patch: Partial<TombolaForm>) => void }) {
+  const field = `${INPUT} mt-1.5 font-normal`;
+  return (
+    <>
+      <label className={LABEL}>
+        Nom de la tombola
+        <input value={form.nom} disabled={disabled} onChange={e => onChange({ nom: e.target.value })} className={field} />
+      </label>
+      <div className="grid grid-cols-2 gap-3">
+        <label className={`${LABEL} min-w-0`}>
+          Montant min. (FCFA)
+          <input type="number" inputMode="numeric" value={form.min_montant} disabled={disabled} onChange={e => onChange({ min_montant: e.target.value })} className={field} />
+          <span className="block mt-1 text-xs font-normal text-slate-600">Par facture payée</span>
+        </label>
+        <label className={`${LABEL} min-w-0`}>
+          Participants min.
+          <input type="number" inputMode="numeric" value={form.min_participants} disabled={disabled} onChange={e => onChange({ min_participants: e.target.value })} className={field} />
+          <span className="block mt-1 text-xs font-normal text-slate-600">Pour activer la roue</span>
+        </label>
+      </div>
+      <label className={LABEL}>
+        Lot à gagner
+        <input placeholder="Ex : Smartphone" value={form.prize_description} disabled={disabled} onChange={e => onChange({ prize_description: e.target.value })} className={field} />
+      </label>
+    </>
+  );
 }
 
 // ─── Spinning Wheel ────────────────────────────────────────────────────────────
@@ -176,7 +220,7 @@ function SpinWheel({
         ref={canvasRef}
         width={300}
         height={300}
-        className="rounded-full shadow-2xl"
+        className="max-w-full rounded-full shadow-xl"
       />
     </div>
   );
@@ -225,19 +269,18 @@ export default function TombolaManager() {
   const [error, setError] = useState("");
   const [showCreate, setShowCreate] = useState(false);
 
-  // Form state
-  const [form, setForm] = useState({
-    nom: "",
-    min_montant: "50000",
-    min_participants: "10",
-    prize_description: "",
-  });
+  const [toDelete, setToDelete] = useState<TombolaSession | null>(null);
+  const [form,    setForm]    = useState<TombolaForm>(EMPTY_FORM); // tombola on screen
+  const [newForm, setNewForm] = useState<TombolaForm>(EMPTY_FORM); // creation window
 
   const fetchSessions = useCallback(async () => {
     setLoading(true);
     const res = await fetch("/api/admin/tombola");
     const json = await res.json();
-    setSessions(json.data ?? []);
+    const list: TombolaSession[] = json.data ?? [];
+    setSessions(list);
+    // The tombola on screen follows: a winner already told must not be told twice
+    setSelected(current => current && (list.find(s => s.id === current.id) ?? current));
     setLoading(false);
   }, []);
 
@@ -301,10 +344,10 @@ export default function TombolaManager() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        nom:               form.nom || "Tombola",
-        min_montant:       Number(form.min_montant) || 50000,
-        min_participants:  Number(form.min_participants) || 10,
-        prize_description: form.prize_description || null,
+        nom:               newForm.nom || "Tombola",
+        min_montant:       Number(newForm.min_montant) || 50000,
+        min_participants:  Number(newForm.min_participants) || 10,
+        prize_description: newForm.prize_description || null,
       }),
     });
     const json = await res.json();
@@ -317,11 +360,13 @@ export default function TombolaManager() {
     setSaving(false);
   }
 
-  async function handleDelete(id: number) {
-    if (!confirm("Supprimer cette tombola ?")) return;
-    await fetch(`/api/admin/tombola/${id}`, { method: "DELETE" });
+  async function handleDelete(id: number): Promise<string | null> {
+    const res = await fetch(`/api/admin/tombola/${id}`, { method: "DELETE" });
+    if (!res.ok) return "La tombola n'a pas été supprimée.";
     if (selected?.id === id) setSelected(null);
+    setToDelete(null);
     fetchSessions();
+    return null;
   }
 
   function handleSpin() {
@@ -365,429 +410,183 @@ export default function TombolaManager() {
   const isTermine = selected?.statut === "termine";
   const canSpin   = participantsReady && !spinning && !isTermine;
 
+  const progress  = selected ? Math.min(100, Math.round((participants.length / selected.min_participants) * 100)) : 0;
+  const missing   = selected ? selected.min_participants - participants.length : 0;
+
   return (
-    <div className="flex flex-col md:flex-row gap-4 h-full min-h-0">
+    <div className="space-y-5">
       {showConfetti && <Confetti />}
 
-      {/* ── Left: session list ── */}
-      <div className="md:w-72 flex-shrink-0 flex flex-col gap-3">
-        <button
-          onClick={() => {
-            setShowCreate(v => !v);
-            setForm({ nom: "", min_montant: "50000", min_participants: "10", prize_description: "" });
-            setError("");
-          }}
-          className="flex items-center gap-2 justify-center w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition"
-        >
-          <Plus size={15} /> Nouvelle tombola
-        </button>
+      <PageHeader title="Tombola" ctaLabel="Nouvelle tombola" ctaShortLabel="Tombola"
+        onCtaClick={() => { setNewForm(EMPTY_FORM); setError(""); setShowCreate(true); }} />
 
-        {showCreate && (
-          <div className="bg-white rounded-xl border border-indigo-200 p-4 flex flex-col gap-3 shadow-sm">
-            <p className="text-xs font-semibold text-indigo-700 uppercase tracking-wide">Créer</p>
-            <input
-              className="border rounded-lg px-3 py-2 text-sm w-full"
-              placeholder="Nom de la tombola"
-              value={form.nom}
-              onChange={e => setForm(f => ({ ...f, nom: e.target.value }))}
-              style={{ fontSize: "16px" }}
-            />
-            <div className="flex gap-2">
-              <div className="flex-1">
-                <label className="text-xs text-slate-500 block mb-1">Montant min (F)</label>
-                <input
-                  type="number"
-                  className="border rounded-lg px-3 py-2 text-sm w-full"
-                  value={form.min_montant}
-                  onChange={e => setForm(f => ({ ...f, min_montant: e.target.value }))}
-                  style={{ fontSize: "16px" }}
-                />
-              </div>
-              <div className="flex-1">
-                <label className="text-xs text-slate-500 block mb-1">Nb min</label>
-                <input
-                  type="number"
-                  className="border rounded-lg px-3 py-2 text-sm w-full"
-                  value={form.min_participants}
-                  onChange={e => setForm(f => ({ ...f, min_participants: e.target.value }))}
-                  style={{ fontSize: "16px" }}
-                />
-              </div>
-            </div>
-            <input
-              className="border rounded-lg px-3 py-2 text-sm w-full"
-              placeholder="Lot à gagner (ex: Smartphone)"
-              value={form.prize_description}
-              onChange={e => setForm(f => ({ ...f, prize_description: e.target.value }))}
-              style={{ fontSize: "16px" }}
-            />
-            {error && <p className="text-xs text-red-500">{error}</p>}
-            <div className="flex gap-2">
-              <button
-                onClick={handleCreate}
-                disabled={saving}
-                className="flex-1 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium transition disabled:opacity-60"
-              >
-                {saving ? <Loader2 size={14} className="animate-spin mx-auto" /> : "Créer"}
-              </button>
-              <button
-                onClick={() => setShowCreate(false)}
-                className="flex-1 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm transition"
-              >
-                Annuler
-              </button>
-            </div>
-          </div>
-        )}
+      {loading && sessions.length === 0 ? <Chargement /> : sessions.length === 0 ? (
+        <div className={EMPTY}><Trophy className="w-10 h-10 opacity-30" /><p className="font-semibold">Aucune tombola</p></div>
+      ) : (
+        <div className="grid md:grid-cols-[260px_minmax(0,1fr)] lg:grid-cols-[300px_minmax(0,1fr)] gap-3 items-start">
 
-        {loading ? (
-          <div className="flex justify-center py-8">
-            <Loader2 size={20} className="animate-spin text-slate-400" />
-          </div>
-        ) : sessions.length === 0 ? (
-          <p className="text-center text-sm text-slate-400 py-8">Aucune tombola</p>
-        ) : (
-          <div className="flex flex-col gap-2 overflow-y-auto">
-            {sessions.map(s => (
-              <button
-                key={s.id}
-                onClick={() => selectSession(s)}
-                className={`w-full text-left px-4 py-3 rounded-xl border transition ${
-                  selected?.id === s.id
-                    ? "bg-indigo-50 border-indigo-300"
-                    : "bg-white border-slate-200 hover:border-slate-300"
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="font-semibold text-sm text-slate-800 truncate">{s.nom}</p>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      ≥ {formatPrice(s.min_montant)} · {s.min_participants} participants
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <span className={`text-xs px-2 py-0.5 rounded-full font-medium flex-shrink-0 ${
-                      s.statut === "termine"
-                        ? "bg-emerald-100 text-emerald-700"
-                        : s.statut === "active"
-                        ? "bg-amber-100 text-amber-700"
-                        : "bg-slate-100 text-slate-600"
-                    }`}>
-                      {s.statut === "termine" ? "Terminé" : s.statut === "active" ? "Actif" : "Brouillon"}
+          {/* ── Tombolas ── */}
+          <ul className="space-y-2">
+            {sessions.map(s => {
+              const on = selected?.id === s.id;
+              return (
+                <li key={s.id} className={`flex items-start rounded-[12px] shadow-sm transition-colors ${on ? "bg-emerald-100" : "bg-white hover:bg-slate-50"}`}>
+                  <button type="button" aria-pressed={on} onClick={() => selectSession(s)} className="flex-1 min-w-0 p-3.5 text-left rounded-[12px] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600">
+                    <span className="flex items-start justify-between gap-2">
+                      <span className="min-w-0 font-semibold text-slate-900 leading-snug break-words">{s.nom}</span>
+                      <Tag {...(STATUTS[s.statut] ?? STATUTS.draft)} />
                     </span>
-                    {s.statut === "draft" && (
-                      <button
-                        onClick={e => { e.stopPropagation(); handleDelete(s.id); }}
-                        className="p-1 rounded hover:bg-red-50 text-red-400 hover:text-red-600 transition"
-                      >
-                        <Trash2 size={12} />
+                    <span className="block mt-0.5 text-[13px] text-slate-600">Dès {formatPrice(s.min_montant)} · {s.min_participants} participants</span>
+                    {s.statut === "termine" && s.winner_nom && (
+                      <span className="mt-1 flex items-center gap-1.5 text-[13px] font-semibold text-emerald-800"><Trophy className="w-3.5 h-3.5 shrink-0" /> {s.winner_nom}</span>
+                    )}
+                  </button>
+                  {s.statut === "draft" && (
+                    <button type="button" aria-label={`Supprimer ${s.nom}`} title="Supprimer" onClick={() => setToDelete(s)} className={`${ICON_BUTTON} shrink-0 mt-2 mr-2`}><Trash2 className="w-4 h-4" /></button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+
+          {/* ── Selected tombola ── */}
+          {!selected ? (
+            <p className={`${EMPTY} max-md:hidden`}>Choisissez une tombola</p>
+          ) : (
+            <div className="min-w-0 space-y-4">
+              <section className="p-4 sm:p-5 rounded-[12px] bg-emerald-800 text-white">
+                <h2 className="text-lg font-bold break-words">{selected.nom}</h2>
+                <p className="mt-2 flex justify-between gap-3 text-sm text-emerald-100"><span>{participants.length} participants sur {selected.min_participants}</span><span className="tabular-nums">{progress} %</span></p>
+                <div className="mt-1.5 h-2 rounded-[4px] bg-emerald-900 overflow-hidden"><div className="h-full bg-emerald-200 transition-all duration-500" style={{ width: `${progress}%` }} /></div>
+                {participantsReady && !isTermine && <p className="mt-2 flex items-center gap-1.5 text-sm font-semibold"><Check className="w-4 h-4" /> Prêt à lancer</p>}
+              </section>
+
+              <TabBar active={tab} onChange={k => setTab(k as typeof tab)} tabs={[
+                { key: "config",       label: "Réglages" },
+                { key: "participants", label: "Participants", count: participants.length },
+                { key: "roue",         label: "Roue" },
+              ]} />
+
+              {error && !showCreate && <Erreur message={error} />}
+
+              {tab === "config" && (
+                <div className="space-y-3">
+                  {isTermine && selected.winner_nom && (
+                    <section className={`${CARD} p-4 sm:p-5`}>
+                      <h3 className="flex items-center gap-2 font-bold text-slate-900"><Trophy className="w-5 h-5 text-emerald-800" /> Gagnant</h3>
+                      <p className="mt-2 text-lg font-bold text-slate-900 break-words">{selected.winner_nom}</p>
+                      <p className="text-sm text-slate-600">{[selected.winner_tel, selected.winner_reference, selected.winner_montant && formatPrice(selected.winner_montant)].filter(Boolean).join(" · ")}</p>
+                      {selected.prize_description && <p className="mt-1 text-sm font-semibold text-slate-900">Lot : {selected.prize_description}</p>}
+                      <button type="button" onClick={handleNotify} disabled={notifying || selected.notifie} className={`${selected.notifie ? SECONDARY : PRIMARY} mt-3`}>
+                        {notifying ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                        {selected.notifie ? "WhatsApp envoyé ✓" : "Prévenir par WhatsApp"}
+                      </button>
+                    </section>
+                  )}
+                  <section className={`${CARD} p-4 sm:p-5 space-y-4`}>
+                    <Champs form={form} disabled={isTermine} onChange={patch => setForm(f => ({ ...f, ...patch }))} />
+                    {!isTermine && (
+                      <button type="button" onClick={handleSave} disabled={saving} className={`${PRIMARY} max-sm:w-full`}>
+                        {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />} Enregistrer
                       </button>
                     )}
-                  </div>
+                  </section>
                 </div>
-                {s.statut === "termine" && s.winner_nom && (
-                  <div className="mt-1.5 flex items-center gap-1 text-xs text-emerald-700">
-                    <Trophy size={11} /> {s.winner_nom}
-                  </div>
-                )}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+              )}
 
-      {/* ── Right: session detail ── */}
-      {selected ? (
-        <div className="flex-1 min-w-0 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col">
-          {/* Header */}
-          <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between flex-wrap gap-2">
-            <div>
-              <h2 className="font-bold text-slate-800 text-lg">{selected.nom}</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {participants.length} participant{participants.length > 1 ? "s" : ""} éligibles
-                {" · "}objectif : {selected.min_participants}
-              </p>
-            </div>
-            {/* Progress bar */}
-            <div className="w-full md:w-64">
-              <div className="flex justify-between text-xs text-slate-500 mb-1">
-                <span>{participants.length}/{selected.min_participants}</span>
-                <span>{Math.min(100, Math.round((participants.length / selected.min_participants) * 100))}%</span>
-              </div>
-              <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-                <div
-                  className="h-full rounded-full transition-all duration-500"
-                  style={{
-                    width:           `${Math.min(100, (participants.length / selected.min_participants) * 100)}%`,
-                    backgroundColor: participantsReady ? "#10b981" : "#6366f1",
-                  }}
-                />
-              </div>
-              {participantsReady && (
-                <p className="text-xs text-emerald-600 font-medium mt-1 flex items-center gap-1">
-                  <Check size={11} /> Prêt à lancer !
-                </p>
+              {tab === "participants" && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-sm text-slate-600">Factures payées dès {formatPrice(selected.min_montant)}</p>
+                    <button type="button" onClick={() => fetchParticipants(selected.id)} className={`${SECONDARY} shrink-0`}><RotateCcw className="w-4 h-4" /> Actualiser</button>
+                  </div>
+                  {loadingPart ? <Chargement /> : participants.length === 0 ? (
+                    <div className={EMPTY}><Users className="w-10 h-10 opacity-30" /><p className="font-semibold">Aucune facture éligible pour le moment</p></div>
+                  ) : (
+                    <div className={TABLE_BOX}>
+                      <table className={`${MOBILE_CARDS} ${ROW_CARDS} w-full text-sm`}>
+                        <thead className={THEAD}>
+                          <tr>
+                            <th scope="col" className={TH}>N°</th>
+                            <th scope="col" className={TH}>Client</th>
+                            <th scope="col" className={TH}>Référence</th>
+                            <th scope="col" className={TH_END}>Montant</th>
+                            <th scope="col" className={TH}>Date</th>
+                          </tr>
+                        </thead>
+                        <tbody className="lg:divide-y lg:divide-slate-100">
+                          {participants.map((p, i) => (
+                            <tr key={p.facture_id} className="lg:hover:bg-slate-50 transition-colors">
+                              <td data-label="N°" className={TD}>
+                                {/* Same colour as the slice of the wheel */}
+                                <span className="inline-flex min-w-6 h-6 px-1 rounded-[8px] text-white text-xs items-center justify-center font-bold" style={{ backgroundColor: SEGMENT_COLORS[i % SEGMENT_COLORS.length] }}>{i + 1}</span>
+                              </td>
+                              <td data-primary className={TD}><p className="font-semibold text-slate-900 break-words">{p.client_nom}</p>{p.client_tel && <p className="text-[13px] text-slate-600">{p.client_tel}</p>}</td>
+                              <td data-label="Référence" className={`${TD} text-slate-600`}>{p.reference}</td>
+                              <td data-label="Montant" className={`${TD} text-right font-bold text-slate-900 tabular-nums whitespace-nowrap`}>{formatPrice(p.total)}</td>
+                              <td data-label="Date" className={`${TD} text-slate-600 whitespace-nowrap`}>{new Date(p.created_at).toLocaleDateString("fr-FR")}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {tab === "roue" && (
+                <section className={`${CARD} p-4 sm:p-6 flex flex-col items-center gap-5`}>
+                  {!participantsReady && !isTermine && (
+                    <p className="w-full max-w-sm p-3 rounded-[10px] bg-amber-100 text-center text-sm text-amber-800">
+                      <strong className="block font-semibold">Roue non disponible</strong>
+                      Encore {missing} facture{missing > 1 ? "s" : ""} nécessaire{missing > 1 ? "s" : ""}.
+                    </p>
+                  )}
+
+                  {isTermine && selected.winner_nom ? (
+                    <div className="py-4 text-center">
+                      <Trophy className="w-12 h-12 mx-auto text-emerald-800" />
+                      <p className="mt-3 text-sm text-slate-600">Gagnant</p>
+                      <p className="text-2xl font-bold text-slate-900 break-words">{selected.winner_nom}</p>
+                      {selected.winner_tel && <p className="text-sm text-slate-600">{selected.winner_tel}</p>}
+                      {selected.prize_description && <p className="mt-2 text-sm font-semibold text-slate-900">Lot : {selected.prize_description}</p>}
+                    </div>
+                  ) : (
+                    <>
+                      {participants.length > 0 && <SpinWheel participants={participants} spinning={spinning} winnerIndex={winnerIndex} onSpinEnd={handleSpinEnd} />}
+
+                      {currentWinner && !spinning && (
+                        <div role="status" className="w-full max-w-sm p-4 rounded-[12px] bg-emerald-100 text-center text-emerald-800">
+                          <p className="text-sm font-semibold">🎉 Gagnant !</p>
+                          <p className="text-xl font-bold break-words">{currentWinner.client_nom}</p>
+                          <p className="text-sm">{currentWinner.reference} · {formatPrice(currentWinner.total)}</p>
+                        </div>
+                      )}
+
+                      <button type="button" onClick={handleSpin} disabled={!canSpin} className={`${PRIMARY} px-8`}>
+                        {spinning ? <><Loader2 className="w-4 h-4 animate-spin" /> La roue tourne…</> : "Lancer la roue"}
+                      </button>
+                    </>
+                  )}
+                </section>
               )}
             </div>
-          </div>
-
-          {/* Tabs */}
-          <div className="flex border-b border-slate-100 px-6">
-            {(["config", "participants", "roue"] as const).map(t => (
-              <button
-                key={t}
-                onClick={() => setTab(t)}
-                className={`py-3 px-4 text-sm font-medium border-b-2 transition -mb-px ${
-                  tab === t
-                    ? "border-indigo-500 text-indigo-600"
-                    : "border-transparent text-slate-500 hover:text-slate-700"
-                }`}
-              >
-                {t === "config" ? <><Settings size={13} className="inline mr-1.5" />Config</> : null}
-                {t === "participants" ? <><Users size={13} className="inline mr-1.5" />Participants ({participants.length})</> : null}
-                {t === "roue" ? <><RotateCcw size={13} className="inline mr-1.5" />Roue</> : null}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex-1 overflow-y-auto p-6">
-            {/* ── Config tab ── */}
-            {tab === "config" && (
-              <div className="max-w-lg flex flex-col gap-4">
-                <div>
-                  <label className="text-xs font-semibold text-slate-600 block mb-1">Nom de la tombola</label>
-                  <input
-                    className="border border-slate-200 rounded-lg px-3 py-2.5 text-sm w-full focus:outline-none focus:ring-2 focus:ring-indigo-300"
-                    value={form.nom}
-                    onChange={e => setForm(f => ({ ...f, nom: e.target.value }))}
-                    disabled={isTermine}
-                    style={{ fontSize: "16px" }}
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs font-semibold text-slate-600 block mb-1">Montant minimum (F)</label>
-                    <input
-                      type="number"
-                      className="border border-slate-200 rounded-lg px-3 py-2.5 text-sm w-full focus:outline-none focus:ring-2 focus:ring-indigo-300"
-                      value={form.min_montant}
-                      onChange={e => setForm(f => ({ ...f, min_montant: e.target.value }))}
-                      disabled={isTermine}
-                      style={{ fontSize: "16px" }}
-                    />
-                    <p className="text-xs text-slate-400 mt-1">Factures payées ≥ ce montant</p>
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold text-slate-600 block mb-1">Nb participants minimum</label>
-                    <input
-                      type="number"
-                      className="border border-slate-200 rounded-lg px-3 py-2.5 text-sm w-full focus:outline-none focus:ring-2 focus:ring-indigo-300"
-                      value={form.min_participants}
-                      onChange={e => setForm(f => ({ ...f, min_participants: e.target.value }))}
-                      disabled={isTermine}
-                      style={{ fontSize: "16px" }}
-                    />
-                    <p className="text-xs text-slate-400 mt-1">Seuil pour activer la roue</p>
-                  </div>
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-slate-600 block mb-1">Lot à gagner</label>
-                  <input
-                    className="border border-slate-200 rounded-lg px-3 py-2.5 text-sm w-full focus:outline-none focus:ring-2 focus:ring-indigo-300"
-                    placeholder="Ex : Smartphone Samsung A55, Bon d'achat 50 000 F..."
-                    value={form.prize_description}
-                    onChange={e => setForm(f => ({ ...f, prize_description: e.target.value }))}
-                    disabled={isTermine}
-                    style={{ fontSize: "16px" }}
-                  />
-                </div>
-                {error && <p className="text-sm text-red-500">{error}</p>}
-                {!isTermine && (
-                  <button
-                    onClick={handleSave}
-                    disabled={saving}
-                    className="py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition disabled:opacity-60 flex items-center justify-center gap-2"
-                  >
-                    {saving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
-                    Enregistrer
-                  </button>
-                )}
-
-                {/* Winner card if termine */}
-                {isTermine && selected.winner_nom && (
-                  <div className="mt-2 p-5 bg-gradient-to-br from-amber-50 to-orange-50 border border-amber-200 rounded-2xl">
-                    <div className="flex items-center gap-2 mb-3">
-                      <Trophy size={20} className="text-amber-500" />
-                      <span className="font-bold text-amber-800 text-base">Gagnant</span>
-                    </div>
-                    <p className="font-bold text-slate-800 text-lg">{selected.winner_nom}</p>
-                    {selected.winner_tel && <p className="text-slate-600 text-sm mt-0.5">{selected.winner_tel}</p>}
-                    {selected.winner_reference && <p className="text-slate-500 text-xs mt-1">Facture : {selected.winner_reference}</p>}
-                    {selected.winner_montant && (
-                      <p className="text-slate-500 text-xs">Montant : {formatPrice(selected.winner_montant)}</p>
-                    )}
-                    {selected.prize_description && (
-                      <p className="mt-2 text-sm font-semibold text-amber-700">Lot : {selected.prize_description}</p>
-                    )}
-                    <button
-                      onClick={handleNotify}
-                      disabled={notifying || selected.notifie}
-                      className={`mt-3 flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition ${
-                        selected.notifie
-                          ? "bg-emerald-100 text-emerald-700 cursor-default"
-                          : "bg-green-600 hover:bg-green-700 text-white disabled:opacity-60"
-                      }`}
-                    >
-                      {notifying ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
-                      {selected.notifie ? "WhatsApp envoyé ✓" : "Notifier par WhatsApp"}
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* ── Participants tab ── */}
-            {tab === "participants" && (
-              <div className="flex flex-col gap-3">
-                <div className="flex items-center justify-between">
-                  <p className="text-sm text-slate-600">
-                    {loadingPart ? "Chargement…" : `${participants.length} factures éligibles (payées ≥ ${formatPrice(selected.min_montant)})`}
-                  </p>
-                  <button
-                    onClick={() => fetchParticipants(selected.id)}
-                    className="text-xs text-indigo-600 hover:underline flex items-center gap-1"
-                  >
-                    <RotateCcw size={11} /> Actualiser
-                  </button>
-                </div>
-
-                {loadingPart ? (
-                  <div className="flex justify-center py-12">
-                    <Loader2 size={24} className="animate-spin text-slate-400" />
-                  </div>
-                ) : participants.length === 0 ? (
-                  <div className="text-center py-12 text-slate-400">
-                    <Users size={32} className="mx-auto mb-2 opacity-30" />
-                    <p className="text-sm">Aucune facture éligible pour le moment</p>
-                    <p className="text-xs mt-1">Critère : payée en totalité ≥ {formatPrice(selected.min_montant)}</p>
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className={`${MOBILE_CARDS} w-full text-sm`}>
-                      <thead>
-                        <tr className="border-b border-slate-100 text-xs text-slate-500 text-left">
-                          <th className="pb-2 font-semibold">#</th>
-                          <th className="pb-2 font-semibold">Client</th>
-                          <th className="pb-2 font-semibold">Référence</th>
-                          <th className="pb-2 font-semibold text-right">Montant</th>
-                          <th className="pb-2 font-semibold">Date</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {participants.map((p, i) => (
-                          <tr key={p.facture_id} className="border-b border-slate-50 hover:bg-slate-50/60">
-                            <td data-label="Rang" className="py-2 pr-3">
-                              <span
-                                className="inline-block w-6 h-6 rounded-full text-white text-xs flex items-center justify-center font-bold"
-                                style={{ backgroundColor: SEGMENT_COLORS[i % SEGMENT_COLORS.length] }}
-                              >
-                                {i + 1}
-                              </span>
-                            </td>
-                            <td data-primary className="py-2 pr-3">
-                              <p className="font-medium text-slate-800">{p.client_nom}</p>
-                              {p.client_tel && <p className="text-xs text-slate-400">{p.client_tel}</p>}
-                            </td>
-                            <td data-label="Référence" className="py-2 pr-3 text-slate-500 text-xs">{p.reference}</td>
-                            <td data-label="Montant" className="py-2 pr-3 text-right font-semibold text-slate-800">{formatPrice(p.total)}</td>
-                            <td data-label="Date" className="py-2 text-slate-400 text-xs whitespace-nowrap">
-                              {new Date(p.created_at).toLocaleDateString("fr-FR")}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* ── Roue tab ── */}
-            {tab === "roue" && (
-              <div className="flex flex-col items-center gap-6">
-                {!participantsReady && !isTermine && (
-                  <div className="w-full max-w-sm bg-amber-50 border border-amber-200 rounded-xl p-4 text-center">
-                    <p className="text-sm font-semibold text-amber-800">Roue non disponible</p>
-                    <p className="text-xs text-amber-700 mt-1">
-                      {participants.length}/{selected.min_participants} participants atteints.
-                      Encore {selected.min_participants - participants.length} facture{selected.min_participants - participants.length > 1 ? "s" : ""} nécessaire{selected.min_participants - participants.length > 1 ? "s" : ""}.
-                    </p>
-                  </div>
-                )}
-
-                {isTermine && selected.winner_nom ? (
-                  <div className="flex flex-col items-center gap-4">
-                    <div className="w-24 h-24 rounded-full bg-amber-100 flex items-center justify-center">
-                      <Trophy size={40} className="text-amber-500" />
-                    </div>
-                    <div className="text-center">
-                      <p className="text-xs text-slate-500 uppercase tracking-wide font-semibold">Gagnant tiré</p>
-                      <p className="text-2xl font-bold text-slate-800 mt-1">{selected.winner_nom}</p>
-                      {selected.winner_tel && <p className="text-slate-500 text-sm">{selected.winner_tel}</p>}
-                      {selected.prize_description && (
-                        <p className="mt-2 text-sm font-semibold text-amber-700 bg-amber-50 px-4 py-1.5 rounded-full inline-block">
-                          🎁 {selected.prize_description}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    {participants.length > 0 && (
-                      <SpinWheel
-                        participants={participants}
-                        spinning={spinning}
-                        winnerIndex={winnerIndex}
-                        onSpinEnd={handleSpinEnd}
-                      />
-                    )}
-
-                    {currentWinner && !spinning && (
-                      <div className="mt-2 p-4 bg-emerald-50 border border-emerald-200 rounded-2xl text-center animate-fade-in">
-                        <p className="text-xs font-semibold text-emerald-600 uppercase tracking-wide mb-1">🎉 Gagnant !</p>
-                        <p className="text-xl font-bold text-slate-800">{currentWinner.client_nom}</p>
-                        <p className="text-sm text-slate-500">{currentWinner.reference} · {formatPrice(currentWinner.total)}</p>
-                      </div>
-                    )}
-
-                    <button
-                      onClick={handleSpin}
-                      disabled={!canSpin}
-                      className={`mt-2 px-8 py-3 rounded-2xl text-white font-bold text-base transition shadow-lg ${
-                        canSpin
-                          ? "bg-indigo-600 hover:bg-indigo-700 hover:shadow-xl active:scale-95"
-                          : "bg-slate-300 cursor-not-allowed"
-                      } ${spinning ? "animate-pulse" : ""}`}
-                    >
-                      {spinning ? "La roue tourne…" : "🎰 Lancer la roue !"}
-                    </button>
-
-                    {!canSpin && !spinning && participantsReady && (
-                      <p className="text-xs text-slate-400">Tombola déjà terminée</p>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-          </div>
+          )}
         </div>
-      ) : (
-        <div className="flex-1 flex items-center justify-center text-slate-400">
-          <div className="text-center">
-            <Trophy size={48} className="mx-auto mb-3 opacity-20" />
-            <p className="text-sm">Sélectionne ou crée une tombola</p>
-          </div>
-        </div>
+      )}
+
+      {showCreate && (
+        <Fenetre title="Nouvelle tombola" busy={saving} onClose={() => setShowCreate(false)}>
+          <form onSubmit={e => { e.preventDefault(); if (!saving) handleCreate(); }} className="space-y-4">
+            <Champs form={newForm} onChange={patch => setNewForm(f => ({ ...f, ...patch }))} />
+            {error && <Erreur message={error} />}
+            <Boutons label="Créer" saving={saving} onClose={() => setShowCreate(false)} />
+          </form>
+        </Fenetre>
+      )}
+      {toDelete && (
+        <Confirmation title="Supprimer cette tombola ?" subtitle={toDelete.nom} message="Cette action est irréversible." actionLabel="Supprimer" danger
+          onConfirm={() => handleDelete(toDelete.id)} onClose={() => setToDelete(null)} />
       )}
     </div>
   );

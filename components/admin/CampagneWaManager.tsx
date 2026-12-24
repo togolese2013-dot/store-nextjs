@@ -1,9 +1,15 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { Send, Users, Loader2, CheckCircle2, AlertTriangle, Search, X, Package, ImageIcon } from "lucide-react";
+import { Send, Loader2, CheckCircle2, Search, X, Package } from "lucide-react";
 import PageHeader from "@/components/admin/PageHeader";
+import { Confirmation, Erreur } from "@/components/admin/Fenetre";
+import { ICON_BUTTON } from "@/components/admin/RowMenu";
+import { AREA, CARD, INPUT, LABEL, PRIMARY } from "@/components/admin/ui";
 import { formatPrice } from "@/lib/utils";
+
+const MENU   = "absolute z-20 top-full mt-1 w-full p-1.5 bg-white rounded-[12px] shadow-xl max-h-72 overflow-y-auto";
+const OPTION = "w-full flex items-center gap-3 px-3 py-2.5 rounded-[10px] hover:bg-slate-100 text-left text-sm transition-colors";
 
 interface Result { sent: number; failed: number; total: number; errors?: string[] }
 
@@ -74,22 +80,16 @@ function ClientSearch({ selected, onAdd, onRemove, disabled }: {
   }
 
   return (
-    <div className={disabled ? "opacity-40 pointer-events-none" : ""}>
-      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">
-        Sélectionner des clients
-      </label>
+    <div inert={disabled} className={disabled ? "opacity-40" : ""}>
+      <p className={LABEL}>Clients{selected.length > 0 && ` (${selected.length})`}</p>
 
       {/* Tags */}
       {selected.length > 0 && (
-        <div className="flex flex-wrap gap-2 mb-3">
+        <div className="flex flex-wrap gap-2 mb-2">
           {selected.map(c => (
-            <span key={c.id} className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-50 border border-amber-200 rounded-full text-xs font-semibold text-amber-800">
-              <Users className="w-3 h-3" />
+            <span key={c.id} title={c.telephone} className="min-h-9 pl-3 pr-1 inline-flex items-center gap-1 rounded-[8px] bg-emerald-100 text-emerald-800 text-sm font-semibold">
               {c.nom}
-              <span className="text-amber-400 font-normal">· {c.telephone}</span>
-              <button onClick={() => onRemove(c.id)} className="ml-0.5 text-amber-400 hover:text-amber-700">
-                <X className="w-3 h-3" />
-              </button>
+              <button type="button" aria-label={`Retirer ${c.nom}`} onClick={() => onRemove(c.id)} className="w-7 h-7 inline-flex items-center justify-center rounded-[6px] hover:bg-emerald-200/70"><X className="w-3.5 h-3.5" /></button>
             </span>
           ))}
         </div>
@@ -97,27 +97,28 @@ function ClientSearch({ selected, onAdd, onRemove, disabled }: {
 
       {/* Search input */}
       <div className="relative">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+        <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
         <input
-          className="w-full pl-9 pr-3 py-2.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:border-amber-400 bg-white"
-          placeholder="Rechercher un client par nom ou téléphone…"
+          className={`${INPUT} pl-10`}
+          aria-label="Rechercher un client" placeholder="Nom, tél."
           value={query}
           onChange={onChange}
           onFocus={() => results.length > 0 && setOpen(true)}
           onBlur={() => setTimeout(() => setOpen(false), 150)}
         />
-        {loading && <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 animate-spin" />}
+        {loading && <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-600 animate-spin" />}
 
         {open && results.length > 0 && (
-          <div className="absolute z-20 top-full mt-1 w-full bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden">
+          <div className={MENU}>
             {results.map(c => (
               <button
                 key={c.id}
                 onMouseDown={() => pick(c)}
-                className="w-full flex items-center justify-between px-4 py-2.5 hover:bg-amber-50 text-left transition-colors"
+                type="button"
+                className={`${OPTION} justify-between`}
               >
-                <span className="text-sm font-medium text-slate-800">{c.nom}</span>
-                <span className="text-xs text-slate-400">{c.telephone}</span>
+                <span className="min-w-0 font-semibold text-slate-900 break-words">{c.nom}</span>
+                <span className="shrink-0 text-[13px] text-slate-600">{c.telephone}</span>
               </button>
             ))}
           </div>
@@ -176,60 +177,51 @@ function ProductSearch({ selected, onAdd, onRemove }: {
 
   return (
     <div>
-      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">
-        Produit à promouvoir <span className="normal-case font-normal text-slate-400">(optionnel · 1 max)</span>
-      </label>
+      <p className={LABEL}>Produit à promouvoir <span className="font-normal text-slate-600">(facultatif)</span></p>
 
       {selected.length > 0 && (
-        <div className="flex items-center gap-2 mb-3 p-3 bg-amber-50 border border-amber-200 rounded-xl">
+        <div className="flex items-center gap-3 p-3 bg-slate-100 rounded-[10px]">
           {selected[0].image_url ? (
-            <img src={selected[0].image_url} alt="" className="w-12 h-12 rounded-lg object-cover shrink-0 border border-amber-200" />
+            <img src={selected[0].image_url} alt="" className="w-12 h-12 rounded-[8px] object-cover shrink-0" />
           ) : (
-            <div className="w-12 h-12 rounded-lg bg-amber-100 flex items-center justify-center shrink-0">
-              <Package className="w-5 h-5 text-amber-400" />
-            </div>
+            <span className="w-12 h-12 rounded-[8px] bg-slate-200 flex items-center justify-center shrink-0"><Package className="w-5 h-5 text-slate-500" /></span>
           )}
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-bold text-amber-900 truncate">{selected[0].nom}</p>
-            <p className="text-xs text-amber-600">{formatPrice(selected[0].prix_unitaire)}</p>
-            {selected[0].image_url
-              ? <p className="text-[10px] text-emerald-600 font-semibold flex items-center gap-1 mt-0.5"><ImageIcon className="w-3 h-3" /> Photo incluse</p>
-              : <p className="text-[10px] text-slate-400 mt-0.5">Pas d'image — message texte</p>
-            }
+            <p className="text-sm font-semibold text-slate-900 leading-snug break-words">{selected[0].nom}</p>
+            <p className="text-[13px] text-slate-600">{formatPrice(selected[0].prix_unitaire)} · {selected[0].image_url ? "photo incluse" : "sans photo, message texte"}</p>
           </div>
-          <button onClick={() => onRemove(selected[0].id)} className="p-1.5 rounded-lg text-amber-400 hover:text-red-500 hover:bg-red-50 transition-colors">
-            <X className="w-4 h-4" />
-          </button>
+          <button type="button" aria-label="Retirer le produit" onClick={() => onRemove(selected[0].id)} className={ICON_BUTTON}><X className="w-4 h-4" /></button>
         </div>
       )}
 
       {selected.length === 0 && (
         <div className="relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
           <input
-            className="w-full pl-9 pr-3 py-2.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:border-amber-400 bg-white"
-            placeholder="Rechercher un produit…"
+            className={`${INPUT} pl-10`}
+            aria-label="Rechercher un produit" placeholder="Rechercher un produit"
             value={query}
             onChange={onChange}
             onFocus={() => results.length > 0 && setOpen(true)}
             onBlur={() => setTimeout(() => setOpen(false), 150)}
           />
-          {loading && <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 animate-spin" />}
+          {loading && <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-600 animate-spin" />}
 
           {open && results.length > 0 && (
-            <div className="absolute z-20 top-full mt-1 w-full bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden">
+            <div className={MENU}>
               {results.map(p => (
                 <button
                   key={p.id}
                   onMouseDown={() => pick(p)}
-                  className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-amber-50 text-left transition-colors"
+                  type="button"
+                  className={OPTION}
                 >
                   {p.image_url
-                    ? <img src={p.image_url} alt="" className="w-8 h-8 rounded-lg object-cover shrink-0" />
-                    : <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center shrink-0"><Package className="w-4 h-4 text-slate-400" /></div>
+                    ? <img src={p.image_url} alt="" className="w-8 h-8 rounded-[8px] object-cover shrink-0" />
+                    : <div className="w-8 h-8 rounded-[8px] bg-slate-200/70 flex items-center justify-center shrink-0"><Package className="w-4 h-4 text-slate-600" /></div>
                   }
-                  <span className="text-sm font-medium text-slate-800 truncate flex-1">{p.nom}</span>
-                  <span className="text-xs text-slate-400 shrink-0">{formatPrice(p.prix_unitaire)}</span>
+                  <span className="min-w-0 flex-1 font-semibold text-slate-900 leading-snug break-words">{p.nom}</span>
+                  <span className="text-xs text-slate-600 shrink-0">{formatPrice(p.prix_unitaire)}</span>
                 </button>
               ))}
             </div>
@@ -250,6 +242,7 @@ export default function CampagneWaManager() {
   const [sending,   setSending]   = useState(false);
   const [result,    setResult]    = useState<Result | null>(null);
   const [error,     setError]     = useState("");
+  const [confirming, setConfirming] = useState(false);
   const [products,  setProducts]  = useState<Product[]>([]);
 
   const loadCount = useCallback(async () => {
@@ -282,12 +275,16 @@ export default function CampagneWaManager() {
     setMessage("");
   }
 
-  async function send() {
-    if (!message.trim()) { setError("Message requis."); return; }
-    if (!sendAll && clients.length === 0) { setError("Sélectionnez au moins un client ou cochez \"Tous les clients\"."); return; }
+  function askSend() {
+    setError("");
+    if (!message.trim()) { setError("Écrivez un message."); return; }
+    if (!sendAll && clients.length === 0) { setError("Choisissez au moins un client, ou envoyez à tous."); return; }
     if (!count) { setError("Aucun destinataire avec un numéro de téléphone."); return; }
-    if (!confirm(`Envoyer ce message à ${count} client(s) via WhatsApp ?`)) return;
+    setConfirming(true);
+  }
 
+  async function send() {
+    setConfirming(false);
     setSending(true); setError(""); setResult(null);
     try {
       const image_url  = products[0]?.image_url ?? undefined;
@@ -309,19 +306,11 @@ export default function CampagneWaManager() {
     finally { setSending(false); }
   }
 
-  const inputCls = "w-full px-3 py-2.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:border-amber-400 bg-white";
-
   return (
     <div className="space-y-5 max-w-2xl">
-      <PageHeader
-        title="Campagne WhatsApp"
-        subtitle="Envoyez un message à une sélection de clients."
-        accent="amber"
-      />
+      <PageHeader title="Campagnes WA" />
 
-      <div className="bg-white rounded-2xl border border-slate-100 p-6 space-y-5">
-
-        {/* Client search */}
+      <div className={`${CARD} p-4 sm:p-5 space-y-5`}>
         <ClientSearch
           selected={clients}
           onAdd={c => { setClients(prev => [...prev, c]); setSendAll(false); }}
@@ -329,83 +318,47 @@ export default function CampagneWaManager() {
           disabled={sendAll}
         />
 
-        {/* Send all checkbox */}
-        <label className="flex items-center gap-3 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={sendAll}
-            onChange={e => toggleSendAll(e.target.checked)}
-            className="w-4 h-4 rounded accent-amber-500"
-          />
+        <button type="button" role="switch" aria-checked={sendAll} onClick={() => toggleSendAll(!sendAll)} className="w-full min-h-11 flex items-center justify-between gap-3 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 rounded-[10px]">
           <span className="text-sm font-semibold text-slate-700">
             Envoyer à tous les clients
-            {sendAll && count !== null && (
-              <span className="ml-2 text-amber-600 font-normal">({count} destinataires)</span>
-            )}
+            {sendAll && count !== null && <span className="font-normal text-slate-600"> ({count} destinataires)</span>}
           </span>
-        </label>
+          <span aria-hidden="true" className={`shrink-0 w-11 h-6 p-0.5 rounded-[12px] transition-colors ${sendAll ? "bg-emerald-800" : "bg-slate-400"}`}>
+            <span className={`block w-5 h-5 rounded-[10px] bg-white transition-transform ${sendAll ? "translate-x-5" : ""}`} />
+          </span>
+        </button>
 
-        {/* Recipients count */}
-        {!sendAll && (
-          <div className="flex items-center gap-2 text-sm text-slate-500">
-            <Users className="w-4 h-4 text-amber-500" />
-            <span><strong className="text-slate-900">{clients.length}</strong> client(s) sélectionné(s)</span>
-          </div>
-        )}
-
-        {/* Product search */}
         <ProductSearch selected={products} onAdd={addProduct} onRemove={removeProduct} />
 
-        {/* Message */}
-        <div>
-          <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Message</label>
-          <textarea
-            className={`${inputCls} resize-none`}
-            rows={8}
-            placeholder="Rédigez votre message… ou sélectionnez un produit ci-dessus pour pré-remplir."
-            value={message}
-            onChange={e => setMessage(e.target.value)}
-          />
-          <p className="text-xs text-slate-400 mt-1">{message.length} caractères</p>
-        </div>
+        <label className={LABEL}>
+          Message
+          <textarea rows={8} placeholder="Votre message" value={message} onChange={e => setMessage(e.target.value)} className={`${AREA} mt-1.5 font-normal`} />
+          <span className="block mt-1 text-xs font-normal text-slate-600">{message.length} caractères</span>
+        </label>
 
-        {error && (
-          <div className="flex items-center gap-2 px-4 py-3 bg-red-50 text-red-600 rounded-xl text-sm">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            {error}
-          </div>
-        )}
+        {error && <Erreur message={error} />}
 
         {result && (
-          <div className={`flex items-start gap-3 px-4 py-3 rounded-xl text-sm ${result.failed === 0 ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"}`}>
-            <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" />
-            <div className="space-y-1">
+          <div role="status" className={`flex items-start gap-3 px-4 py-3 rounded-[10px] text-sm ${result.failed === 0 ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
+            <CheckCircle2 className="w-5 h-5 shrink-0" />
+            <div className="min-w-0 space-y-1">
               <p className="font-bold">Campagne terminée</p>
-              <p>{result.sent} envoyé(s) · {result.failed} échec(s) · {result.total} total</p>
-              {result.errors && result.errors.length > 0 && (
-                <div className="mt-2 space-y-1">
-                  {result.errors.map((e, i) => (
-                    <p key={i} className="text-xs font-mono bg-white/60 rounded px-2 py-1">{e}</p>
-                  ))}
-                </div>
-              )}
+              <p>{result.sent} envoyé(s) · {result.failed} échec(s) · {result.total} au total</p>
+              {result.errors?.map((e, i) => <p key={i} className="text-xs break-words">{e}</p>)}
             </div>
           </div>
         )}
 
-        <button
-          onClick={send}
-          disabled={sending || (!sendAll && clients.length === 0)}
-          className="w-full py-3 rounded-xl bg-amber-500 text-white font-bold text-sm hover:bg-amber-600 disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
-        >
+        <button type="button" onClick={askSend} disabled={sending} className={`${PRIMARY} w-full`}>
           {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-          {sending ? `Envoi en cours… (~${Math.ceil((count ?? 0) * 0.6)}s)` : "Envoyer la campagne"}
+          {sending ? `Envoi en cours… (environ ${Math.ceil((count ?? 0) * 0.6)} s)` : "Envoyer la campagne"}
         </button>
-
-        <p className="text-xs text-slate-400 text-center">
-          Un délai de 600ms est appliqué entre chaque envoi pour respecter les limites Meta.
-        </p>
       </div>
+
+      {confirming && (
+        <Confirmation title="Envoyer cette campagne ?" message={`Le message partira par WhatsApp à ${count} client${(count ?? 0) > 1 ? "s" : ""}. Un envoi ne peut pas être annulé.`}
+          actionLabel="Envoyer" onConfirm={async () => { send(); return null; }} onClose={() => setConfirming(false)} />
+      )}
     </div>
   );
 }

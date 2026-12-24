@@ -1,15 +1,18 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Users, TrendingUp, TrendingDown, Minus, Loader2, MapPin, Phone } from "lucide-react";
+import { Users } from "lucide-react";
+import PageHeader from "@/components/admin/PageHeader";
+import { Chargement } from "@/components/admin/Fenetre";
+import { CARD, EMPTY } from "@/components/admin/ui";
 import { formatPrice } from "@/lib/utils";
 import type { BoutiqueClientStats } from "@/lib/admin-db";
 
 // ─── Donut Chart SVG ──────────────────────────────────────────────────────────
 
 const SEGMENT_COLORS: Record<string, string> = {
-  particulier:   "#3b82f6",
-  professionnel: "#f59e0b",
+  particulier:   "#065f46",
+  professionnel: "#6ee7b7",
 };
 
 function DonutChart({ segments, total }: { segments: { type_client: string; count: number }[]; total: number }) {
@@ -32,7 +35,7 @@ function DonutChart({ segments, total }: { segments: { type_client: string; coun
   if (total === 0) {
     return (
       <div className="flex items-center justify-center" style={{ width: SIZE, height: SIZE }}>
-        <div className="text-center text-slate-300">
+        <div className="text-center text-slate-600">
           <Users className="w-10 h-10 mx-auto mb-1" />
           <p className="text-xs">Aucune donnée</p>
         </div>
@@ -58,9 +61,9 @@ function DonutChart({ segments, total }: { segments: { type_client: string; coun
         ))}
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <p className="text-xs text-slate-400 font-medium">Total</p>
+        <p className="text-xs text-slate-600 font-medium">Total</p>
         <p className="text-2xl font-bold text-slate-900">{total}</p>
-        <p className="text-xs text-slate-400">clients</p>
+        <p className="text-xs text-slate-600">clients</p>
       </div>
     </div>
   );
@@ -71,7 +74,7 @@ function DonutChart({ segments, total }: { segments: { type_client: string; coun
 function LineChart({ data }: { data: { mois: string; count: number }[] }) {
   if (data.length === 0) {
     return (
-      <div className="flex items-center justify-center h-40 text-slate-300">
+      <div className="flex items-center justify-center h-40 text-slate-600">
         <p className="text-xs">Aucune donnée</p>
       </div>
     );
@@ -105,26 +108,26 @@ function LineChart({ data }: { data: { mois: string; count: number }[] }) {
         />
       ))}
       {/* Area */}
-      <path d={areaD} fill="#f59e0b" fillOpacity={0.08} />
+      <path d={areaD} fill="#065f46" fillOpacity={0.08} />
       {/* Line */}
-      <path d={pathD} fill="none" stroke="#f59e0b" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" />
+      <path d={pathD} fill="none" stroke="#065f46" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" />
       {/* Points */}
       {pts.map((p, i) => (
         <g key={i}>
-          <circle cx={p.x} cy={p.y} r={4} fill="#fff" stroke="#f59e0b" strokeWidth={2} />
-          <text x={p.x} y={p.y - 8} textAnchor="middle" fontSize={9} fill="#6b7280" fontWeight={600}>{p.count}</text>
+          <circle cx={p.x} cy={p.y} r={4} fill="#fff" stroke="#065f46" strokeWidth={2} />
+          <text x={p.x} y={p.y - 8} textAnchor="middle" fontSize={11} fill="#0f172a" fontWeight={600}>{p.count}</text>
         </g>
       ))}
       {/* X labels */}
       {pts.map((p, i) => (
-        <text key={i} x={p.x} y={H - 4} textAnchor="middle" fontSize={9} fill="#94a3b8">{p.mois}</text>
+        <text key={i} x={p.x} y={H - 4} textAnchor="middle" fontSize={11} fill="#475569">{p.mois}</text>
       ))}
       {/* Y labels */}
       {[0, Math.round(maxVal / 2), maxVal].map((v, i) => (
         <text key={i}
           x={PADDING.left - 4}
           y={PADDING.top + (1 - v / maxVal) * plotH + 3}
-          textAnchor="end" fontSize={8} fill="#94a3b8">
+          textAnchor="end" fontSize={10} fill="#475569">
           {v}
         </text>
       ))}
@@ -132,50 +135,37 @@ function LineChart({ data }: { data: { mois: string; count: number }[] }) {
   );
 }
 
-// ─── KPI Card ─────────────────────────────────────────────────────────────────
+// ─── Blocks ───────────────────────────────────────────────────────────────────
 
-function KpiCard({ label, sublabel, value, icon: Icon, color }: {
-  label:    string;
-  sublabel: string;
-  value:    React.ReactNode;
-  icon:     React.ElementType;
-  color:    string;
-}) {
+function KpiCard({ label, sublabel, value, main }: { label: string; sublabel: string; value: React.ReactNode; main?: boolean }) {
   return (
-    <div className="bg-white rounded-2xl border border-slate-100 p-5">
-      <div className="flex items-start justify-between mb-3">
-        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">{label}</p>
-        <div className={`w-8 h-8 rounded-xl flex items-center justify-center ${color}`}>
-          <Icon className="w-4 h-4" />
-        </div>
-      </div>
-      <p className="text-2xl font-bold text-slate-900">{value}</p>
-      <p className="text-xs text-slate-400 mt-1">{sublabel}</p>
+    <div className={`min-w-0 p-3 sm:p-4 rounded-[12px] shadow-sm ${main ? "bg-emerald-800 text-white" : "bg-white"}`}>
+      <p className={`text-xs font-medium ${main ? "text-emerald-100" : "text-slate-600"}`}>{label}</p>
+      <p className="mt-1 text-lg sm:text-2xl font-bold tabular-nums whitespace-nowrap">{value}</p>
+      <p className={`mt-1 text-xs ${main ? "text-emerald-100" : "text-slate-600"}`}>{sublabel}</p>
     </div>
   );
 }
 
-// ─── Client Row (top lists) ───────────────────────────────────────────────────
+function Bloc({ title, empty, children }: { title: string; empty?: string; children: React.ReactNode }) {
+  return (
+    <section className={`${CARD} min-w-0 p-4 sm:p-5`}>
+      <h2 className="mb-3 font-bold text-slate-900">{title}</h2>
+      {empty ? <p className="py-6 text-center text-sm text-slate-600">{empty}</p> : children}
+    </section>
+  );
+}
 
-function ClientRow({ nom, telephone, type_client, amount, amountClass }: {
-  nom: string; telephone: string | null; type_client: string; amount: number; amountClass: string;
+function ClientRow({ nom, detail, type_client, amount, amountClass }: {
+  nom: string; detail: string | null; type_client: string; amount: string; amountClass: string;
 }) {
   return (
-    <div className="flex items-center justify-between py-3 border-b border-slate-50 last:border-0">
+    <div className="flex items-start justify-between gap-3 py-2.5 border-b border-slate-100 last:border-0 last:pb-0">
       <div className="min-w-0">
-        <p className="font-semibold text-slate-900 text-sm truncate">{nom}</p>
-        {telephone && (
-          <p className="text-xs text-slate-400 flex items-center gap-1 mt-0.5">
-            <Phone className="w-2.5 h-2.5" /> {telephone}
-          </p>
-        )}
-        <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide bg-slate-100 text-slate-500">
-          {type_client}
-        </span>
+        <p className="font-semibold text-slate-900 text-sm leading-snug break-words">{nom}</p>
+        <p className="text-[13px] text-slate-600"><span className="capitalize">{type_client}</span>{detail && ` · ${detail}`}</p>
       </div>
-      <span className={`text-sm font-bold ml-3 shrink-0 ${amountClass}`}>
-        {formatPrice(Math.abs(amount))}
-      </span>
+      <span className={`shrink-0 text-sm font-bold tabular-nums ${amountClass}`}>{amount}</span>
     </div>
   );
 }
@@ -198,20 +188,17 @@ export default function BoutiqueSegmentation() {
 
   useEffect(() => { load(); }, []);
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-32 text-slate-400">
-        <Loader2 className="w-8 h-8 animate-spin" />
-      </div>
-    );
-  }
+  if (loading) return <div className="space-y-5"><PageHeader title="Segmentation" /><Chargement /></div>;
 
   if (migNeeded) {
     return (
-      <div className="py-24 text-center text-amber-600">
-        <Users className="w-12 h-12 mx-auto mb-3 opacity-50" />
-        <p className="font-bold text-lg mb-1">Migration requise</p>
-        <p className="text-sm text-slate-500">Exécutez <code className="bg-slate-100 px-2 py-1 rounded font-mono text-xs">scripts/boutique-clients-migration.sql</code> pour activer le module.</p>
+      <div className="space-y-5">
+        <PageHeader title="Segmentation" />
+        <div className={EMPTY}>
+          <Users className="w-10 h-10 opacity-30" />
+          <p className="font-semibold">Migration requise</p>
+          <p className="text-sm">Exécutez <code className="text-xs">scripts/boutique-clients-migration.sql</code> pour activer le module.</p>
+        </div>
       </div>
     );
   }
@@ -223,161 +210,52 @@ export default function BoutiqueSegmentation() {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-start justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">Segmentation des clients</h1>
-          <p className="text-sm text-slate-500">Analyse des segments de clientèle et de leur valeur commerciale.</p>
-        </div>
+    <div className="space-y-5">
+      <PageHeader title="Segmentation" />
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+        <KpiCard main label="Clients" sublabel={`${s.segments.length} segment${s.segments.length > 1 ? "s" : ""}`} value={s.total} />
+        <KpiCard label="Clients en avance" sublabel={`${formatPrice(s.total_avance)} d'avance`} value={s.en_avance} />
+        <KpiCard label="Clients débiteurs" sublabel={`${formatPrice(s.total_du)} dus`} value={s.debiteurs} />
+        <KpiCard label="Solde moyen" sublabel={`${s.total - s.en_avance - s.debiteurs} neutres`} value={formatPrice(s.solde_moyen)} />
       </div>
 
-      {/* KPIs */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <KpiCard
-          label="Clients totaux"
-          sublabel={`${s.segments.length} segment${s.segments.length > 1 ? "s" : ""}`}
-          value={s.total}
-          icon={Users}
-          color="bg-blue-50 text-blue-600"
-        />
-        <KpiCard
-          label="Clients en avance"
-          sublabel={`${formatPrice(s.total_avance)} d'avance`}
-          value={s.en_avance}
-          icon={TrendingUp}
-          color="bg-emerald-50 text-emerald-600"
-        />
-        <KpiCard
-          label="Clients débiteurs"
-          sublabel={`${formatPrice(s.total_du)} dus`}
-          value={s.debiteurs}
-          icon={TrendingDown}
-          color="bg-red-50 text-red-500"
-        />
-        <KpiCard
-          label="Solde moyen"
-          sublabel={`${s.total - s.en_avance - s.debiteurs} neutres`}
-          value={formatPrice(s.solde_moyen)}
-          icon={Minus}
-          color="bg-slate-50 text-slate-500"
-        />
-      </div>
-
-      {/* Charts row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* Donut */}
-        <div className="bg-white rounded-2xl border border-slate-100 p-5">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h2 className="font-bold text-slate-800 text-sm">Répartition par segment</h2>
-              <p className="text-xs text-slate-400">Part de chaque segment dans le portefeuille clients.</p>
-            </div>
-            <div className="w-8 h-8 rounded-xl bg-blue-50 flex items-center justify-center">
-              <Users className="w-4 h-4 text-blue-500" />
-            </div>
-          </div>
+      <div className="grid lg:grid-cols-2 gap-3">
+        <Bloc title="Répartition par segment">
           <div className="flex items-center gap-6 flex-wrap">
             <DonutChart segments={s.segments} total={s.total} />
-            <div className="space-y-2">
-              {s.segments.map((seg, i) => (
-                <div key={i} className="flex items-center gap-2">
-                  <span className="w-3 h-3 rounded-full shrink-0"
-                    style={{ backgroundColor: SEGMENT_COLORS[seg.type_client] ?? "#94a3b8" }} />
-                  <span className="text-xs text-slate-600 capitalize">{seg.type_client}</span>
-                  <span className="text-xs font-bold text-slate-900 ml-auto">{seg.count}</span>
-                </div>
+            <ul className="space-y-2">
+              {s.segments.map(seg => (
+                <li key={seg.type_client} className="flex items-center gap-2 text-sm">
+                  <span className="w-3 h-3 rounded-[4px] shrink-0" style={{ backgroundColor: SEGMENT_COLORS[seg.type_client] ?? "#94a3b8" }} />
+                  <span className="text-slate-700 capitalize">{seg.type_client}</span>
+                  <span className="font-bold text-slate-900 tabular-nums">{seg.count}</span>
+                </li>
               ))}
-              {s.segments.length === 0 && <p className="text-xs text-slate-400">Aucun client</p>}
-            </div>
+            </ul>
           </div>
-        </div>
-
-        {/* Line chart */}
-        <div className="bg-white rounded-2xl border border-slate-100 p-5">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h2 className="font-bold text-slate-800 text-sm">Nouvelle acquisition</h2>
-              <p className="text-xs text-slate-400">Nombre de nouveaux clients ajoutés par mois (6 derniers mois).</p>
-            </div>
-            <div className="w-8 h-8 rounded-xl bg-amber-50 flex items-center justify-center">
-              <TrendingUp className="w-4 h-4 text-amber-500" />
-            </div>
-          </div>
-          <LineChart data={s.acquisitions} />
-        </div>
+        </Bloc>
+        <Bloc title="Nouveaux clients par mois"><LineChart data={s.acquisitions} /></Bloc>
       </div>
 
-      {/* Bottom 3 columns */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        {/* Top débiteurs */}
-        <div className="bg-white rounded-2xl border border-slate-100 p-5">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h2 className="font-bold text-slate-800 text-sm">Top débiteurs</h2>
-              <p className="text-xs text-slate-400">Clients qui vous doivent le plus.</p>
-            </div>
-            <div className="w-8 h-8 rounded-xl bg-red-50 flex items-center justify-center">
-              <TrendingDown className="w-4 h-4 text-red-500" />
-            </div>
-          </div>
-          {s.top_debiteurs.length === 0 ? (
-            <p className="text-sm text-slate-400 text-center py-6">Aucun débiteur</p>
-          ) : s.top_debiteurs.map(c => (
-            <ClientRow key={c.id} nom={c.nom} telephone={c.telephone} type_client={c.type_client}
-              amount={c.solde} amountClass="text-red-600" />
+      <div className="grid lg:grid-cols-3 gap-3 items-start">
+        <Bloc title="Top débiteurs" empty={s.top_debiteurs.length === 0 ? "Aucun débiteur" : undefined}>
+          {s.top_debiteurs.map(c => (
+            <ClientRow key={c.id} nom={c.nom} detail={c.telephone} type_client={c.type_client} amount={formatPrice(Math.abs(c.solde))} amountClass="text-red-700" />
           ))}
-        </div>
-
-        {/* Top dépensiers */}
-        <div className="bg-white rounded-2xl border border-slate-100 p-5">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h2 className="font-bold text-slate-800 text-sm">Top dépensiers</h2>
-              <p className="text-xs text-slate-400">Clients ayant le plus acheté chez vous.</p>
-            </div>
-            <div className="w-8 h-8 rounded-xl bg-emerald-50 flex items-center justify-center">
-              <TrendingUp className="w-4 h-4 text-emerald-500" />
-            </div>
-          </div>
-          {s.top_depensiers.length === 0 ? (
-            <p className="text-sm text-slate-400 text-center py-6">Aucune donnée</p>
-          ) : s.top_depensiers.map(c => (
-            <ClientRow key={c.id} nom={String(c.nom)} telephone={c.telephone} type_client={c.type_client}
-              amount={c.total_achats} amountClass="text-emerald-600" />
+        </Bloc>
+        <Bloc title="Top dépensiers" empty={s.top_depensiers.length === 0 ? "Aucune donnée" : undefined}>
+          {s.top_depensiers.map(c => (
+            <ClientRow key={c.id} nom={String(c.nom)} detail={c.telephone} type_client={c.type_client} amount={formatPrice(Math.abs(c.total_achats))} amountClass="text-emerald-700" />
           ))}
-        </div>
-
-        {/* Derniers ajoutés */}
-        <div className="bg-white rounded-2xl border border-slate-100 p-5">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h2 className="font-bold text-slate-800 text-sm">Derniers clients ajoutés</h2>
-              <p className="text-xs text-slate-400">Derniers enregistrements dans votre base.</p>
-            </div>
-            <div className="w-8 h-8 rounded-xl bg-blue-50 flex items-center justify-center">
-              <Users className="w-4 h-4 text-blue-500" />
-            </div>
-          </div>
-          {s.derniers.length === 0 ? (
-            <p className="text-sm text-slate-400 text-center py-6">Aucun client</p>
-          ) : s.derniers.map(c => (
-            <div key={c.id} className="flex items-center justify-between py-2.5 border-b border-slate-50 last:border-0">
-              <div className="min-w-0">
-                <p className="font-semibold text-slate-900 text-sm truncate">{c.nom}</p>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  {new Date(c.created_at).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })}
-                </p>
-              </div>
-              <div className="text-right ml-3 shrink-0">
-                <span className="block text-xs font-bold uppercase text-slate-400">{c.type_client}</span>
-                <span className={`text-xs font-bold ${c.solde === 0 ? "text-slate-400" : c.solde > 0 ? "text-emerald-600" : "text-red-500"}`}>
-                  {formatPrice(c.solde)}
-                </span>
-              </div>
-            </div>
+        </Bloc>
+        <Bloc title="Derniers clients ajoutés" empty={s.derniers.length === 0 ? "Aucun client" : undefined}>
+          {s.derniers.map(c => (
+            <ClientRow key={c.id} nom={c.nom} type_client={c.type_client} amount={formatPrice(c.solde)}
+              detail={new Date(c.created_at).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" })}
+              amountClass={c.solde === 0 ? "text-slate-600" : c.solde > 0 ? "text-emerald-700" : "text-red-700"} />
           ))}
-        </div>
+        </Bloc>
       </div>
     </div>
   );

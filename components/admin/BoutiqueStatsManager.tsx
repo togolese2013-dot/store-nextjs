@@ -6,13 +6,13 @@ import {
   BarChart, Bar, PieChart, Pie, Cell, ResponsiveContainer,
   ComposedChart, Area,
 } from "recharts";
-import {
-  FileText, FileSpreadsheet, Printer,
-  TrendingUp, Package, Clock,
-  ShoppingCart, BarChart2, Calendar,
-  RotateCcw, Filter,
-} from "lucide-react";
+import { BarChart2, FileSpreadsheet, FileText, Filter, Package, Printer, RotateCcw } from "lucide-react";
 import PageHeader from "./PageHeader";
+import TabBar from "./TabBar";
+import { Chargement, Erreur } from "./Fenetre";
+import { Select } from "./FilterBar";
+import { AMBER, GREEN, GREY, RED, Tag } from "./VentesTable";
+import { CARD, EMPTY, INPUT, LABEL, PRIMARY, ROW_CARDS, SECONDARY, TABLE_BOX, TD, TH, TH_END, THEAD } from "./ui";
 import { MOBILE_CARDS } from "./mobileCards";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -102,7 +102,7 @@ const COLUMN_LABELS: Record<string, { col3: string; col4: string; col5: string }
 
 const NO_RESTE_TYPES = new Set(["depenses", "rentrees", "combine", "financier", "clients", "produits", "stock", "activites", "achats"]);
 
-const CHART_COLORS = ["#3b82f6", "#10b981", "#f59e0b", "#a855f7", "#ef4444"];
+const CHART_COLORS = ["#065f46", "#34d399", "#f59e0b", "#64748b", "#a7f3d0"];
 const CURRENT_YEAR = new Date().getFullYear();
 const YEARS = [CURRENT_YEAR - 2, CURRENT_YEAR - 1, CURRENT_YEAR];
 
@@ -138,15 +138,9 @@ function StatutBadge({ statut, statut_paiement }: { statut: string; statut_paiem
     : statut;
 
   const map: Record<string, string> = {
-    paye: "bg-emerald-100 text-emerald-700", paye_total: "bg-emerald-100 text-emerald-700",
-    valide: "bg-blue-100 text-blue-700", acompte: "bg-amber-100 text-amber-700",
-    annule: "bg-red-100 text-red-700", brouillon: "bg-slate-100 text-slate-600",
-    recu: "bg-emerald-100 text-emerald-700", en_attente: "bg-amber-100 text-amber-700",
-    en_stock: "bg-emerald-100 text-emerald-700", rupture: "bg-red-100 text-red-700",
-    depense: "bg-red-100 text-red-700", rentree: "bg-emerald-100 text-emerald-700",
-    vente: "bg-blue-100 text-blue-700", caisse: "bg-violet-100 text-violet-700",
-    transfert: "bg-slate-100 text-slate-600", entree: "bg-emerald-100 text-emerald-700",
-    sortie: "bg-orange-100 text-orange-700",
+    paye: GREEN, paye_total: GREEN, valide: GREEN, acompte: AMBER, annule: RED, brouillon: GREY,
+    recu: GREEN, en_attente: AMBER, en_stock: GREEN, rupture: RED, depense: RED, rentree: GREEN,
+    vente: GREEN, caisse: GREY, transfert: GREY, entree: GREEN, sortie: AMBER,
   };
   const labels: Record<string, string> = {
     paye: "Payé", paye_total: "Payé", valide: "Validé", acompte: "Acompte",
@@ -156,10 +150,20 @@ function StatutBadge({ statut, statut_paiement }: { statut: string; statut_paiem
     entree: "Entrée", sortie: "Sortie",
   };
 
+  return <Tag label={labels[key] ?? key} color={map[key] ?? GREY} />;
+}
+
+/** Figures at the top of a tab: the first one stands out */
+function Chiffres({ items }: { items: { label: string; value: string }[] }) {
   return (
-    <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-bold ${map[key] ?? "bg-slate-100 text-slate-600"}`}>
-      {labels[key] ?? key}
-    </span>
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+      {items.map((item, i) => (
+        <div key={item.label} className={`min-w-0 p-3 sm:p-4 rounded-[12px] shadow-sm ${i === 0 ? "bg-emerald-800 text-white" : "bg-white"}`}>
+          <p className={`text-xs font-medium ${i === 0 ? "text-emerald-100" : "text-slate-600"}`}>{item.label}</p>
+          <p className="mt-1 text-base sm:text-xl font-bold tabular-nums whitespace-nowrap">{item.value}</p>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -206,53 +210,52 @@ function RapportsTab() {
   const totalPaye    = rows.reduce((s, r) => s + Number(r.montant_paye), 0);
   const totalReste   = rows.reduce((s, r) => s + Number(r.reste), 0);
 
-  const SELECT_CLS = "w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-amber-500 bg-white";
 
   return (
     <div className="space-y-5">
-      <div className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className={`${CARD} p-4 sm:p-5 space-y-4`}>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div>
-            <label className="block text-xs font-semibold text-slate-500 mb-1.5">Type de Rapport</label>
-            <select value={type} onChange={e => { setType(e.target.value); setGenerated(false); }} className={SELECT_CLS}>
+            <label className={LABEL}>Type de Rapport</label>
+            <Select aria-label="Type de Rapport" value={type} onChange={e => { setType(e.target.value); setGenerated(false); }} className="w-full align-top [&>select]:h-11">
               {TYPES_RAPPORT.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
-            </select>
+            </Select>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-500 mb-1.5">Période</label>
-            <select value={periode} onChange={e => setPeriode(e.target.value)} className={SELECT_CLS}>
+            <label className={LABEL}>Période</label>
+            <Select aria-label="Période" value={periode} onChange={e => setPeriode(e.target.value)} className="w-full align-top [&>select]:h-11">
               {PERIODES_RAPPORT.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
-            </select>
+            </Select>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-500 mb-1.5">Utilisateur</label>
-            <select value={utilisateur} onChange={e => setUtilisateur(e.target.value)} className={SELECT_CLS}>
+            <label className={LABEL}>Utilisateur</label>
+            <Select aria-label="Utilisateur" value={utilisateur} onChange={e => setUtilisateur(e.target.value)} className="w-full align-top [&>select]:h-11">
               <option value="all">Tous les utilisateurs</option>
               {users.map(u => <option key={u.id} value={String(u.id)}>{u.nom}</option>)}
-            </select>
+            </Select>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-500 mb-1.5">Statut</label>
-            <select value={statut} onChange={e => setStatut(e.target.value)} className={SELECT_CLS}>
+            <label className={LABEL}>Statut</label>
+            <Select aria-label="Statut" value={statut} onChange={e => setStatut(e.target.value)} className="w-full align-top [&>select]:h-11">
               {STATUTS_VENTES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
-            </select>
+            </Select>
           </div>
         </div>
-        <div className="flex items-center gap-3 flex-wrap pt-1">
+        <div className="flex flex-wrap gap-2">
           <button onClick={generate} disabled={loading}
-            className="flex items-center gap-2 bg-amber-600 hover:bg-amber-500 text-white font-bold text-sm px-5 py-2.5 rounded-xl transition-colors disabled:opacity-60">
+            className={PRIMARY}>
             <FileText className="w-4 h-4" />
-            {loading ? "Génération…" : "Générer le Rapport"}
+            {loading ? "Génération…" : "Générer le rapport"}
           </button>
           {generated && rows.length > 0 && (
             <>
               <button onClick={exportCSV}
-                className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm px-5 py-2.5 rounded-xl transition-colors">
+                className={SECONDARY}>
                 <FileSpreadsheet className="w-4 h-4" />
                 Exporter en Excel
               </button>
               <button onClick={() => window.print()}
-                className="flex items-center gap-2 bg-slate-700 hover:bg-slate-600 text-white font-bold text-sm px-5 py-2.5 rounded-xl transition-colors">
+                className={SECONDARY}>
                 <Printer className="w-4 h-4" />
                 Imprimer
               </button>
@@ -262,27 +265,27 @@ function RapportsTab() {
       </div>
 
       {generated && (
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between flex-wrap gap-2">
+        <div className="space-y-3">
+          <div className="flex items-end justify-between flex-wrap gap-3">
             <div>
-              <h2 className="font-bold text-slate-800">{TYPES_RAPPORT.find(t => t.value === type)?.label}</h2>
-              <p className="text-xs text-slate-400 mt-0.5">{rows.length} résultat(s)</p>
+              <h2 className="font-bold text-slate-900">{TYPES_RAPPORT.find(t => t.value === type)?.label}</h2>
+              <p className="text-sm text-slate-600">{rows.length} résultat(s)</p>
             </div>
             {rows.length > 0 && (
-              <div className="flex items-center gap-4 text-sm">
-                <div className="text-right">
-                  <p className="text-xs text-slate-400">Total</p>
-                  <p className="font-bold text-slate-800">{formatPrice(totalMontant, type)}</p>
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm tabular-nums">
+                <div className="sm:text-right">
+                  <p className="text-xs text-slate-600">Total</p>
+                  <p className="font-bold text-slate-900">{formatPrice(totalMontant, type)}</p>
                 </div>
                 {!hideReste && (
                   <>
-                    <div className="text-right">
-                      <p className="text-xs text-slate-400">Payé</p>
+                    <div className="sm:text-right">
+                      <p className="text-xs text-slate-600">Payé</p>
                       <p className="font-bold text-emerald-700">{formatPrice(totalPaye, type)}</p>
                     </div>
-                    <div className="text-right">
-                      <p className="text-xs text-slate-400">Reste</p>
-                      <p className="font-bold text-red-600">{formatPrice(totalReste, type)}</p>
+                    <div className="sm:text-right">
+                      <p className="text-xs text-slate-600">Reste</p>
+                      <p className="font-bold text-red-700">{formatPrice(totalReste, type)}</p>
                     </div>
                   </>
                 )}
@@ -290,41 +293,41 @@ function RapportsTab() {
             )}
           </div>
           {rows.length === 0 ? (
-            <div className="text-center py-14 text-slate-400 text-sm">Aucune donnée pour cette période</div>
+            <p className={EMPTY}>Aucune donnée pour cette période</p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className={`${MOBILE_CARDS} w-full text-sm`}>
-                <thead className="bg-slate-50 border-b border-slate-100">
+            <div className={TABLE_BOX}>
+              <table className={`${MOBILE_CARDS} ${ROW_CARDS} w-full text-sm`}>
+                <thead className={THEAD}>
                   <tr>
-                    <th className="text-left px-5 py-3.5 font-semibold text-slate-600 text-xs uppercase tracking-wider">Référence</th>
-                    <th className="text-left px-5 py-3.5 font-semibold text-slate-600 text-xs uppercase tracking-wider">Date</th>
-                    <th className="text-left px-5 py-3.5 font-semibold text-slate-600 text-xs uppercase tracking-wider">{cols.col3}</th>
-                    <th className="text-left px-5 py-3.5 font-semibold text-slate-600 text-xs uppercase tracking-wider">{cols.col4}</th>
-                    <th className="text-right px-5 py-3.5 font-semibold text-slate-600 text-xs uppercase tracking-wider">{cols.col5}</th>
+                    <th scope="col" className={TH}>Référence</th>
+                    <th scope="col" className={TH}>Date</th>
+                    <th scope="col" className={TH}>{cols.col3}</th>
+                    <th scope="col" className={TH}>{cols.col4}</th>
+                    <th scope="col" className={TH_END}>{cols.col5}</th>
                     {!hideReste && (
                       <>
-                        <th className="text-right px-5 py-3.5 font-semibold text-slate-600 text-xs uppercase tracking-wider">Montant Payé</th>
-                        <th className="text-right px-5 py-3.5 font-semibold text-slate-600 text-xs uppercase tracking-wider">Reste</th>
+                        <th scope="col" className={TH_END}>Montant Payé</th>
+                        <th scope="col" className={TH_END}>Reste</th>
                       </>
                     )}
-                    <th className="text-center px-5 py-3.5 font-semibold text-slate-600 text-xs uppercase tracking-wider">Statut</th>
+                    <th scope="col" className={TH}>Statut</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-50">
+                <tbody className="lg:divide-y lg:divide-slate-100">
                   {rows.map((r, i) => (
-                    <tr key={r.id ?? i} className="hover:bg-slate-50 transition-colors">
-                      <td data-primary className="px-5 py-4 font-mono text-xs text-slate-700">{r.reference}</td>
-                      <td data-label="Date" className="px-5 py-4 text-slate-600 whitespace-nowrap">{formatDate(r.created_at)}</td>
-                      <td data-label={cols.col3} className="px-5 py-4 font-medium text-slate-800">{r.client_nom}</td>
-                      <td data-label={cols.col4} className="px-5 py-4 text-slate-600">{r.vendeur ?? "—"}</td>
-                      <td data-label={cols.col5} className="px-5 py-4 text-right font-semibold text-slate-800">{formatPrice(Number(r.total), type)}</td>
+                    <tr key={r.id ?? i} className="lg:hover:bg-slate-50 transition-colors">
+                      <td data-primary className={`${TD} font-semibold text-slate-900 break-words`}>{r.reference}</td>
+                      <td data-label="Date" className={`${TD} whitespace-nowrap text-slate-700`}>{formatDate(r.created_at)}</td>
+                      <td data-label={cols.col3} className={`${TD} text-slate-900 break-words`}>{r.client_nom}</td>
+                      <td data-label={cols.col4} className={`${TD} text-slate-700`}>{r.vendeur ?? "—"}</td>
+                      <td data-label={cols.col5} className={`${TD} text-right tabular-nums whitespace-nowrap font-bold text-slate-900`}>{formatPrice(Number(r.total), type)}</td>
                       {!hideReste && (
                         <>
-                          <td data-label="Montant Payé" className="px-5 py-4 text-right font-semibold text-emerald-700">{formatPrice(Number(r.montant_paye), type)}</td>
-                          <td data-label="Reste" className="px-5 py-4 text-right text-slate-500">{formatPrice(Number(r.reste), type)}</td>
+                          <td data-label="Montant Payé" className={`${TD} text-right tabular-nums whitespace-nowrap font-semibold text-emerald-700`}>{formatPrice(Number(r.montant_paye), type)}</td>
+                          <td data-label="Reste" className={`${TD} text-right tabular-nums whitespace-nowrap text-slate-700`}>{formatPrice(Number(r.reste), type)}</td>
                         </>
                       )}
-                      <td data-label="Statut" className="px-5 py-4 text-center">
+                      <td data-label="Statut" className={`${TD} text-slate-700`}>
                         <StatutBadge statut={r.statut} statut_paiement={r.statut_paiement} />
                       </td>
                     </tr>
@@ -365,7 +368,6 @@ function TendanceVentesTab() {
 
   useEffect(() => { load(); }, [load]);
 
-  const SELECT_CLS = "border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-blue-500 bg-white";
 
   // Build comparaison chart data — safe access
   const comparaisonData = (data?.comparaison?.labels ?? []).map((label, i) => ({
@@ -375,26 +377,26 @@ function TendanceVentesTab() {
   }));
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Filters */}
-      <div className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
-        <div className="flex items-end gap-4 flex-wrap">
+      <div className={`${CARD} min-w-0 p-4 sm:p-5`}>
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-end gap-3">
           <div>
-            <label className="block text-xs font-semibold text-slate-500 mb-1.5">Période</label>
-            <select value={periode} onChange={e => setPeriode(e.target.value)} className={SELECT_CLS}>
+            <label className={LABEL}>Période</label>
+            <Select aria-label="Période" value={periode} onChange={e => setPeriode(e.target.value)} className="w-full align-top [&>select]:h-11">
               <option value="mensuelle">Mensuelle</option>
               <option value="trimestrielle">Trimestrielle</option>
               <option value="annuelle">Annuelle</option>
-            </select>
+            </Select>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-500 mb-1.5">Année</label>
-            <select value={annee} onChange={e => setAnnee(Number(e.target.value))} className={SELECT_CLS}>
+            <label className={LABEL}>Année</label>
+            <Select aria-label="Année" value={annee} onChange={e => setAnnee(Number(e.target.value))} className="w-full align-top [&>select]:h-11">
               {YEARS.map(y => <option key={y} value={y}>{y}</option>)}
-            </select>
+            </Select>
           </div>
           <button onClick={load} disabled={loading}
-            className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm px-5 py-2.5 rounded-xl transition-colors disabled:opacity-60">
+            className={PRIMARY}>
             <BarChart2 className="w-4 h-4" />
             {loading ? "Chargement…" : "Appliquer"}
           </button>
@@ -402,85 +404,66 @@ function TendanceVentesTab() {
       </div>
 
       {loading && !data && (
-        <div className="text-center py-14 text-slate-400 text-sm">Chargement…</div>
+        <Chargement />
       )}
 
-      {errMsg && (
-        <div className="bg-red-50 border border-red-200 rounded-2xl p-5 text-red-700 text-sm">
-          <p className="font-semibold mb-1">Erreur de chargement</p>
-          <p className="text-xs opacity-80">{errMsg}</p>
-        </div>
-      )}
+      {errMsg && <Erreur message={errMsg} onRetry={() => load()} />}
 
       {data && !errMsg && (
         <>
-          {/* KPI Cards */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            {[
-              { label: "NOMBRE DE VENTES",   value: String(data.stats?.nb_ventes ?? 0),   icon: ShoppingCart, color: "text-slate-400" },
-              { label: "CHIFFRE D'AFFAIRES",  value: fmtPrice(data.stats.ca),        icon: TrendingUp,   color: "text-emerald-400" },
-              { label: "PANIER MOYEN",        value: fmtPrice(data.stats.panier_moyen), icon: BarChart2, color: "text-violet-400" },
-              { label: "PÉRIODE ANALYSÉE",    value: String(data.stats.annee),       icon: Calendar,     color: "text-slate-400" },
-            ].map(card => {
-              const Icon = card.icon;
-              return (
-                <div key={card.label} className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
-                  <div className="flex items-start justify-between mb-3">
-                    <p className="text-xs font-bold text-slate-400 uppercase tracking-wider leading-tight">{card.label}</p>
-                    <Icon className={`w-8 h-8 opacity-30 ${card.color}`} />
-                  </div>
-                  <p className="text-2xl font-bold text-slate-900 tabular-nums leading-tight">{card.value}</p>
-                </div>
-              );
-            })}
-          </div>
+          <Chiffres items={[
+            { label: "Chiffre d'affaires", value: fmtPrice(data.stats.ca) },
+            { label: "Nombre de ventes",   value: String(data.stats?.nb_ventes ?? 0) },
+            { label: "Panier moyen",       value: fmtPrice(data.stats.panier_moyen) },
+            { label: "Période",            value: String(data.stats.annee) },
+          ]} />
 
           {/* Line chart — évolution */}
-          <div className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
-            <h2 className="font-bold text-slate-800 mb-5">Évolution des ventes en {data.stats.annee}</h2>
+          <div className={`${CARD} min-w-0 p-4 sm:p-5`}>
+            <h2 className="font-bold text-slate-900 mb-5">Évolution des ventes en {data.stats.annee}</h2>
             <ResponsiveContainer width="100%" height={300}>
               <LineChart data={data.evolution} margin={{ top: 5, right: 20, left: 10, bottom: 5 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                <XAxis dataKey="label" tick={{ fontSize: 12, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
-                <YAxis tickFormatter={fmtAxis} tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
+                <XAxis dataKey="label" tick={{ fontSize: 12, fill: "#475569" }} axisLine={false} tickLine={false} />
+                <YAxis tickFormatter={fmtAxis} tick={{ fontSize: 11, fill: "#475569" }} axisLine={false} tickLine={false} />
                 <Tooltip
                   formatter={(v, name) => [fmtPrice(Number(v) || 0), String(name)]}
                   labelStyle={{ color: "#1e293b", fontWeight: 600 }}
-                  contentStyle={{ borderRadius: "12px", border: "1px solid #e2e8f0", fontSize: "12px" }}
+                  contentStyle={{ borderRadius: "10px", border: "none", boxShadow: "0 4px 16px rgba(15,23,42,.15)", fontSize: "12px" }}
                 />
                 <Legend wrapperStyle={{ fontSize: "12px", paddingTop: "16px" }} />
-                <Line type="monotone" dataKey="ca"           name="Chiffre d'affaires (FCFA)" stroke="#3b82f6" strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
-                <Line type="monotone" dataKey="panier_moyen" name="Panier moyen (FCFA)"       stroke="#a855f7" strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
-                <Line type="monotone" dataKey="montant_paye" name="Montant payé (FCFA)"       stroke="#10b981" strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+                <Line type="monotone" dataKey="ca"           name="Chiffre d'affaires (FCFA)" stroke="#065f46" strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+                <Line type="monotone" dataKey="panier_moyen" name="Panier moyen (FCFA)"       stroke="#f59e0b" strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+                <Line type="monotone" dataKey="montant_paye" name="Montant payé (FCFA)"       stroke="#34d399" strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
               </LineChart>
             </ResponsiveContainer>
           </div>
 
           {/* Details table */}
-          <div className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
-            <h2 className="font-bold text-slate-800 mb-4">Détails par période</h2>
+          <div>
+            <h2 className="font-bold text-slate-900 mb-3">Détails par période</h2>
             {data.details.length === 0 ? (
-              <p className="text-slate-400 text-sm">Aucune donnée pour cette période</p>
+              <p className={EMPTY}>Aucune donnée pour cette période</p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className={`${MOBILE_CARDS} w-full text-sm`}>
-                  <thead>
-                    <tr className="border-b border-slate-100">
-                      <th className="text-left py-3 font-semibold text-slate-700">Période</th>
-                      <th className="text-left py-3 font-semibold text-slate-700">Nombre de ventes</th>
-                      <th className="text-left py-3 font-semibold text-slate-700">Chiffre d&apos;affaires</th>
-                      <th className="text-left py-3 font-semibold text-slate-700">Panier moyen</th>
-                      <th className="text-left py-3 font-semibold text-slate-700">Montant payé</th>
+              <div className={TABLE_BOX}>
+                <table className={`${MOBILE_CARDS} ${ROW_CARDS} w-full text-sm`}>
+                  <thead className={THEAD}>
+                    <tr>
+                      <th scope="col" className={TH}>Période</th>
+                      <th scope="col" className={TH_END}>Nombre de ventes</th>
+                      <th scope="col" className={TH_END}>Chiffre d&apos;affaires</th>
+                      <th scope="col" className={TH_END}>Panier moyen</th>
+                      <th scope="col" className={TH_END}>Montant payé</th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody className="lg:divide-y lg:divide-slate-100">
                     {data.details.map((d, i) => (
-                      <tr key={i} className="border-b border-slate-50 hover:bg-slate-50 transition-colors">
-                        <td data-primary className="py-3.5 font-medium text-slate-800">{d.periode}</td>
-                        <td data-label="Nombre de ventes" className="py-3.5 text-slate-600">{d.nb_ventes}</td>
-                        <td data-label="Chiffre d'affaires" className="py-3.5 text-slate-700">{fmtPrice(d.ca)}</td>
-                        <td data-label="Panier moyen" className="py-3.5 text-slate-700">{fmtPrice(d.panier_moyen)}</td>
-                        <td data-label="Montant payé" className="py-3.5 font-semibold text-emerald-700">{fmtPrice(d.montant_paye)}</td>
+                      <tr key={i} className="lg:hover:bg-slate-50 transition-colors">
+                        <td data-primary className={`${TD} font-semibold text-slate-900 break-words`}>{d.periode}</td>
+                        <td data-label="Nombre de ventes" className={`${TD} text-right tabular-nums whitespace-nowrap text-slate-700`}>{d.nb_ventes}</td>
+                        <td data-label="Chiffre d'affaires" className={`${TD} text-right tabular-nums whitespace-nowrap text-slate-700`}>{fmtPrice(d.ca)}</td>
+                        <td data-label="Panier moyen" className={`${TD} text-right tabular-nums whitespace-nowrap text-slate-700`}>{fmtPrice(d.panier_moyen)}</td>
+                        <td data-label="Montant payé" className={`${TD} text-right tabular-nums whitespace-nowrap font-semibold text-emerald-700`}>{fmtPrice(d.montant_paye)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -490,35 +473,35 @@ function TendanceVentesTab() {
           </div>
 
           {/* Top produits + Méthodes paiement */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
             {/* Top 5 produits */}
-            <div className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
-              <h2 className="font-bold text-slate-800 mb-4">Top 5 des produits en {data.stats.annee}</h2>
+            <div className={`${CARD} min-w-0 p-4 sm:p-5`}>
+              <h2 className="font-bold text-slate-900 mb-4">Top 5 des produits en {data.stats.annee}</h2>
               {data.top_produits.length === 0 ? (
-                <p className="text-slate-400 text-sm">Aucune donnée</p>
+                <p className="text-slate-600 text-sm">Aucune donnée</p>
               ) : (
                 <div className="space-y-4">
                   {data.top_produits.slice(0, 5).map((p, i) => (
                     <div key={i} className="space-y-1.5">
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center shrink-0">
-                            <Package className="w-4 h-4 text-slate-400" />
+                          <div className="w-8 h-8 rounded-[8px] bg-slate-200/70 flex items-center justify-center shrink-0">
+                            <Package className="w-4 h-4 text-slate-600" />
                           </div>
                           <div className="min-w-0">
-                            <p className="font-bold text-slate-800 text-xs uppercase tracking-wide truncate">{p.nom}</p>
-                            <p className="text-xs text-slate-400">{p.quantite} unités vendues</p>
+                            <p className="font-semibold text-slate-900 text-sm leading-snug break-words">{p.nom}</p>
+                            <p className="text-xs text-slate-600">{p.quantite} unités vendues</p>
                           </div>
                         </div>
                         <div className="text-right shrink-0">
-                          <p className="font-bold text-slate-800 text-sm">{fmtPrice(p.ca)}</p>
-                          <p className="text-xs text-slate-400">{p.pourcentage}%</p>
+                          <p className="font-bold text-slate-900 text-sm">{fmtPrice(p.ca)}</p>
+                          <p className="text-xs text-slate-600">{p.pourcentage}%</p>
                         </div>
                       </div>
                       {/* Progress bar */}
                       <div className="h-1 bg-slate-100 rounded-full overflow-hidden ml-11">
                         <div
-                          className="h-full bg-blue-400 rounded-full"
+                          className="h-full bg-emerald-800 rounded-full"
                           style={{ width: `${Math.min(p.pourcentage, 100)}%` }}
                         />
                       </div>
@@ -529,12 +512,12 @@ function TendanceVentesTab() {
             </div>
 
             {/* Méthodes de paiement — liste + donut */}
-            <div className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
-              <h2 className="font-bold text-slate-800 mb-4">Méthodes de paiement en {data.stats.annee}</h2>
+            <div className={`${CARD} min-w-0 p-4 sm:p-5`}>
+              <h2 className="font-bold text-slate-900 mb-4">Méthodes de paiement en {data.stats.annee}</h2>
               {data.methodes_paiement.length === 0 ? (
-                <p className="text-slate-400 text-sm">Aucune donnée</p>
+                <p className="text-slate-600 text-sm">Aucune donnée</p>
               ) : (
-                <div className="flex items-center gap-6">
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
                   {/* Donut */}
                   <div className="w-[160px] h-[160px] shrink-0">
                     <ResponsiveContainer width="100%" height="100%">
@@ -547,13 +530,13 @@ function TendanceVentesTab() {
                         </Pie>
                         <Tooltip
                           formatter={(v, name) => [fmtPrice(Number(v) || 0), String(name)]}
-                          contentStyle={{ borderRadius: "12px", border: "1px solid #e2e8f0", fontSize: "12px" }}
+                          contentStyle={{ borderRadius: "10px", border: "none", boxShadow: "0 4px 16px rgba(15,23,42,.15)", fontSize: "12px" }}
                         />
                       </PieChart>
                     </ResponsiveContainer>
                   </div>
                   {/* Liste détaillée */}
-                  <div className="flex-1 space-y-3 min-w-0">
+                  <div className="flex-1 space-y-3 min-w-52">
                     {data.methodes_paiement.map((m, i) => (
                       <div key={i} className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
@@ -561,8 +544,8 @@ function TendanceVentesTab() {
                           <p className="text-sm text-slate-700 truncate">{m.methode}</p>
                         </div>
                         <div className="text-right shrink-0">
-                          <p className="text-sm font-semibold text-slate-800">{fmtPrice(m.montant)}</p>
-                          <p className="text-xs text-slate-400">({m.nb_ventes} ventes)</p>
+                          <p className="text-sm font-semibold text-slate-900">{fmtPrice(m.montant)}</p>
+                          <p className="text-xs text-slate-600">({m.nb_ventes} ventes)</p>
                         </div>
                       </div>
                     ))}
@@ -573,23 +556,23 @@ function TendanceVentesTab() {
           </div>
 
           {/* Comparaison année précédente */}
-          <div className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
-            <h2 className="font-bold text-slate-800 mb-5">
-              Comparaison Année Précédente ({annee - 1} vs {annee})
+          <div className={`${CARD} min-w-0 p-4 sm:p-5`}>
+            <h2 className="font-bold text-slate-900 mb-5">
+              {annee} comparée à {annee - 1}
             </h2>
             <ResponsiveContainer width="100%" height={300}>
               <BarChart data={comparaisonData} margin={{ top: 5, right: 20, left: 10, bottom: 5 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-                <XAxis dataKey="label" tick={{ fontSize: 12, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
-                <YAxis tickFormatter={fmtAxis} tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
+                <XAxis dataKey="label" tick={{ fontSize: 12, fill: "#475569" }} axisLine={false} tickLine={false} />
+                <YAxis tickFormatter={fmtAxis} tick={{ fontSize: 11, fill: "#475569" }} axisLine={false} tickLine={false} />
                 <Tooltip
                   formatter={(v, name) => [fmtPrice(Number(v) || 0), String(name)]}
                   labelStyle={{ color: "#1e293b", fontWeight: 600 }}
-                  contentStyle={{ borderRadius: "12px", border: "1px solid #e2e8f0", fontSize: "12px" }}
+                  contentStyle={{ borderRadius: "10px", border: "none", boxShadow: "0 4px 16px rgba(15,23,42,.15)", fontSize: "12px" }}
                 />
                 <Legend wrapperStyle={{ fontSize: "12px", paddingTop: "16px" }} />
                 <Bar dataKey={String(annee - 1)} name={String(annee - 1)} fill="#cbd5e1" radius={[4, 4, 0, 0]} />
-                <Bar dataKey={String(annee)}     name={String(annee)}     fill="#3b82f6" radius={[4, 4, 0, 0]} />
+                <Bar dataKey={String(annee)}     name={String(annee)}     fill="#065f46" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -609,7 +592,7 @@ function firstOfMonthStr() {
 
 function fmtDateLabel(iso: string) {
   const d = new Date(iso);
-  return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
+  return d.toLocaleDateString("fr-FR", { day: "2-digit", month: "short" });
 }
 
 function PerformanceProduitTab() {
@@ -656,40 +639,36 @@ function PerformanceProduitTab() {
     label: fmtDateLabel(e.date),
   }));
 
-  const INPUT_CLS = "border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-blue-500 bg-white";
 
   return (
-    <div className="space-y-6">
-      {/* Subtitle */}
-      <p className="text-xs text-slate-400 -mt-2">Analyse détaillée des ventes par produit</p>
-
+    <div className="space-y-5">
       {/* Filters */}
-      <div className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
-        <div className="flex items-end gap-4 flex-wrap">
+      <div className={`${CARD} min-w-0 p-4 sm:p-5`}>
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-end gap-3">
           <div>
-            <label className="block text-xs font-semibold text-slate-500 mb-1.5">Date de début</label>
-            <input type="date" value={dateDebut} onChange={e => setDateDebut(e.target.value)} className={INPUT_CLS} />
+            <label className={LABEL}>Date de début</label>
+            <input aria-label="Date de début" type="date" value={dateDebut} onChange={e => setDateDebut(e.target.value)} className={INPUT} />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-500 mb-1.5">Date de fin</label>
-            <input type="date" value={dateFin} onChange={e => setDateFin(e.target.value)} className={INPUT_CLS} />
+            <label className={LABEL}>Date de fin</label>
+            <input aria-label="Date de fin" type="date" value={dateFin} onChange={e => setDateFin(e.target.value)} className={INPUT} />
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-500 mb-1.5">Nombre de produits</label>
-            <select value={top} onChange={e => setTop(e.target.value)} className={INPUT_CLS}>
+          <div className="max-sm:col-span-2">
+            <label className={LABEL}>Nombre de produits</label>
+            <Select aria-label="Nombre de produits" value={top} onChange={e => setTop(e.target.value)} className="w-full align-top [&>select]:h-11">
               <option value="5">Top 5</option>
               <option value="10">Top 10</option>
               <option value="20">Top 20</option>
               <option value="50">Top 50</option>
-            </select>
+            </Select>
           </div>
           <button onClick={() => load()} disabled={loading}
-            className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm px-5 py-2.5 rounded-xl transition-colors disabled:opacity-60">
+            className={`${PRIMARY} max-sm:col-span-2`}>
             <Filter className="w-4 h-4" />
             {loading ? "Chargement…" : "Appliquer les filtres"}
           </button>
           <button onClick={reset} disabled={loading}
-            className="flex items-center gap-2 bg-slate-500 hover:bg-slate-400 text-white font-bold text-sm px-4 py-2.5 rounded-xl transition-colors disabled:opacity-60">
+            className={`${SECONDARY} max-sm:col-span-2`}>
             <RotateCcw className="w-4 h-4" />
             Réinitialiser
           </button>
@@ -697,101 +676,82 @@ function PerformanceProduitTab() {
       </div>
 
       {loading && !data && (
-        <div className="text-center py-14 text-slate-400 text-sm">Chargement…</div>
+        <Chargement />
       )}
 
-      {errMsg && (
-        <div className="bg-red-50 border border-red-200 rounded-2xl p-5 text-red-700 text-sm">
-          <p className="font-semibold mb-1">Erreur de chargement</p>
-          <p className="text-xs opacity-80">{errMsg}</p>
-        </div>
-      )}
+      {errMsg && <Erreur message={errMsg} onRetry={() => load()} />}
 
       {data && !errMsg && (
         <>
-          {/* KPI Cards */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            {[
-              { label: "PRODUITS ANALYSÉS",   value: String(data.stats?.nb_produits ?? 0),    icon: Package,     color: "text-slate-400" },
-              { label: "CHIFFRE D'AFFAIRES",   value: fmtPrice(data.stats?.ca ?? 0),           icon: BarChart2,   color: "text-emerald-400" },
-              { label: "MARGE BRUTE",          value: fmtPrice(data.stats?.marge_brute ?? 0),  icon: TrendingUp,  color: "text-violet-400" },
-              { label: "QUANTITÉ VENDUE",      value: String(data.stats?.quantite_vendue ?? 0), icon: ShoppingCart, color: "text-blue-400" },
-            ].map(card => {
-              const Icon = card.icon;
-              return (
-                <div key={card.label} className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
-                  <div className="flex items-start justify-between mb-3">
-                    <p className="text-xs font-bold text-slate-400 uppercase tracking-wider leading-tight">{card.label}</p>
-                    <Icon className={`w-8 h-8 opacity-25 ${card.color}`} />
-                  </div>
-                  <p className="text-2xl font-bold text-slate-900 tabular-nums leading-tight">{card.value}</p>
-                </div>
-              );
-            })}
-          </div>
+          <Chiffres items={[
+            { label: "Chiffre d'affaires", value: fmtPrice(data.stats?.ca ?? 0) },
+            { label: "Marge brute",        value: fmtPrice(data.stats?.marge_brute ?? 0) },
+            { label: "Quantité vendue",    value: String(data.stats?.quantite_vendue ?? 0) },
+            { label: "Produits analysés",  value: String(data.stats?.nb_produits ?? 0) },
+          ]} />
 
           {/* Charts row */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
             {/* Évolution des ventes par produit — dual-axis */}
-            <div className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
-              <h2 className="font-bold text-slate-800 mb-5">Évolution des ventes par produit</h2>
+            <div className={`${CARD} min-w-0 p-4 sm:p-5`}>
+              <h2 className="font-bold text-slate-900 mb-5">Évolution des ventes par produit</h2>
               {evolutionData.length === 0 ? (
-                <p className="text-slate-400 text-sm text-center py-10">Aucune donnée</p>
+                <p className="text-slate-600 text-sm text-center py-10">Aucune donnée</p>
               ) : (
                 <ResponsiveContainer width="100%" height={280}>
                   <ComposedChart data={evolutionData} margin={{ top: 5, right: 30, left: 10, bottom: 5 }}>
                     <defs>
                       <linearGradient id="gradQty" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%"  stopColor="#3b82f6" stopOpacity={0.15} />
-                        <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                        <stop offset="5%"  stopColor="#065f46" stopOpacity={0.15} />
+                        <stop offset="95%" stopColor="#065f46" stopOpacity={0} />
                       </linearGradient>
                       <linearGradient id="gradCA" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%"  stopColor="#10b981" stopOpacity={0.15} />
-                        <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                        <stop offset="5%"  stopColor="#34d399" stopOpacity={0.15} />
+                        <stop offset="95%" stopColor="#34d399" stopOpacity={0} />
                       </linearGradient>
                     </defs>
                     <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                    <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
-                    <YAxis yAxisId="qty" orientation="left"  tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
-                    <YAxis yAxisId="ca"  orientation="right" tickFormatter={v => fmtAxis(v) + " FCFA"} tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
+                    <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#475569" }} axisLine={false} tickLine={false} />
+                    <YAxis yAxisId="qty" orientation="left"  tick={{ fontSize: 11, fill: "#475569" }} axisLine={false} tickLine={false} />
+                    <YAxis yAxisId="ca"  orientation="right" tickFormatter={v => fmtAxis(v) + " FCFA"} tick={{ fontSize: 11, fill: "#475569" }} axisLine={false} tickLine={false} />
                     <Tooltip
                       formatter={(v, name) => name === "Quantité vendue" ? [v, name] : [fmtPrice(Number(v)), name]}
                       labelStyle={{ color: "#1e293b", fontWeight: 600 }}
-                      contentStyle={{ borderRadius: "12px", border: "1px solid #e2e8f0", fontSize: "12px" }}
+                      contentStyle={{ borderRadius: "10px", border: "none", boxShadow: "0 4px 16px rgba(15,23,42,.15)", fontSize: "12px" }}
                     />
                     <Legend wrapperStyle={{ fontSize: "12px", paddingTop: "12px" }} />
                     <Area yAxisId="qty" type="monotone" dataKey="quantite" name="Quantité vendue"
-                      stroke="#3b82f6" strokeWidth={2} fill="url(#gradQty)" dot={{ r: 3 }} activeDot={{ r: 5 }} />
+                      stroke="#065f46" strokeWidth={2} fill="url(#gradQty)" dot={{ r: 3 }} activeDot={{ r: 5 }} />
                     <Area yAxisId="ca"  type="monotone" dataKey="ca" name="Chiffre d'affaires (FCFA)"
-                      stroke="#10b981" strokeWidth={2} fill="url(#gradCA)" dot={{ r: 3 }} activeDot={{ r: 5 }} />
+                      stroke="#34d399" strokeWidth={2} fill="url(#gradCA)" dot={{ r: 3 }} activeDot={{ r: 5 }} />
                   </ComposedChart>
                 </ResponsiveContainer>
               )}
             </div>
 
             {/* Performance comparative */}
-            <div className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
-              <h2 className="font-bold text-slate-800 mb-5">Performance comparative des produits</h2>
+            <div className={`${CARD} min-w-0 p-4 sm:p-5`}>
+              <h2 className="font-bold text-slate-900 mb-5">Performance comparative des produits</h2>
               {comparativeData.length === 0 ? (
-                <p className="text-slate-400 text-sm text-center py-10">Aucune donnée</p>
+                <p className="text-slate-600 text-sm text-center py-10">Aucune donnée</p>
               ) : (
                 <ResponsiveContainer width="100%" height={280}>
                   <ComposedChart data={comparativeData} margin={{ top: 5, right: 30, left: 10, bottom: 60 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-                    <XAxis dataKey="nom" tick={{ fontSize: 10, fill: "#94a3b8" }} axisLine={false} tickLine={false}
+                    <XAxis dataKey="nom" tick={{ fontSize: 10, fill: "#475569" }} axisLine={false} tickLine={false}
                       angle={-45} textAnchor="end" interval={0} />
                     <YAxis yAxisId="montant" orientation="left" tickFormatter={v => fmtAxis(v) + " FCFA"}
-                      tick={{ fontSize: 10, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
+                      tick={{ fontSize: 10, fill: "#475569" }} axisLine={false} tickLine={false} />
                     <YAxis yAxisId="taux" orientation="right" tickFormatter={v => v + "%"}
-                      tick={{ fontSize: 10, fill: "#94a3b8" }} axisLine={false} tickLine={false} domain={[0, 200]} />
+                      tick={{ fontSize: 10, fill: "#475569" }} axisLine={false} tickLine={false} domain={[0, 200]} />
                     <Tooltip
                       formatter={(v, name) => name === "Taux de marge (%)" ? [v + "%", name] : [fmtPrice(Number(v)), name]}
                       labelStyle={{ color: "#1e293b", fontWeight: 600 }}
-                      contentStyle={{ borderRadius: "12px", border: "1px solid #e2e8f0", fontSize: "11px" }}
+                      contentStyle={{ borderRadius: "10px", border: "none", boxShadow: "0 4px 16px rgba(15,23,42,.15)", fontSize: "11px" }}
                     />
-                    <Legend wrapperStyle={{ fontSize: "11px", paddingTop: "4px" }} />
-                    <Bar yAxisId="montant" dataKey="ca"          name="Chiffre d'affaires (FCFA)" fill="#3b82f6" radius={[3, 3, 0, 0]} />
-                    <Bar yAxisId="montant" dataKey="marge_brute" name="Marge brute (FCFA)"        fill="#10b981" radius={[3, 3, 0, 0]} />
+                    <Legend verticalAlign="top" wrapperStyle={{ fontSize: "12px", paddingBottom: "12px" }} />
+                    <Bar yAxisId="montant" dataKey="ca"          name="Chiffre d'affaires (FCFA)" fill="#065f46" radius={[3, 3, 0, 0]} />
+                    <Bar yAxisId="montant" dataKey="marge_brute" name="Marge brute (FCFA)"        fill="#6ee7b7" radius={[3, 3, 0, 0]} />
                     <Line yAxisId="taux"  dataKey="taux_marge"  name="Taux de marge (%)"
                       stroke="#f59e0b" strokeWidth={2} dot={{ r: 3 }} strokeDasharray="4 2" />
                   </ComposedChart>
@@ -801,44 +761,38 @@ function PerformanceProduitTab() {
           </div>
 
           {/* Tableau détail */}
-          <div className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
-            <h2 className="font-bold text-slate-800 mb-4">Détail des performances produits</h2>
+          <div>
+            <h2 className="font-bold text-slate-900 mb-3">Détail des performances produits</h2>
             {data.produits.length === 0 ? (
-              <p className="text-slate-400 text-sm">Aucun produit vendu sur cette période</p>
+              <p className={EMPTY}>Aucun produit vendu sur cette période</p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className={`${MOBILE_CARDS} w-full text-sm`}>
-                  <thead>
-                    <tr className="border-b border-slate-100">
-                      <th className="text-left py-3 pr-4 font-semibold text-slate-700">Produit</th>
-                      <th className="text-left py-3 pr-4 font-semibold text-slate-700">Référence</th>
-                      <th className="text-left py-3 pr-4 font-semibold text-slate-700">Prix</th>
-                      <th className="text-left py-3 pr-4 font-semibold text-slate-700">Quantité vendue</th>
-                      <th className="text-left py-3 pr-4 font-semibold text-slate-700">Chiffre d&apos;affaires</th>
-                      <th className="text-left py-3 pr-4 font-semibold text-slate-700">Marge brute</th>
-                      <th className="text-left py-3 pr-4 font-semibold text-slate-700">Taux de marge</th>
-                      <th className="text-left py-3 font-semibold text-slate-700">Ventes</th>
+              <div className={TABLE_BOX}>
+                <table className={`${MOBILE_CARDS} ${ROW_CARDS} w-full text-sm`}>
+                  <thead className={THEAD}>
+                    <tr>
+                      <th scope="col" className={TH}>Produit</th>
+                      <th scope="col" className={TH}>Référence</th>
+                      <th scope="col" className={TH_END}>Prix</th>
+                      <th scope="col" className={TH_END}>Quantité vendue</th>
+                      <th scope="col" className={TH_END}>Chiffre d&apos;affaires</th>
+                      <th scope="col" className={TH_END}>Marge brute</th>
+                      <th scope="col" className={TH_END}>Taux de marge</th>
+                      <th scope="col" className={TH_END}>Ventes</th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody className="lg:divide-y lg:divide-slate-100">
                     {data.produits.map((p, i) => (
-                      <tr key={i} className="border-b border-slate-50 hover:bg-slate-50 transition-colors">
-                        <td data-primary className="py-3.5 pr-4 font-semibold text-slate-800 uppercase text-xs">{p.nom}</td>
-                        <td data-label="Référence" className="py-3.5 pr-4 font-mono text-xs text-slate-500">{p.reference}</td>
-                        <td data-label="Prix" className="py-3.5 pr-4 text-slate-700">{fmtPrice(p.prix)}</td>
-                        <td data-label="Quantité vendue" className="py-3.5 pr-4 text-slate-700">{p.quantite}</td>
-                        <td data-label="Chiffre d'affaires" className="py-3.5 pr-4 font-semibold text-slate-800">{fmtPrice(p.ca)}</td>
-                        <td data-label="Marge brute" className="py-3.5 pr-4 text-emerald-700 font-semibold">{fmtPrice(p.marge_brute)}</td>
-                        <td data-label="Taux de marge" className="py-3.5 pr-4">
-                          <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-bold ${
-                            p.taux_marge >= 50 ? "bg-emerald-100 text-emerald-700"
-                            : p.taux_marge >= 20 ? "bg-amber-100 text-amber-700"
-                            : "bg-red-100 text-red-700"
-                          }`}>
-                            {p.taux_marge}%
-                          </span>
+                      <tr key={i} className="lg:hover:bg-slate-50 transition-colors">
+                        <td data-primary className={`${TD} font-semibold text-slate-900 break-words`}>{p.nom}</td>
+                        <td data-label="Référence" className={`${TD} text-slate-700`}>{p.reference}</td>
+                        <td data-label="Prix" className={`${TD} text-right tabular-nums whitespace-nowrap text-slate-700`}>{fmtPrice(p.prix)}</td>
+                        <td data-label="Quantité vendue" className={`${TD} text-right tabular-nums whitespace-nowrap text-slate-700`}>{p.quantite}</td>
+                        <td data-label="Chiffre d'affaires" className={`${TD} text-right tabular-nums whitespace-nowrap font-bold text-slate-900`}>{fmtPrice(p.ca)}</td>
+                        <td data-label="Marge brute" className={`${TD} text-right tabular-nums whitespace-nowrap font-semibold text-emerald-700`}>{fmtPrice(p.marge_brute)}</td>
+                        <td data-label="Taux de marge" className={`${TD} text-right tabular-nums whitespace-nowrap text-slate-700`}>
+                          <Tag label={`${p.taux_marge} %`} color={p.taux_marge >= 50 ? GREEN : p.taux_marge >= 20 ? AMBER : RED} />
                         </td>
-                        <td data-label="Ventes" className="py-3.5 text-slate-700">{p.nb_ventes}</td>
+                        <td data-label="Ventes" className={`${TD} text-right tabular-nums whitespace-nowrap text-slate-700`}>{p.nb_ventes}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -852,68 +806,22 @@ function PerformanceProduitTab() {
   );
 }
 
-// ─── Placeholder Tab ──────────────────────────────────────────────────────────
-
-function PlaceholderTab({ icon: Icon, title, description }: {
-  icon: React.ElementType;
-  title: string;
-  description: string;
-}) {
-  return (
-    <div className="flex flex-col items-center justify-center py-24 gap-4 text-center">
-      <div className="w-16 h-16 rounded-2xl bg-amber-50 flex items-center justify-center">
-        <Icon className="w-8 h-8 text-amber-400" />
-      </div>
-      <div>
-        <h3 className="font-bold text-slate-700 text-lg">{title}</h3>
-        <p className="text-slate-400 text-sm mt-1 max-w-xs">{description}</p>
-      </div>
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-700 text-xs font-semibold">
-        <Clock className="w-3 h-3" />
-        Bientôt disponible
-      </span>
-    </div>
-  );
-}
-
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-const TABS: { key: Tab; label: string; icon: React.ElementType }[] = [
-  { key: "rapports",    label: "Rapports",             icon: FileText },
-  { key: "tendances",   label: "Tendance des ventes",  icon: TrendingUp },
-  { key: "performance", label: "Performance produit",  icon: Package },
+const TABS: { key: Tab; label: string }[] = [
+  { key: "rapports",    label: "Rapports" },
+  { key: "tendances",   label: "Tendance des ventes" },
+  { key: "performance", label: "Performance produit" },
 ];
 
 export default function BoutiqueStatsManager() {
   const [activeTab, setActiveTab] = useState<Tab>("rapports");
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Statistiques"
-        subtitle="Rapports, tendances et performances de la boutique"
-        accent="amber"
-      />
+    <div className="space-y-5">
+      <PageHeader title="Statistiques" />
 
-      {/* Tab bar */}
-      <div className="flex items-center gap-1 bg-slate-100 rounded-2xl p-1.5 w-full sm:w-fit">
-        {TABS.map(tab => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.key;
-          return (
-            <button
-              key={tab.key}
-              onClick={() => setActiveTab(tab.key)}
-              className={`flex flex-1 sm:flex-none items-center justify-center gap-2 px-1.5 sm:px-4 py-2.5 rounded-xl text-sm font-semibold leading-tight transition-all sm:whitespace-nowrap ${
-                active ? "bg-white text-amber-700 shadow-sm" : "text-slate-500 hover:text-slate-700"
-              }`}
-            >
-              <Icon className="hidden sm:block w-4 h-4" />
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
+      <TabBar tabs={TABS} active={activeTab} onChange={k => setActiveTab(k as Tab)} />
 
       {/* Tab content */}
       {activeTab === "rapports"    && <RapportsTab />}

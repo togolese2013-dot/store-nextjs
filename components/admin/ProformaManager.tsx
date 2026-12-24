@@ -1,15 +1,16 @@
 "use client";
 
-import { useState, useCallback, useRef } from "react";
-import {
-  Plus, Search, Trash2, Printer, ChevronLeft, ChevronRight,
-  X, Package, PenLine, CheckCircle, XCircle, Clock, Send,
-} from "lucide-react";
+import { useState, useCallback, useRef, useEffect } from "react";
+import { FilePlus, Minus, PenLine, Plus, Printer, Search, Trash2, X } from "lucide-react";
 import PageHeader from "@/components/admin/PageHeader";
 import ProformaDocPrint from "@/components/admin/ProformaDocPrint";
 import type { ProformaItem } from "@/components/admin/ProformaDocPrint";
 import type { Devis } from "@/lib/admin-db";
-import { MOBILE_CARDS } from "./mobileCards";
+import Fenetre, { Boutons, Chargement, Confirmation, Erreur, Flash } from "@/components/admin/Fenetre";
+import Pagination from "@/components/admin/Pagination";
+import RowMenu, { ICON_BUTTON } from "@/components/admin/RowMenu";
+import { AMBER, GREEN, GREY, RED } from "@/components/admin/VentesTable";
+import { AREA, CARD, EMPTY, INPUT, LABEL, SECONDARY, TD, TH, TH_END, THEAD } from "@/components/admin/ui";
 
 /* ── Types ── */
 interface StockProduct {
@@ -43,12 +44,12 @@ interface ModalState {
   items: ModalItem[];
 }
 
-const STATUT_CFG: Record<string, { label: string; color: string; icon: React.ReactNode }> = {
-  brouillon: { label: "Brouillon", color: "bg-slate-100 text-slate-600",   icon: <Clock className="w-3 h-3" /> },
-  envoye:    { label: "Envoyé",    color: "bg-blue-100 text-blue-700",     icon: <Send className="w-3 h-3" /> },
-  accepte:   { label: "Accepté",   color: "bg-emerald-100 text-emerald-700", icon: <CheckCircle className="w-3 h-3" /> },
-  refuse:    { label: "Refusé",    color: "bg-red-100 text-red-700",       icon: <XCircle className="w-3 h-3" /> },
-  expire:    { label: "Expiré",    color: "bg-orange-100 text-orange-700", icon: <Clock className="w-3 h-3" /> },
+const STATUT_CFG: Record<string, { label: string; color: string }> = {
+  brouillon: { label: "Brouillon", color: GREY },
+  envoye:    { label: "Envoyé",    color: GREY },
+  accepte:   { label: "Accepté",   color: GREEN },
+  refuse:    { label: "Refusé",    color: RED },
+  expire:    { label: "Expiré",    color: AMBER },
 };
 
 const LIMIT = 25;
@@ -87,7 +88,8 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
   const [offset,   setOffset]   = useState(0);
   const [search,   setSearch]   = useState("");
   const [loading,  setLoading]  = useState(false);
-  const [flash,    setFlash]    = useState("");
+  const [flash,    setFlash]    = useState({ message: "", error: false });
+  const [toDelete, setToDelete] = useState<Devis | null>(null);
   const [error,    setError]    = useState(""); // creation error, shown in the modal
   const [modal,    setModal]    = useState<ModalState | null>(null);
   const [saving,   setSaving]   = useState(false);
@@ -101,10 +103,16 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
   const searchRef = useRef<HTMLDivElement>(null);
 
   /* ── Flash ── */
-  function showFlash(msg: string) {
-    setFlash(msg);
-    setTimeout(() => setFlash(""), 2500);
+  function showFlash(message: string, error = false) {
+    setFlash({ message, error });
+    setTimeout(() => setFlash({ message: "", error: false }), error ? 5000 : 2500);
   }
+
+  useEffect(() => {
+    const onPointer = (e: PointerEvent) => { if (!searchRef.current?.contains(e.target as Node)) setShowDropdown(false); };
+    document.addEventListener("pointerdown", onPointer);
+    return () => document.removeEventListener("pointerdown", onPointer);
+  }, []);
 
   /* ── Fetch list ── */
   const fetchDevis = useCallback(async (q = "", off = 0) => {
@@ -233,8 +241,8 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
   /* ── Save ── */
   async function saveDevis() {
     if (!modal) return;
-    if (!modal.client_nom.trim()) return;
-    if (modal.items.length === 0) return;
+    if (modal.items.length === 0) { setError("Ajoutez au moins un article."); return; }
+    if (!modal.client_nom.trim()) { setError("Le nom du client est requis."); return; }
     setSaving(true);
     setError("");
     const { sous_total, total: tot } = calcTotals(modal.items, modal.remise);
@@ -262,23 +270,22 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
   }
 
   /* ── Delete ── */
-  async function deleteDevis(id: number) {
-    if (!confirm("Supprimer ce proforma ?")) return;
+  async function deleteDevis(id: number): Promise<string | null> {
     const failure = await send(`/api/admin/ventes/devis/${id}`, "DELETE");
-    if (failure) { showFlash(failure); return; }
+    if (failure) return failure;
+    setToDelete(null);
     showFlash("Supprimé ✓");
     fetchDevis(search, offset);
+    return null;
   }
 
   /* ── Update statut ── */
   async function changeStatut(id: number, statut: Devis["statut"]) {
     const failure = await send(`/api/admin/ventes/devis/${id}`, "PATCH", { statut });
-    if (failure) { showFlash(failure); return; }
+    if (failure) { showFlash(failure, true); return; }
     setDevis(prev => prev.map(d => d.id === id ? { ...d, statut } : d));
   }
 
-  const totalPages  = Math.ceil(total / LIMIT);
-  const currentPage = Math.floor(offset / LIMIT) + 1;
   const filtered    = stockLoaded
     ? stockList.filter(p => p.quantite > 0 && (
         p.nom.toLowerCase().includes(prodSearch.toLowerCase()) ||
@@ -286,354 +293,176 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
       )).slice(0, 12)
     : [];
 
+  const money  = (n: number) => `${fmt(n)} FCFA`;
+  const totals = modal && calcTotals(modal.items, modal.remise);
+  const update = (patch: Partial<ModalState>) => setModal(m => m ? { ...m, ...patch } : m);
+
+  const statutSelect = (d: Devis) => (
+    <select aria-label={`Statut de ${d.reference}`} value={d.statut} onChange={e => changeStatut(d.id, e.target.value as Devis["statut"])}
+      className={`h-9 px-2 rounded-[8px] text-xs font-semibold cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${(STATUT_CFG[d.statut] ?? STATUT_CFG.brouillon).color}`}>
+      {Object.entries(STATUT_CFG).map(([v, c]) => <option key={v} value={v}>{c.label}</option>)}
+    </select>
+  );
+  const actions = (d: Devis) => (
+    <div className="flex items-center justify-end gap-0.5">
+      <button type="button" onClick={() => setPrintDoc(d)} aria-label={`Imprimer ${d.reference}`} title="Imprimer" className={ICON_BUTTON}><Printer className="w-4 h-4" /></button>
+      <RowMenu name={d.reference} overline={d.reference} title={d.client_nom} amount={money(d.total)}
+        actions={[{ label: "Supprimer", icon: Trash2, run: () => setToDelete(d), danger: true }]} />
+    </div>
+  );
+
   /* ══════════════════════ RENDER ══════════════════════ */
   return (
     <div className="space-y-5">
-      <PageHeader title="Proforma" subtitle="Créez et gérez vos devis proforma" accent="amber" />
+      <Flash message={flash.message} error={flash.error} />
 
-      {/* Flash */}
-      {flash && (
-        <div className="fixed top-5 right-5 z-50 bg-slate-900 text-white text-sm px-4 py-2.5 rounded-xl shadow-xl font-medium">
-          {flash}
-        </div>
-      )}
+      <PageHeader title="Proforma" searchValue={search} onSearchChange={applySearch} onSearch={e => { e.preventDefault(); applySearch(search); }}
+        searchPlaceholder="Client, réf." ctaLabel="Nouveau proforma" ctaShortLabel="Proforma" onCtaClick={openModal} />
 
-      {/* ── Toolbar ── */}
-      <div className="bg-white rounded-2xl border border-slate-100 shadow-sm">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3 px-5 py-4">
-          <div className="relative flex-1 sm:max-w-xs">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-            <input
-              type="text"
-              placeholder="Rechercher par client ou référence…"
-              value={search}
-              onChange={e => applySearch(e.target.value)}
-              className="w-full pl-9 pr-4 py-2 text-sm bg-slate-50 rounded-xl border border-slate-200 focus:outline-none focus:border-amber-400 transition-colors"
-            />
-          </div>
-          <button
-            onClick={openModal}
-            className="flex items-center justify-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white text-sm font-semibold rounded-xl transition-colors shadow-sm"
-          >
-            <Plus className="w-4 h-4" />
-            Nouveau proforma
-          </button>
-        </div>
-
-        {/* ── Table ── */}
-        {loading ? (
-          <div className="py-16 text-center text-slate-400 text-sm">Chargement…</div>
-        ) : devis.length === 0 ? (
-          <div className="py-20 flex flex-col items-center gap-3">
-            <div className="w-14 h-14 rounded-2xl bg-amber-50 flex items-center justify-center">
-              <PenLine className="w-7 h-7 text-amber-400" />
+      {devis.length === 0 ? (
+        loading ? <Chargement /> : (
+          <div className={EMPTY}><FilePlus className="w-10 h-10 opacity-30" /><p className="font-semibold">Aucun proforma</p></div>
+        )
+      ) : (
+        <div className="space-y-4">
+          <div inert={loading} aria-busy={loading} className={`transition-opacity ${loading ? "opacity-50" : ""}`}>
+            {/* ── Phones and tablets ── */}
+            <div className="lg:hidden grid md:grid-cols-2 gap-2">
+              {devis.map(d => (
+                <div key={d.id} className={`${CARD} min-w-0 p-3.5`}>
+                  <p className="text-xs text-slate-600"><span className="font-semibold text-slate-900">{d.reference}</span>{d.valide_jusqu && ` · valable jusqu'au ${fmtDate(d.valide_jusqu)}`}</p>
+                  <div className="mt-1 flex items-baseline justify-between gap-3">
+                    <span className="min-w-0 font-semibold text-slate-900 leading-snug break-words">{d.client_nom}</span>
+                    <span className="shrink-0 text-lg font-bold text-slate-900 tabular-nums">{money(d.total)}</span>
+                  </div>
+                  {d.client_tel && <p className="text-sm text-slate-600">{d.client_tel}</p>}
+                  <div className="mt-1.5 flex items-center justify-between gap-2">{statutSelect(d)}<span className="-mr-2">{actions(d)}</span></div>
+                </div>
+              ))}
             </div>
-            <p className="text-slate-500 text-sm font-medium">Aucun proforma</p>
-            <p className="text-slate-400 text-xs">Créez votre premier proforma ci-dessus</p>
-          </div>
-        ) : (
-          <>
-            <div className="overflow-x-auto">
-              <table className={`${MOBILE_CARDS} w-full text-sm`}>
-                <thead className="bg-slate-50 border-y border-slate-100">
+
+            {/* ── Desktop ── */}
+            <div className={`hidden lg:block ${CARD} overflow-x-auto`}>
+              <table className="w-full text-sm">
+                <thead className={THEAD}>
                   <tr>
-                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-500">Référence</th>
-                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-500">Client</th>
-                    <th className="text-right px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-500">Total</th>
-                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-500">Validité</th>
-                    <th className="text-left px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-500">Statut</th>
-                    <th className="text-right px-5 py-3.5 font-semibold text-xs uppercase tracking-wider text-slate-500">Actions</th>
+                    <th scope="col" className={TH}>Référence</th>
+                    <th scope="col" className={TH}>Client</th>
+                    <th scope="col" className={TH_END}>Total</th>
+                    <th scope="col" className={TH}>Validité</th>
+                    <th scope="col" className={TH}>Statut</th>
+                    <th scope="col" className={TH_END}>Actions</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {devis.map(d => {
-                    const cfg = STATUT_CFG[d.statut] ?? STATUT_CFG.brouillon;
-                    return (
-                      <tr key={d.id} className="border-b border-slate-50 hover:bg-slate-50/60 transition-colors">
-                        <td data-primary className="px-5 py-3.5">
-                          <span className="font-mono text-xs font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-lg">
-                            {d.reference}
-                          </span>
-                        </td>
-                        <td data-label="Client" className="px-5 py-3.5">
-                          <div className="font-semibold text-slate-800">{d.client_nom}</div>
-                          {d.client_tel && <div className="text-xs text-slate-400 mt-0.5">{d.client_tel}</div>}
-                        </td>
-                        <td data-label="Total" className="px-5 py-3.5 text-right font-bold text-slate-900">
-                          <span>{fmt(d.total)} <span className="text-xs font-normal text-slate-400">FCFA</span></span>
-                        </td>
-                        <td data-label="Validité" className="px-5 py-3.5 text-slate-500 text-xs">
-                          {d.valide_jusqu ? fmtDate(d.valide_jusqu) : "—"}
-                        </td>
-                        <td data-label="Statut" className="px-5 py-3.5">
-                          <select
-                            value={d.statut}
-                            onChange={e => changeStatut(d.id, e.target.value as Devis["statut"])}
-                            className={`text-xs font-semibold px-2.5 py-1 rounded-full border-0 cursor-pointer ${cfg.color}`}
-                          >
-                            {Object.entries(STATUT_CFG).map(([v, c]) => (
-                              <option key={v} value={v}>{c.label}</option>
-                            ))}
-                          </select>
-                        </td>
-                        <td data-actions className="px-5 py-3.5">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              onClick={() => setPrintDoc(d)}
-                              title="Imprimer proforma A4"
-                              className="p-1.5 rounded-lg hover:bg-amber-50 text-amber-600 transition-colors"
-                            >
-                              <Printer className="w-4 h-4" />
-                            </button>
-                            <button
-                              onClick={() => deleteDevis(d.id)}
-                              title="Supprimer"
-                              className="p-1.5 rounded-lg hover:bg-red-50 text-red-400 transition-colors"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                <tbody className="divide-y divide-slate-100">
+                  {devis.map(d => (
+                    <tr key={d.id} className="hover:bg-slate-50 transition-colors">
+                      <td className={`${TD} font-semibold text-slate-900 whitespace-nowrap`}>{d.reference}</td>
+                      <td className={TD}><p className="font-semibold text-slate-900 break-words">{d.client_nom}</p>{d.client_tel && <p className="mt-0.5 text-[13px] text-slate-600">{d.client_tel}</p>}</td>
+                      <td className={`${TD} text-right font-bold text-slate-900 tabular-nums whitespace-nowrap`}>{money(d.total)}</td>
+                      <td className={`${TD} text-slate-600`}>{d.valide_jusqu ? fmtDate(d.valide_jusqu) : "—"}</td>
+                      <td className={TD}>{statutSelect(d)}</td>
+                      <td className="px-2 py-2">{actions(d)}</td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
+          </div>
+          <Pagination offset={offset} limit={LIMIT} total={total} label="proformas" loading={loading} onChange={paginate} />
+        </div>
+      )}
 
-            {totalPages > 1 && (
-              <div className="flex items-center justify-between px-5 py-4 border-t border-slate-100">
-                <p className="text-sm text-slate-500">Page {currentPage} / {totalPages} · {total} proforma{total > 1 ? "s" : ""}</p>
-                <div className="flex gap-2">
-                  <button disabled={offset === 0} onClick={() => paginate(offset - LIMIT)} className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 transition-all">
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button disabled={offset + LIMIT >= total} onClick={() => paginate(offset + LIMIT)} className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 transition-all">
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            )}
-          </>
-        )}
-      </div>
-
-      {/* ═══════════════════════════════════════
-          MODAL CRÉATION
-      ═══════════════════════════════════════ */}
-      {modal && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setModal(null)} />
-          <div className="relative bg-white w-full sm:rounded-2xl shadow-2xl flex flex-col sm:max-w-3xl" style={{ maxHeight: "92vh" }}>
-
-            {/* Header */}
-            <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-slate-100 shrink-0">
-              <div>
-                <h3 className="font-bold text-slate-900 text-lg">Nouveau proforma</h3>
-                <p className="text-xs text-slate-400 mt-0.5">Format A4 · Imprimable</p>
-              </div>
-              <button onClick={() => setModal(null)} className="p-2 rounded-xl hover:bg-slate-100 text-slate-400 transition-colors">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Body */}
-            <div className="flex-1 overflow-y-auto">
-              <div className="grid sm:grid-cols-2 gap-0 divide-y sm:divide-y-0 sm:divide-x divide-slate-100">
-
-                {/* ── Col gauche : Articles ── */}
-                <div className="px-6 py-5 space-y-4">
-                  <p className="text-xs font-bold text-slate-500 uppercase tracking-widest">Articles</p>
-
-                  {/* Recherche stock */}
-                  <div className="relative" ref={searchRef}>
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                    <input
-                      type="text"
-                      placeholder="Rechercher un produit en stock…"
-                      value={prodSearch}
-                      onChange={e => { setProdSearch(e.target.value); setShowDropdown(true); }}
-                      onFocus={() => setShowDropdown(true)}
-                      className="w-full pl-9 pr-4 py-2.5 text-sm bg-slate-50 rounded-xl border border-slate-200 focus:outline-none focus:border-amber-400 transition-colors"
-                    />
-                    {showDropdown && prodSearch && filtered.length > 0 && (
-                      <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-2xl shadow-xl z-20 max-h-52 overflow-y-auto">
-                        {filtered.map(p => (
-                          <button
-                            key={`${p.produit_id}-${p.variant_id ?? 0}`}
-                            type="button"
-                            onClick={() => addStockProduct(p)}
-                            className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50 text-left transition-colors"
-                          >
-                            <div className="w-8 h-8 rounded-lg bg-amber-50 flex items-center justify-center shrink-0">
-                              <Package className="w-4 h-4 text-amber-400" />
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <p className="font-semibold text-sm text-slate-800 truncate">{p.nom}</p>
-                              <p className="text-xs text-slate-400">{p.reference} · {fmt(p.prix_unitaire)} FCFA</p>
-                            </div>
-                            <span className="text-xs text-slate-400 shrink-0">Qté {p.quantite}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Bouton produit libre */}
-                  <button
-                    type="button"
-                    onClick={addFreeProduct}
-                    className="flex items-center gap-2 w-full px-4 py-2.5 border-2 border-dashed border-slate-200 hover:border-amber-300 hover:bg-amber-50 rounded-xl text-sm text-slate-500 hover:text-amber-700 transition-colors"
-                  >
-                    <PenLine className="w-4 h-4" />
-                    Ajouter un produit libre (nom personnalisé)
-                  </button>
-
-                  {/* Liste des articles */}
-                  {modal.items.length === 0 ? (
-                    <p className="text-center text-slate-400 text-xs py-6">Aucun article ajouté</p>
-                  ) : (
-                    <div className="space-y-2">
-                      {modal.items.map(item => (
-                        <div key={item.key} className="bg-slate-50 rounded-xl p-3 space-y-2">
-                          {item.mode === "libre" ? (
-                            <input
-                              type="text"
-                              placeholder="Nom du produit…"
-                              value={item.nom}
-                              onChange={e => updateItem(item.key, "nom", e.target.value)}
-                              className="w-full text-sm font-semibold bg-white rounded-lg border border-slate-200 px-3 py-1.5 focus:outline-none focus:border-amber-400 transition-colors"
-                            />
-                          ) : (
-                            <p className="text-sm font-semibold text-slate-800 truncate">{item.nom}</p>
-                          )}
-                          <div className="flex flex-wrap items-center gap-2">
-                            <div className="flex items-center gap-1 bg-white rounded-lg border border-slate-200 px-2 py-1">
-                              <button onClick={() => updateItem(item.key, "qty", Math.max(1, item.qty - 1))} className="w-9 h-9 sm:w-5 sm:h-5 flex items-center justify-center text-slate-400 hover:text-slate-700">−</button>
-                              <span className="text-sm font-bold text-slate-800 w-6 text-center">{item.qty}</span>
-                              <button onClick={() => updateItem(item.key, "qty", Math.min(item.stock_dispo, item.qty + 1))} className="w-9 h-9 sm:w-5 sm:h-5 flex items-center justify-center text-slate-400 hover:text-slate-700">+</button>
-                            </div>
-                            <input
-                              type="number"
-                              min={0}
-                              value={item.prix}
-                              onChange={e => updateItem(item.key, "prix", Number(e.target.value))}
-                              className="flex-1 min-w-20 text-sm bg-white rounded-lg border border-slate-200 px-3 py-1.5 focus:outline-none focus:border-amber-400 transition-colors"
-                              placeholder="Prix unitaire"
-                            />
-                            <span className="text-xs text-slate-400 shrink-0">FCFA</span>
-                            <span className="text-sm font-bold text-slate-900 shrink-0 w-20 text-right">{fmt(item.total)}</span>
-                            <button onClick={() => removeItem(item.key)} className="p-1 text-red-400 hover:text-red-600 transition-colors">
-                              <X className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </div>
+      {/* ── Creation window ── */}
+      {modal && totals && (
+        <Fenetre title="Nouveau proforma" wide busy={saving} onClose={() => setModal(null)}>
+          <form onSubmit={e => { e.preventDefault(); if (!saving) saveDevis(); }} className="space-y-5">
+            <div className="grid sm:grid-cols-2 gap-5">
+              <div className="min-w-0">
+                <p className={LABEL}>Articles</p>
+                <div className="relative" ref={searchRef}>
+                  <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
+                  <input type="text" aria-label="Ajouter un produit" placeholder="Ajouter un produit" autoComplete="off" value={prodSearch}
+                    onChange={e => { setProdSearch(e.target.value); setShowDropdown(true); }} onFocus={() => setShowDropdown(true)}
+                    onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }} className={`${INPUT} pl-10`} />
+                  {showDropdown && prodSearch && filtered.length > 0 && (
+                    <div className="absolute inset-x-0 top-full mt-1 p-1.5 bg-white rounded-[12px] shadow-xl z-20 max-h-60 overflow-y-auto">
+                      {filtered.map(p => (
+                        <button key={`${p.produit_id}-${p.variant_id ?? 0}`} type="button" onClick={() => addStockProduct(p)}
+                          className="w-full px-3 py-2.5 flex items-start justify-between gap-3 rounded-[10px] text-left text-sm hover:bg-slate-100 transition-colors">
+                          <span className="min-w-0"><span className="block font-semibold text-slate-900 break-words leading-snug">{p.nom}</span><span className="block text-[13px] text-slate-600">{p.reference}</span></span>
+                          <span className="shrink-0 text-right"><span className="block font-semibold text-slate-900 tabular-nums">{money(p.prix_unitaire)}</span><span className="block text-[13px] text-slate-600">{p.quantite} en stock</span></span>
+                        </button>
                       ))}
                     </div>
                   )}
                 </div>
+                <button type="button" onClick={addFreeProduct} className={`${SECONDARY} w-full mt-2`}><PenLine className="w-4 h-4" /> Ajouter un produit libre</button>
 
-                {/* ── Col droite : Infos ── */}
-                <div className="px-6 py-5 space-y-4">
-                  <p className="text-xs font-bold text-slate-500 uppercase tracking-widest">Informations</p>
-
-                  <div className="space-y-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-500 mb-1">Nom du client *</label>
-                      <input
-                        type="text"
-                        value={modal.client_nom}
-                        onChange={e => setModal(m => m ? { ...m, client_nom: e.target.value } : m)}
-                        placeholder="Nom complet"
-                        className="w-full text-sm bg-slate-50 rounded-xl border border-slate-200 px-4 py-2.5 focus:outline-none focus:border-amber-400 transition-colors"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-500 mb-1">Téléphone</label>
-                      <input
-                        type="text"
-                        value={modal.client_tel}
-                        onChange={e => setModal(m => m ? { ...m, client_tel: e.target.value } : m)}
-                        placeholder="+228 XX XX XX XX"
-                        className="w-full text-sm bg-slate-50 rounded-xl border border-slate-200 px-4 py-2.5 focus:outline-none focus:border-amber-400 transition-colors"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-500 mb-1">Remise (FCFA)</label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={modal.remise}
-                        onChange={e => setModal(m => m ? { ...m, remise: Number(e.target.value) } : m)}
-                        className="w-full text-sm bg-slate-50 rounded-xl border border-slate-200 px-4 py-2.5 focus:outline-none focus:border-amber-400 transition-colors"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-500 mb-1">Valable jusqu'au</label>
-                      <input
-                        type="date"
-                        value={modal.valide_jusqu}
-                        min={TODAY}
-                        onChange={e => setModal(m => m ? { ...m, valide_jusqu: e.target.value } : m)}
-                        className="w-full text-sm bg-slate-50 rounded-xl border border-slate-200 px-4 py-2.5 focus:outline-none focus:border-amber-400 transition-colors"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-500 mb-1">Note</label>
-                      <textarea
-                        rows={3}
-                        value={modal.note}
-                        onChange={e => setModal(m => m ? { ...m, note: e.target.value } : m)}
-                        placeholder="Conditions particulières, remarques…"
-                        className="w-full text-sm bg-slate-50 rounded-xl border border-slate-200 px-4 py-2.5 focus:outline-none focus:border-amber-400 transition-colors resize-none"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Récapitulatif */}
-                  {modal.items.length > 0 && (() => {
-                    const { sous_total, total: tot } = calcTotals(modal.items, modal.remise);
-                    return (
-                      <div className="bg-slate-50 rounded-xl p-4 space-y-1.5">
-                        <div className="flex justify-between text-sm text-slate-500">
-                          <span>Sous-total</span>
-                          <span>{fmt(sous_total)} FCFA</span>
+                {modal.items.length > 0 && (
+                  <ul className="mt-2 divide-y divide-slate-200">
+                    {modal.items.map(item => (
+                      <li key={item.key} className="py-3 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          {item.mode === "libre"
+                            ? <input type="text" aria-label="Nom du produit" placeholder="Nom du produit" value={item.nom} onChange={e => updateItem(item.key, "nom", e.target.value)} className={INPUT} />
+                            : <p className="min-w-0 py-2 text-sm font-semibold text-slate-900 break-words leading-snug">{item.nom}</p>}
+                          <button type="button" aria-label={`Retirer ${item.nom || "le produit libre"}`} onClick={() => removeItem(item.key)} className={ICON_BUTTON}><X className="w-4 h-4 shrink-0" /></button>
                         </div>
-                        {modal.remise > 0 && (
-                          <div className="flex justify-between text-sm text-red-500">
-                            <span>Remise</span>
-                            <span>− {fmt(modal.remise)} FCFA</span>
+                        <div className="flex items-center gap-2">
+                          <div className="shrink-0 flex items-center rounded-[10px] bg-slate-200/70">
+                            <button type="button" aria-label="Un de moins" disabled={item.qty <= 1} onClick={() => updateItem(item.key, "qty", Math.max(1, item.qty - 1))} className="w-10 h-11 inline-flex items-center justify-center text-slate-700 disabled:opacity-40"><Minus className="w-4 h-4" /></button>
+                            <span className="w-7 text-center text-sm font-bold tabular-nums">{item.qty}</span>
+                            <button type="button" aria-label="Un de plus" disabled={item.qty >= item.stock_dispo} onClick={() => updateItem(item.key, "qty", Math.min(item.stock_dispo, item.qty + 1))} className="w-10 h-11 inline-flex items-center justify-center text-slate-700 disabled:opacity-40"><Plus className="w-4 h-4" /></button>
                           </div>
-                        )}
-                        <div className="flex justify-between text-base font-bold text-slate-900 pt-1.5 border-t border-slate-200">
-                          <span>Total TTC</span>
-                          <span>{fmt(tot)} FCFA</span>
+                          <input type="number" inputMode="numeric" min={0} aria-label="Prix unitaire (FCFA)" title="Prix unitaire (FCFA)" value={item.prix} onChange={e => updateItem(item.key, "prix", Number(e.target.value))} className={`${INPUT} min-w-0`} />
                         </div>
-                      </div>
-                    );
-                  })()}
+                        <p className="text-right text-sm font-bold text-slate-900 tabular-nums">{money(item.total)}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="space-y-4">
+                <label className={LABEL}>Client
+                  <input type="text" placeholder="Nom du client" value={modal.client_nom} onChange={e => update({ client_nom: e.target.value })} className={`${INPUT} mt-1.5 font-normal`} />
+                </label>
+                <label className={LABEL}>Téléphone
+                  <input type="tel" placeholder="Facultatif" value={modal.client_tel} onChange={e => update({ client_tel: e.target.value })} className={`${INPUT} mt-1.5 font-normal`} />
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className={`${LABEL} min-w-0`}>Remise (FCFA)
+                    <input type="number" inputMode="numeric" min={0} value={modal.remise} onChange={e => update({ remise: Number(e.target.value) })} className={`${INPUT} mt-1.5 font-normal`} />
+                  </label>
+                  <label className={`${LABEL} min-w-0`}>Valable jusqu&apos;au
+                    <input type="date" min={TODAY} value={modal.valide_jusqu} onChange={e => update({ valide_jusqu: e.target.value })} className={`${INPUT} mt-1.5 font-normal`} />
+                  </label>
                 </div>
+                <label className={LABEL}>Note
+                  <textarea rows={2} placeholder="Facultatif" value={modal.note} onChange={e => update({ note: e.target.value })} className={`${AREA} mt-1.5 font-normal`} />
+                </label>
               </div>
             </div>
 
-            {/* Footer */}
-            {error && (
-              <p role="alert" className="mx-6 mb-3 px-3 py-2.5 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm shrink-0">{error}</p>
-            )}
-            <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-100 shrink-0">
-              <button onClick={() => setModal(null)} className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-xl transition-colors">
-                Annuler
-              </button>
-              <button
-                onClick={saveDevis}
-                disabled={saving || !modal.client_nom.trim() || modal.items.length === 0}
-                className="flex items-center gap-2 px-5 py-2 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white text-sm font-bold rounded-xl transition-colors shadow-sm"
-              >
-                {saving ? "Enregistrement…" : "Créer le proforma"}
-              </button>
-            </div>
-          </div>
-        </div>
+            <dl className="p-4 rounded-[12px] bg-emerald-800 text-white space-y-1">
+              {modal.remise > 0 && (
+                <>
+                  <div className="flex justify-between gap-3 text-sm text-emerald-100"><dt>Sous-total</dt><dd className="tabular-nums">{money(totals.sous_total)}</dd></div>
+                  <div className="flex justify-between gap-3 text-sm text-emerald-100"><dt>Remise</dt><dd className="tabular-nums">− {money(modal.remise)}</dd></div>
+                </>
+              )}
+              <div className="flex items-baseline justify-between gap-3"><dt className="text-sm">Total</dt><dd className="text-2xl font-bold tabular-nums">{money(totals.total)}</dd></div>
+            </dl>
+            {error && <Erreur message={error} />}
+            <Boutons label="Créer le proforma" saving={saving} onClose={() => setModal(null)} />
+          </form>
+        </Fenetre>
+      )}
+
+      {toDelete && (
+        <Confirmation title="Supprimer ce proforma ?" subtitle={`${toDelete.reference} · ${toDelete.client_nom}`} message="Cette action est irréversible."
+          actionLabel="Supprimer" danger onConfirm={() => deleteDevis(toDelete.id)} onClose={() => setToDelete(null)} />
       )}
 
       {/* ══ Print overlay ══ */}
