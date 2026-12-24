@@ -91,6 +91,10 @@ function AdminShellContent({ id, nom, role, poste, permissions, children }: Prop
 
 /* ── Public export — provides SSE context then renders shell ─────────────── */
 export default function AdminShell(props: Props) {
+  const pathname = usePathname();
+  // Someone still signed in can open the login page: no menu, no notifications there
+  if (pathname === "/admin/login") return <>{props.children}</>;
+
   return (
     <AdminSSEProvider>
       <AdminShellContent {...props} />
