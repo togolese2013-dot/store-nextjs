@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import Image from "next/image";
 import Link from "next/link";
 import { AlertTriangle, Check, ChevronLeft, Loader2, MapPin, PauseCircle, ScanLine, Truck, UserCheck } from "lucide-react";
 import type { BoutiqueStockItem } from "@/lib/admin-db";
@@ -15,6 +14,7 @@ import { depassePlafond } from "@/lib/ventes-regles";
 import ArticlesVente from "@/components/admin/ArticlesVente";
 import ChampClient, { type ClientConnu } from "@/components/admin/ChampClient";
 import { dateInDays } from "@/components/admin/EcheancePicker";
+import FavorisVente, { FAVORIS_MAX } from "@/components/admin/FavorisVente";
 import { Flash } from "@/components/admin/Fenetre";
 import RechercheProduit, { useStockBoutique } from "@/components/admin/RechercheProduit";
 import type { ScanResult } from "@/components/admin/ScanProduits";
@@ -30,9 +30,6 @@ const ScanProduits = dynamic(() => import("@/components/admin/ScanProduits"), { 
 
 interface Dette  { montant: number; factures: number; jours_retard: number; depuis: string | null }
 
-/** Hidden for now, at the shop's request. Set to true to bring the shortcuts back. */
-const SHOW_FAVORIS: boolean = false;
-const FAVORIS_MAX = 6;
 // 16px text on phones: iPhones zoom in on smaller fields
 const FIELD = INPUT.replace("h-11 ", "");
 
@@ -88,7 +85,6 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
   const { stock, setStock, state: stockState, load: loadStock } = useStockBoutique();
   const [favorisIds, setFavorisIds] = useState<string[]>([]);
   useEffect(() => {
-    if (!SHOW_FAVORIS) return;
     fetch("/api/admin/ventes/favoris")
       .then(res => (res.ok ? res.json() : null))
       .then(data => setFavorisIds((data?.items ?? []).map((f: { produit_id: number; variant_id: number | null }) => articleKey({ produit_id: f.produit_id, variant_id: f.variant_id ?? undefined }))))
@@ -368,23 +364,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
             </button>
           </div>
 
-          {favoris.length > 0 && (
-            <div className="mt-4">
-              <p className={LABEL}>Favoris</p>
-              <div className="grid grid-cols-3 sm:grid-cols-4 2xl:grid-cols-6 gap-2">
-                {favoris.map(p => (
-                  <button key={articleKey(p)} type="button" onClick={() => addProduct(p)} title={p.nom}
-                    className="min-w-0 p-2 rounded-[10px] ring-1 ring-slate-200 text-left hover:bg-emerald-50 active:bg-emerald-100 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600">
-                    <span className="relative block aspect-[4/3] rounded-[8px] overflow-hidden bg-slate-100">
-                      {p.image_url && <Image src={p.image_url} alt="" fill sizes="140px" className="object-contain" />}
-                    </span>
-                    <span className="mt-1.5 block text-[13px] font-semibold text-slate-900 leading-snug line-clamp-2 break-words">{p.nom}</span>
-                    <span className="block text-[13px] text-slate-600 tabular-nums">{formatPrice(p.prix_unitaire)}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+          <FavorisVente produits={favoris} items={items} onChoose={addProduct} />
 
           {avis.length > 0 && (
             <ul role="status" className="mt-4 px-3 py-2.5 rounded-[10px] bg-amber-100 text-amber-800 text-sm space-y-1">
