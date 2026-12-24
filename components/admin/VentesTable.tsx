@@ -18,7 +18,7 @@ interface Props {
   onDelivered: (orderId: number) => void;
 }
 
-const MODES: Record<string, string> = {
+export const MODES: Record<string, string> = {
   especes: "Espèces", mix_by_yas: "Mix by Yas", tmoney: "Mix by Yas", yas_direct: "Mix by Yas",
   moov_money: "Moov Money", moov_direct: "Moov Money", virement_bancaire: "Virement", virement: "Virement",
 };
@@ -71,7 +71,7 @@ const HEADERS = ["Date", "Référence", "Client", "Montant", "Statut", "Paiement
 
 export default function VentesTable({ ventes, canEdit, canDelete, canDeliver, onView, onEdit, onPrint, onDelete, onDelivered }: Props) {
   const actionsOf = (f: Facture) => [
-    { label: "Voir le détail", icon: Eye, run: () => onView(f), show: true },
+    { label: "Imprimer", icon: Printer, run: () => onPrint(f), show: true },
     { label: "Modifier", icon: Pencil, run: () => onEdit(f), show: canEdit && f.statut !== "annule" },
     { label: "Valider la livraison", icon: Truck, run: () => onDelivered(f.order_id!),
       show: canDeliver && f.source === "site_order" && !!f.order_id && f.order_status !== "delivered" && f.order_status !== "cancelled" },
@@ -80,8 +80,8 @@ export default function VentesTable({ ventes, canEdit, canDelete, canDeliver, on
 
   const actions = (f: Facture) => (
     <div className="flex items-center justify-end gap-0.5" onClick={e => e.stopPropagation()}>
-      <button type="button" onClick={() => onPrint(f)} aria-label={`Imprimer ${f.reference}`} title="Imprimer" className={ICON_BUTTON}>
-        <Printer className="w-4 h-4" />
+      <button type="button" onClick={() => onView(f)} aria-label={`Voir le détail de ${f.reference}`} title="Voir le détail" className={ICON_BUTTON}>
+        <Eye className="w-4 h-4" />
       </button>
       <RowMenu name={f.reference} overline={describe(f).reference} title={f.client_nom} amount={formatPrice(describe(f).total)} actions={actionsOf(f)} />
     </div>

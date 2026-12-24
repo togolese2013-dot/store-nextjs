@@ -4,7 +4,7 @@ import { useState, useCallback, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import {
   TrendingUp, Truck, Plus, Search,
-  Loader2, ChevronLeft, ChevronRight,
+  Loader2,
   X, Check, AlertTriangle,
   CreditCard, Banknote, Smartphone, Building2, Package,
   ShoppingCart, Minus, MapPin, UserCheck,
@@ -15,6 +15,7 @@ import type { AnnulationPreview } from "@/lib/ventes";
 import { formatPrice } from "@/lib/utils";
 import BoutiqueDocPrint from "@/components/admin/BoutiqueDocPrint";
 import { useAdminSSE } from "@/components/admin/useAdminSSE";
+import Pagination from "@/components/admin/Pagination";
 import VentesTable from "@/components/admin/VentesTable";
 import VentesStats, { type VentesStatsData } from "@/components/admin/VentesStats";
 import VentesFilterBar, { fromAddress, hasFilters, toParams } from "@/components/admin/VentesFilterBar";
@@ -136,6 +137,12 @@ function statutBadge(statut: string, list: { value: string; label: string; color
 
 const LIMIT = 50;
 
+/** Page number of the address (?page=3), as an offset. */
+function offsetFromAddress(): number {
+  const page = Number(new URLSearchParams(window.location.search).get("page"));
+  return Number.isSafeInteger(page) && page > 1 ? (page - 1) * LIMIT : 0;
+}
+
 const emptyModal = (): NewVenteModal => ({
   clientNom:        "",
   clientTel:        "",
@@ -167,13 +174,14 @@ export default function VentesManager({
   const [factures,   setFactures]   = useState<Facture[]>(initialFactures);
   const [livraisons, setLivraisons] = useState<Livraison[]>(initialLivraisons);
   const [totals,     setTotals]     = useState({ factures: totalFactures, livraisons: totalLivraisons });
-  const [offset,     setOffset]     = useState(0);
-  // Kept in the page address, so that a reload or "back" finds them again (client-only component)
+  // Page and filters are kept in the address, so that a reload or "back" finds them again (client-only component)
+  const [offset,     setOffset]     = useState(offsetFromAddress);
   const [filters,    setFilters]    = useState<VentesFilters>(fromAddress);
   const [montant,    setMontant]    = useState<number | null>(null); // total of the filtered sales
   const [listError,  setListError]  = useState("");
   const lastFetch = useRef(0);
-  const [loading,    setLoading]    = useState(false);
+  const [loading,    setLoading]    = useState(() => offset > 0 || hasFilters(filters));
+  const listRef = useRef<HTMLDivElement>(null);
   const [flash,      setFlash]      = useState("");
 
   /* ── Modal état ── */
@@ -358,7 +366,8 @@ export default function VentesManager({
   }
 
   /* ── Fetch tableau ── */
-  const fetchTab = useCallback(async (f: VentesFilters, off: number) => {
+  /** Resolves to false when the list could not be loaded. */
+  const fetchTab = useCallback(async (f: VentesFilters, off: number): Promise<boolean> => {
     const current = ++lastFetch.current;
     setLoading(true);
     const params = toParams(f);
@@ -368,7 +377,12 @@ export default function VentesManager({
     try {
       const res  = await fetch(`/api/admin/ventes/factures?${params}`);
       const data = await res.json();
-      if (current !== lastFetch.current) return; // a newer search is running
+      if (current !== lastFetch.current) return true; // a newer search is running
+      if (res.ok && data.items.length === 0 && data.total > 0 && off > 0) {
+        // This page no longer exists (sales deleted, old address): show the last one
+        const last = (Math.ceil(data.total / LIMIT) - 1) * LIMIT;
+        if (last < off) { setOffset(last); return fetchTab(f, last); }
+      }
       if (res.ok) {
         setFactures(data.items); setStats(data.stats); setMontant(data.montant);
         setTotals(p => ({ ...p, factures: data.total }));
@@ -378,16 +392,24 @@ export default function VentesManager({
     } catch {
       error = "Erreur réseau, réessayez.";
     }
-    if (current !== lastFetch.current) return;
+    if (current !== lastFetch.current) return true;
     setListError(error);
     setLoading(false);
+    return error === "";
   }, []);
 
-  // The page is rendered without filters: apply those of the address
+  // The page is rendered with the first sales, without filters: apply those of the address
   useEffect(() => {
-    const initial = fromAddress();
-    if (hasFilters(initial)) fetchTab(initial, 0);
+    const initial = fromAddress(), off = offsetFromAddress();
+    if (off > 0 || hasFilters(initial)) fetchTab(initial, off);
   }, [fetchTab]);
+
+  useEffect(() => {
+    const params = toParams(filters);
+    if (offset > 0) params.set("page", String(offset / LIMIT + 1));
+    const query = params.toString();
+    window.history.replaceState(null, "", window.location.pathname + (query ? `?${query}` : ""));
+  }, [filters, offset]);
 
   const { subscribe } = useAdminSSE();
   useEffect(() => {
@@ -398,10 +420,14 @@ export default function VentesManager({
 
   function applyFilters(f: VentesFilters) {
     setFilters(f); setOffset(0); fetchTab(f, 0);
-    const query = toParams(f).toString();
-    window.history.replaceState(null, "", window.location.pathname + (query ? `?${query}` : ""));
   }
-  function paginate(off: number)  { setOffset(off); fetchTab(filters, off); }
+  async function paginate(off: number) {
+    const before = offset;
+    setOffset(off);
+    listRef.current?.scrollIntoView({ block: "start" });
+    // The previous sales are still displayed: so is their page number
+    if (!(await fetchTab(filters, off))) setOffset(o => (o === off ? before : o));
+  }
 
   /* ── Delete ── */
   async function handleDelete(f: Facture) {
@@ -588,12 +614,6 @@ export default function VentesManager({
     }
   }
 
-  /* ── Pagination ── */
-  const currentTotal = totals.factures;
-  const totalPages   = Math.ceil(currentTotal / LIMIT);
-  const currentPage  = Math.floor(offset / LIMIT) + 1;
-  const rows = factures;
-
   /* ════════════════════════════════════
      RENDER
   ════════════════════════════════════ */
@@ -655,35 +675,30 @@ export default function VentesManager({
       )}
 
       {/* ── List ── */}
-      {loading || factures.length === 0 ? (
+      {factures.length === 0 ? (
         <div className="bg-white rounded-[12px] shadow-sm py-20 flex flex-col items-center gap-3 text-slate-500">
           {loading
             ? <><Loader2 className="w-8 h-8 animate-spin" /><p className="text-sm font-semibold">Chargement…</p></>
             : <><Package className="w-10 h-10 opacity-30" /><p className="font-semibold">Aucune vente trouvée</p></>}
         </div>
       ) : (
-        <>
-          <VentesTable
-            ventes={factures}
-            canEdit={canEdit}
-            canDelete={canDelete}
-            canDeliver={canDeliver}
-            onView={handleView}
-            onEdit={handleEdit}
-            onPrint={handlePrint}
-            onDelete={handleDelete}
-            onDelivered={handleMarkDelivered}
-          />
-          {totalPages > 1 && (
-            <div className="flex items-center justify-between">
-              <p className="text-sm text-slate-600">Page {currentPage} sur {totalPages} · {currentTotal} résultats</p>
-              <div className="flex gap-2">
-                <button aria-label="Page précédente" disabled={offset === 0} onClick={() => paginate(offset - LIMIT)} className="w-10 h-10 inline-flex items-center justify-center rounded-[10px] bg-slate-200/70 text-slate-700 hover:bg-slate-200 disabled:opacity-40 transition-colors"><ChevronLeft className="w-4 h-4" /></button>
-                <button aria-label="Page suivante" disabled={offset + LIMIT >= currentTotal} onClick={() => paginate(offset + LIMIT)} className="w-10 h-10 inline-flex items-center justify-center rounded-[10px] bg-slate-200/70 text-slate-700 hover:bg-slate-200 disabled:opacity-40 transition-colors"><ChevronRight className="w-4 h-4" /></button>
-              </div>
-            </div>
-          )}
-        </>
+        <div ref={listRef} className="scroll-mt-20 space-y-4">
+          {/* While loading, the previous sales stay in place, dimmed */}
+          <div inert={loading} aria-busy={loading} className={`transition-opacity ${loading ? "opacity-50" : ""}`}>
+            <VentesTable
+              ventes={factures}
+              canEdit={canEdit}
+              canDelete={canDelete}
+              canDeliver={canDeliver}
+              onView={handleView}
+              onEdit={handleEdit}
+              onPrint={handlePrint}
+              onDelete={handleDelete}
+              onDelivered={handleMarkDelivered}
+            />
+          </div>
+          <Pagination offset={offset} limit={LIMIT} total={totals.factures} label="ventes" loading={loading} onChange={paginate} />
+        </div>
       )}
 
       {/* ════════════════════════════════════

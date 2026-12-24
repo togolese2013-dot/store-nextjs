@@ -1,16 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import {
-  ArrowLeft, Phone, User, Printer, Truck, MapPin,
-  Check, X, Loader2, AlertTriangle,
-} from "lucide-react";
-import type { Facture, FactureItem, FacturePaiement } from "@/lib/admin-db";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { AlertTriangle, Banknote, Check, ChevronLeft, Loader2, MapPin, Phone, Printer, User, X } from "lucide-react";
+import type { Facture, FactureItem } from "@/lib/admin-db";
 import { formatPrice } from "@/lib/utils";
 import BoutiqueDocPrint from "@/components/admin/BoutiqueDocPrint";
 import type { PrintItem } from "@/components/admin/BoutiqueDocPrint";
-import { MOBILE_CARDS } from "./mobileCards";
+import { AMBER, GREEN, GREY, MODES, RED, Tag } from "@/components/admin/VentesTable";
 
 const MODES_PAIEMENT = [
   { value: "especes",           label: "Espèces" },
@@ -19,54 +16,42 @@ const MODES_PAIEMENT = [
   { value: "virement_bancaire", label: "Virement bancaire" },
 ];
 
-const STATUT_COLORS: Record<string, string> = {
-  brouillon: "bg-slate-100 text-slate-600",
-  valide:    "bg-blue-100 text-blue-700",
-  paye:      "bg-emerald-100 text-emerald-700",
-  annule:    "bg-red-100 text-red-700",
-};
+const CARD   = "min-w-0 bg-white rounded-[12px] shadow-sm";
+const BUTTON = "h-11 px-4 inline-flex items-center justify-center gap-2 rounded-[10px] bg-slate-200/70 text-slate-700 text-sm font-semibold hover:bg-slate-200 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600";
 
-const STATUT_LABELS: Record<string, string> = {
-  brouillon: "Brouillon",
-  valide:    "Validé",
-  paye:      "Payé",
-  annule:    "Annulé",
-};
+const formatTime = (d: string) => new Date(d).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+const formatDay  = (d: string) => new Date(d).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
+const modeLabel  = (value: string | null) => MODES[value ?? ""] ?? value ?? "";
 
-function formatDate(d: string) {
-  const dt = new Date(d);
+/** "6 janvier", with the year when it is not the current one. */
+function formatDue(due: Date) {
+  const year = due.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+  return due.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year });
+}
+
+function Line({ label, value }: { label: string; value: string }) {
   return (
-    dt.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }) +
-    " " +
-    dt.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })
+    <p className="flex justify-between gap-3 text-sm">
+      <span className="text-slate-600">{label}</span>
+      <span className="font-semibold text-slate-900 tabular-nums whitespace-nowrap">{value}</span>
+    </p>
   );
 }
 
-function formatDateShort(d: string) {
-  return new Date(d).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
-}
-
-function modeLabel(value: string | null) {
-  return MODES_PAIEMENT.find(m => m.value === value)?.label ?? value ?? "—";
-}
-
-
 interface PaymentModal {
-  montant:   string;
-  mode:      string;
-  reference: string;
-  notes:     string;
-  saving:    boolean;
-  error:     string;
+  montant: string;
+  mode:    string;
+  saving:  boolean;
+  error:   string;
 }
 
 export default function FactureDetailPage({ facture: initial, canAddPaiement = true, openPayment = false }: {
   facture: Facture; canAddPaiement?: boolean; openPayment?: boolean;
 }) {
-  const router   = useRouter();
   const facture   = initial;
   const paiements = initial.paiements ?? [];
   const [payModal,  setPayModal]  = useState<PaymentModal | null>(null);
+  const sendingRef = useRef(false); // set at once, unlike `saving`: a payment must never be sent twice
   const [showPrint, setShowPrint] = useState(false);
 
   /* ── Parse items ── */
@@ -92,32 +77,60 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
     // Same rule as the server: recorded payments first, else the deposit of older invoices
     : paiements.reduce((sum, p) => sum + Number(p.montant), 0) || Number(facture.montant_acompte ?? 0);
   const resteAPayer = Math.max(0, baseAmount - montantPaye);
-  const pct = baseAmount > 0 ? Math.round((montantPaye / baseAmount) * 100) : 0;
+  const pct = baseAmount > 0 ? Math.min(100, Math.round((montantPaye / baseAmount) * 100)) : 0;
 
+  /* ── Display ── */
+  const cancelled = facture.statut === "annule";
+  const canPay    = resteAPayer > 0 && !cancelled && canAddPaiement;
+  const due       = resteAPayer > 0 && facture.date_echeance ? new Date(facture.date_echeance) : null;
+  const late      = due !== null && due.setHours(23, 59, 59) < Date.now();
+  const sousTotal = Number(facture.sous_total > 0 ? facture.sous_total : facture.total);
+  // Only website orders carry a delivery fee; it is not part of the amount to collect.
+  // Their total is: subtotal - coupon + delivery fee.
+  const frais     = isSiteOrder && facture.sous_total > 0 ? Math.max(0, facture.total - facture.sous_total + couponRemise) : 0;
+  const reference = facture.reference.replace(/-\d{4}$/, "");
+  // Website orders paid online have no recorded payment
+  const historique = isSiteOrder && isPaidFull && paiements.length === 0
+    ? [{ id: 0, created_at: facture.created_at, mode: modeLabel(facture.mode_paiement), vendeur: "Site web", montant: baseAmount }]
+    : paiements.map(p => ({ ...p, mode: modeLabel(p.mode_paiement), montant: Number(p.montant) }));
+
+  const tags = (
+    <>
+      {cancelled ? <Tag label="Annulé" color={RED} />
+        : facture.statut === "brouillon" ? <Tag label="Brouillon" color={GREY} />
+        : <Tag label="Validé" color={GREEN} />}
+      {!cancelled && (resteAPayer <= 0 ? <Tag label="Payé" color={GREEN} />
+        : montantPaye > 0 ? <Tag label={`Acompte ${pct} %`} color={AMBER} />
+        : <Tag label="Non payé" color={RED} />)}
+    </>
+  );
+  const amountSize = (n: number) => `font-bold leading-tight tabular-nums ${n >= 1e6 ? "text-2xl" : "text-[32px]"}`;
 
   /* ── Payment modal handlers ── */
   function openPayModal() {
     setPayModal({
-      montant:   String(resteAPayer),
-      // Website orders store Mix by Yas as "tmoney", which is not one of the choices
-      mode:      facture.mode_paiement === "tmoney" ? "mix_by_yas" : facture.mode_paiement ?? "especes",
-      reference: "",
-      notes:     "",
-      saving:    false,
-      error:     "",
+      montant: String(resteAPayer),
+      // Website orders use other codes for the same modes, such as "tmoney" for Mix by Yas
+      mode:    MODES_PAIEMENT.find(m => MODES[m.value] === MODES[facture.mode_paiement ?? ""])?.value ?? "especes",
+      saving:  false,
+      error:   "",
     });
   }
 
   // Opened from "Encaisser" in the sales list
   useEffect(() => {
-    if (openPayment && canAddPaiement && resteAPayer > 0 && facture.statut !== "annule") openPayModal();
+    if (openPayment && canAddPaiement && resteAPayer > 0 && !cancelled) openPayModal();
     // Drop the parameter: the page reloads after a payment and must not ask again
     if (openPayment) window.history.replaceState(null, "", window.location.pathname);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  function closePayModal() {
+    if (!payModal?.saving) setPayModal(null);
+  }
+
   async function submitPayment() {
-    if (!payModal) return;
+    if (!payModal || sendingRef.current) return;
     const amount = Number(payModal.montant);
     if (!amount || amount <= 0) {
       setPayModal(m => m ? { ...m, error: "Montant invalide." } : m);
@@ -127,6 +140,7 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
       setPayModal(m => m ? { ...m, error: `Montant supérieur au reste à payer (${formatPrice(resteAPayer)}).` } : m);
       return;
     }
+    sendingRef.current = true;
     setPayModal(m => m ? { ...m, saving: true, error: "" } : m);
 
     // The server checks the balance and saves everything in one transaction
@@ -141,469 +155,276 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        sendingRef.current = false;
         setPayModal(m => m ? { ...m, saving: false, error: data.error ?? "Erreur serveur" } : m);
         return;
       }
       window.location.reload();
     } catch {
+      sendingRef.current = false;
       setPayModal(m => m ? { ...m, saving: false, error: "Erreur réseau, réessayez." } : m);
     }
   }
 
   return (
-    <div className="space-y-5 max-w-6xl">
+    <div className={`max-w-6xl ${canPay ? "max-lg:pb-20" : ""}`}>
 
-      {/* ── Top bar ── */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => router.push("/admin/ventes")}
-            className="flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900 transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Retour
-          </button>
-          <span className="text-slate-300">/</span>
-          <span className="text-sm font-mono font-bold text-indigo-700">
-            {facture.reference.replace(/-\d{4}$/, "")}
-          </span>
+      {/* ── Header ── */}
+      {/* data-page-header hides the menu row of AdminShell, as on the sales page */}
+      <div data-page-header className="flex items-center gap-3">
+        <Link href="/admin/ventes" aria-label="Retour aux ventes" title="Retour aux ventes" className={`${BUTTON} w-11 px-0 shrink-0`}>
+          <ChevronLeft className="w-5 h-5" />
+        </Link>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2.5">
+            <h1 title={facture.reference} className="min-w-0 break-words text-lg sm:text-xl font-bold text-slate-900 leading-tight">Vente {reference}</h1>
+            <span className="max-sm:hidden flex gap-1.5">{tags}</span>
+          </div>
+          <p className="text-[13px] sm:text-sm text-slate-600 leading-snug">
+            <span className="sm:hidden">{formatDay(facture.created_at)}</span>
+            <span className="max-sm:hidden">{new Date(facture.created_at).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })}</span>
+            {" "}à {formatTime(facture.created_at)}
+            {facture.vendeur && <> · <span className="max-sm:hidden">Vendeur : </span>{facture.vendeur}</>}
+          </p>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setShowPrint(true)}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 text-sm text-amber-700 font-semibold hover:bg-amber-100 transition-colors"
-          >
-            <Printer className="w-4 h-4" />
-            Facture A5
-          </button>
-        </div>
+        <button type="button" onClick={() => setShowPrint(true)} aria-label="Imprimer la facture" className={`${BUTTON} shrink-0 max-sm:w-11 max-sm:px-0`}>
+          <Printer className="w-4 h-4" /> <span className="max-sm:hidden">Imprimer</span>
+        </button>
       </div>
+      <div className="sm:hidden mt-3 flex gap-1.5">{tags}</div>
 
-      {facture.statut === "annule" && facture.annulee_le && (
-        <p className="px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">
-          Vente annulée le {formatDate(facture.annulee_le)}{facture.annulee_par ? ` par ${facture.annulee_par}` : ""}. Stock rendu et caisse corrigée.
-        </p>
-      )}
-
-      {/* ── 2-col layout ── */}
-      <div className="grid lg:grid-cols-[2fr_1fr] gap-5 items-start">
-
-        {/* ════ Left column ════ */}
-        <div className="space-y-5">
+      {/* Two columns on computers. On phones the columns dissolve and `order` sets the sequence. */}
+      <div className="mt-3 sm:mt-5 flex flex-col gap-2.5 lg:grid lg:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[minmax(0,1fr)_330px] lg:gap-3 lg:items-start">
+        <div className="max-lg:contents lg:grid lg:gap-3 min-w-0">
 
           {/* Articles */}
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
-              <h2 className="font-bold text-slate-900 text-base">Articles</h2>
-              <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold ${
-                facture.statut === "annule" ? STATUT_COLORS.annule :
-                isPaidFull ? STATUT_COLORS.paye :
-                STATUT_COLORS[facture.statut] ?? "bg-slate-100 text-slate-600"
-              }`}>
-                {facture.statut === "annule" ? "Annulé" :
-                 isPaidFull ? "Payé" :
-                 STATUT_LABELS[facture.statut] ?? facture.statut}
-              </span>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className={`${MOBILE_CARDS} w-full text-sm`}>
-                <thead className="bg-slate-50 border-b border-slate-100">
-                  <tr>
-                    <th className="text-left  px-6 py-3 font-semibold text-slate-500 text-xs">Produit</th>
-                    <th className="text-right px-4 py-3 font-semibold text-slate-500 text-xs">Prix Unitaire</th>
-                    <th className="text-center px-4 py-3 font-semibold text-slate-500 text-xs">Quantité</th>
-                    <th className="text-right px-4 py-3 font-semibold text-slate-500 text-xs">Remise</th>
-                    <th className="text-right px-6 py-3 font-semibold text-slate-500 text-xs">Total</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-50">
-                  {parsedItems.length === 0 ? (
+          <section aria-label="Articles" className={`${CARD} order-2 overflow-hidden`}>
+            {parsedItems.length === 0 ? (
+              <p className="p-5 text-sm text-slate-600">Aucun article</p>
+            ) : (
+              <>
+                <div className="xl:hidden px-5 pt-5 pb-1">
+                  <h2 className="font-bold text-slate-900">Articles</h2>
+                  <ul className="divide-y divide-slate-100 text-sm">
+                    {parsedItems.map((item, i) => (
+                      <li key={i} className="py-3 flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-900 break-words leading-snug">{item.nom}</p>
+                          <p className="mt-0.5 text-[13px] text-slate-600">{item.qty} × {formatPrice(item.prix)}</p>
+                          {item.entrepot_nom && <Tag label={`Ext. ${item.entrepot_nom}`} color={AMBER} />}
+                        </div>
+                        <span className="shrink-0 font-semibold text-slate-900 tabular-nums">{formatPrice(item.total)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <table className="max-xl:hidden w-full text-sm">
+                  <thead className="bg-slate-200/70 text-slate-700">
                     <tr>
-                      <td colSpan={5} className="px-6 py-10 text-center text-slate-400 text-sm">
-                        Aucun article
-                      </td>
-                    </tr>
-                  ) : parsedItems.map((item, i) => (
-                    <tr key={i} className="hover:bg-slate-50/60">
-                      <td data-primary className="px-6 py-4">
-                        <p className="font-semibold text-slate-900">{item.nom}</p>
-                        <p className="text-xs text-slate-400 font-mono mt-0.5">{item.reference}</p>
-                        {item.entrepot_nom && (
-                          <span className="inline-block mt-1 px-1.5 py-0.5 text-[10px] font-medium bg-orange-100 text-orange-600 rounded">
-                            Ext. {item.entrepot_nom}
-                          </span>
-                        )}
-                      </td>
-                      <td data-label="Prix Unitaire" className="px-4 py-4 text-right text-slate-700 tabular-nums">
-                        {formatPrice(item.prix)}
-                      </td>
-                      <td data-label="Quantité" className="px-4 py-4 text-center text-slate-700">{item.qty}</td>
-                      <td data-label="Remise" className="px-4 py-4 text-right text-slate-400">0 FCFA</td>
-                      <td data-label="Total" className="px-6 py-4 text-right font-semibold text-slate-900 tabular-nums">
-                        {formatPrice(item.total)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Totals */}
-            <div className="border-t border-slate-100 divide-y divide-slate-50">
-              <div className="px-6 py-3 flex justify-between text-sm">
-                <span className="text-slate-500">Total HT</span>
-                <span className="font-semibold text-slate-900 tabular-nums">
-                  {formatPrice(facture.sous_total > 0 ? facture.sous_total : facture.total)}
-                </span>
-              </div>
-              {(() => {
-                const frais = facture.sous_total > 0 ? facture.total - facture.sous_total : 0;
-                return frais > 0 ? (
-                  <div className="px-6 py-3 flex justify-between text-sm">
-                    <span className="text-slate-500">Frais de livraison</span>
-                    <span className="font-semibold text-slate-900 tabular-nums">{formatPrice(frais)}</span>
-                  </div>
-                ) : null;
-              })()}
-              {facture.remise > 0 && (
-                <div className="px-6 py-3 flex justify-between text-sm">
-                  <span className="text-slate-500">Remise</span>
-                  <span className="font-semibold text-emerald-600 tabular-nums">−{formatPrice(facture.remise)}</span>
-                </div>
-              )}
-              {couponRemise > 0 && (
-                <div className="px-6 py-3 flex justify-between text-sm">
-                  <span className="text-slate-500">Coupon</span>
-                  <span className="font-semibold text-emerald-600 tabular-nums">−{formatPrice(couponRemise)}</span>
-                </div>
-              )}
-              {montantPaye > 0 && (
-                <div className="px-6 py-3 flex justify-between text-sm">
-                  <span className="font-semibold text-slate-700">Montant Payé</span>
-                  <span className="font-bold text-emerald-600 tabular-nums">{formatPrice(montantPaye)}</span>
-                </div>
-              )}
-              {resteAPayer > 0 && (
-                <div className="px-6 py-3 flex justify-between text-sm">
-                  <span className="font-semibold text-slate-700">Reste à Payer</span>
-                  <span className="font-bold text-red-600 tabular-nums">{formatPrice(resteAPayer)}</span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Livraison (si applicable) */}
-          {facture.avec_livraison === 1 && (
-            <div className="bg-white rounded-2xl border border-indigo-100 overflow-hidden">
-              <div className="flex items-center gap-2 px-6 py-4 border-b border-indigo-100">
-                <Truck className="w-4 h-4 text-indigo-500" />
-                <h2 className="font-bold text-slate-900 text-base">Livraison</h2>
-              </div>
-              <div className="px-6 py-5 space-y-3 text-sm">
-                {facture.adresse_livraison && (
-                  <div className="flex justify-between gap-4">
-                    <span className="text-slate-500 shrink-0">Adresse</span>
-                    <span className="text-slate-900 font-medium text-right">{facture.adresse_livraison}</span>
-                  </div>
-                )}
-                {facture.contact_livraison && (
-                  <div className="flex justify-between gap-4">
-                    <span className="text-slate-500 shrink-0">Contact</span>
-                    <span className="text-slate-900">{facture.contact_livraison}</span>
-                  </div>
-                )}
-                {facture.lien_localisation && (
-                  <a href={facture.lien_localisation} target="_blank" rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 px-3 py-2 bg-indigo-50 text-indigo-600 rounded-xl text-sm font-semibold hover:bg-indigo-100 transition-colors">
-                    <MapPin className="w-4 h-4" />
-                    Voir la localisation
-                  </a>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Historique des paiements */}
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-100">
-              <h2 className="font-bold text-slate-900 text-base">Historique des Paiements</h2>
-            </div>
-            {(paiements.length > 0 || (isSiteOrder && isPaidFull)) ? (
-              <div className="overflow-x-auto">
-                <table className={`${MOBILE_CARDS} w-full text-sm`}>
-                  <thead className="bg-slate-50 border-b border-slate-100">
-                    <tr>
-                      <th className="text-left  px-6 py-3 font-semibold text-slate-500 text-xs">Date</th>
-                      <th className="text-left  px-4 py-3 font-semibold text-slate-500 text-xs">Mode</th>
-                      <th className="text-right px-4 py-3 font-semibold text-slate-500 text-xs">Montant</th>
-                      <th className="text-left  px-6 py-3 font-semibold text-slate-500 text-xs">Enregistré par</th>
+                      {["Article", "Prix", "Quantité", "Total"].map((h, i) => (
+                        <th key={h} scope="col" className={`px-5 py-3 text-[13px] font-semibold ${i ? "text-right" : "text-left"}`}>{h}</th>
+                      ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-50">
-                    {isSiteOrder && isPaidFull && paiements.length === 0 && (
-                      <tr className="hover:bg-slate-50/60">
-                        <td data-primary className="px-6 py-3.5 text-slate-600 text-xs whitespace-nowrap">{formatDate(facture.created_at)}</td>
-                        <td data-label="Mode" className="px-4 py-3.5 text-slate-700">{modeLabel(facture.mode_paiement)}</td>
-                        <td data-label="Montant" className="px-4 py-3.5 text-right font-semibold text-emerald-600 tabular-nums">{formatPrice(baseAmount)}</td>
-                        <td data-label="Enregistré par" className="px-6 py-3.5 text-slate-400 italic">Site web</td>
-                      </tr>
-                    )}
-                    {paiements.map((p) => (
-                      <tr key={p.id} className="hover:bg-slate-50/60">
-                        <td data-primary className="px-6 py-3.5 text-slate-600 text-xs whitespace-nowrap">{formatDate(p.created_at)}</td>
-                        <td data-label="Mode" className="px-4 py-3.5 text-slate-700">{modeLabel(p.mode_paiement)}</td>
-                        <td data-label="Montant" className="px-4 py-3.5 text-right font-semibold text-emerald-600 tabular-nums">{formatPrice(Number(p.montant))}</td>
-                        <td data-label="Enregistré par" className="px-6 py-3.5 text-slate-600">{p.vendeur ?? "—"}</td>
+                  <tbody className="divide-y divide-slate-100">
+                    {parsedItems.map((item, i) => (
+                      <tr key={i}>
+                        <td className="px-5 py-3.5">
+                          <p className="font-semibold text-slate-900 break-words leading-snug">{item.nom}</p>
+                          <p className="mt-0.5 text-[13px] text-slate-600">{item.reference}</p>
+                          {item.entrepot_nom && <Tag label={`Ext. ${item.entrepot_nom}`} color={AMBER} />}
+                        </td>
+                        <td className="px-5 py-3.5 text-right text-slate-600 tabular-nums whitespace-nowrap">{formatPrice(item.prix)}</td>
+                        <td className="px-5 py-3.5 text-right text-slate-900 tabular-nums">{item.qty}</td>
+                        <td className="px-5 py-3.5 text-right font-semibold text-slate-900 tabular-nums whitespace-nowrap">{formatPrice(item.total)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-              </div>
-            ) : (
-              <div className="px-6 py-10 text-center text-slate-400 text-sm">
-                Aucun paiement enregistré
-              </div>
+              </>
             )}
-          </div>
 
-          {/* Note */}
-          {facture.note && (
-            <div className="bg-amber-50 border border-amber-100 rounded-2xl px-6 py-4">
-              <p className="text-xs font-bold text-amber-600 uppercase tracking-wider mb-1.5">Note</p>
-              <p className="text-sm text-amber-900">{facture.note}</p>
+            <div className="border-t border-slate-200 xl:border-slate-100 p-5">
+              <div className="xl:ml-auto xl:max-w-[300px] space-y-2">
+                {sousTotal !== baseAmount && <Line label="Sous-total" value={formatPrice(sousTotal)} />}
+                {facture.remise > 0 && <Line label="Remise" value={`− ${formatPrice(facture.remise)}`} />}
+                {couponRemise > 0 && <Line label="Coupon" value={`− ${formatPrice(couponRemise)}`} />}
+                <p className={`flex items-baseline justify-between gap-3 font-bold text-slate-900 ${sousTotal !== baseAmount ? "pt-3 mt-3 border-t border-slate-200" : ""}`}>
+                  <span>Total</span><span className="text-xl tabular-nums whitespace-nowrap">{formatPrice(baseAmount)}</span>
+                </p>
+                {frais > 0 && <Line label="Livraison, en plus" value={formatPrice(frais)} />}
+              </div>
             </div>
+          </section>
+
+          {/* Payments received */}
+          <section className={`${CARD} order-4 p-5`}>
+            <h2 className="font-bold text-slate-900">Paiements reçus</h2>
+            {historique.length > 0 ? (
+              <ul className="mt-1 -mb-3 divide-y divide-slate-100 text-sm">
+                {historique.map(p => (
+                  <li key={p.id} className="py-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900">{formatDay(p.created_at)}, {formatTime(p.created_at)}</p>
+                      <p className="mt-0.5 text-[13px] text-slate-600">{[p.mode, p.vendeur].filter(Boolean).join(" · ")}</p>
+                    </div>
+                    <span className="shrink-0 font-semibold text-emerald-700 tabular-nums">+ {formatPrice(p.montant)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-2 text-sm text-slate-600">
+                {montantPaye > 0 ? "Le détail des paiements n'a pas été enregistré." : "Aucun paiement enregistré."}
+              </p>
+            )}
+          </section>
+
+          {facture.note && (
+            <section className={`${CARD} order-6 p-5`}>
+              <h2 className="font-bold text-slate-900">Note</h2>
+              <p className="mt-2 text-sm text-slate-900 whitespace-pre-line break-words">{facture.note}</p>
+            </section>
           )}
         </div>
 
-        {/* ════ Right column ════ */}
-        <div className="space-y-5">
+        <div className="max-lg:contents lg:grid lg:gap-3 min-w-0">
 
-          {/* Client */}
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-100">
-              <h2 className="font-bold text-slate-900 text-base">Client</h2>
-            </div>
-            <div className="px-6 py-5 space-y-4">
-              <div>
-                <p className="text-xl font-bold text-slate-900">{facture.client_nom?.toUpperCase()}</p>
-                {facture.client_tel && (
-                  <p className="flex items-center gap-1.5 text-slate-500 text-sm mt-1">
-                    <Phone className="w-3.5 h-3.5" />
-                    {facture.client_tel}
-                  </p>
-                )}
-                {facture.client_email && (
-                  <p className="text-slate-400 text-sm mt-0.5">{facture.client_email}</p>
-                )}
+          {/* Payment state */}
+          {cancelled ? (
+            <section aria-label="Paiement" className="order-1 rounded-[12px] p-5 bg-red-100 text-red-800 text-sm">
+              <p className="font-semibold">Vente annulée</p>
+              <p className={`mt-0.5 line-through ${amountSize(baseAmount)}`}>{formatPrice(baseAmount)}</p>
+              {facture.annulee_le && (
+                <p className="mt-2">
+                  Le {formatDay(facture.annulee_le)} à {formatTime(facture.annulee_le)}{facture.annulee_par ? ` par ${facture.annulee_par}` : ""}. Stock rendu et caisse corrigée.
+                </p>
+              )}
+            </section>
+          ) : resteAPayer > 0 ? (
+            <section aria-label="Paiement" className="order-1 rounded-[12px] p-5 bg-emerald-800 text-white text-sm">
+              <p className="text-emerald-100">Reste à payer</p>
+              <p className={`mt-0.5 ${amountSize(resteAPayer)}`}>{formatPrice(resteAPayer)}</p>
+              {due && (late
+                ? <p className="mt-1"><Tag label={`En retard depuis le ${formatDue(due)}`} color={RED} /></p>
+                : <p className="mt-1 text-emerald-100">Échéance le {formatDue(due)}</p>)}
+              <div className="mt-4 h-2 rounded-full bg-emerald-950/50 overflow-hidden">
+                <div className="h-full rounded-full bg-emerald-300" style={{ width: `${pct}%` }} />
               </div>
-
-              <div className="space-y-2.5 text-sm divide-y divide-slate-50">
-                <div className="flex justify-between pt-1">
-                  <span className="text-slate-500">Date création</span>
-                  <span className="font-semibold text-slate-900">{formatDate(facture.created_at)}</span>
-                </div>
-                {!isPaidFull && (
-                  <div className="flex justify-between pt-2.5">
-                    <span className="text-slate-500">Date échéance</span>
-                    <span className="font-semibold text-slate-900">
-                      {facture.date_echeance ? formatDateShort(facture.date_echeance) : "Non définie"}
-                    </span>
-                  </div>
-                )}
-                {facture.mode_paiement && (
-                  <div className="flex justify-between pt-2.5">
-                    <span className="text-slate-500">Mode de paiement</span>
-                    <span className="font-semibold text-slate-900">{modeLabel(facture.mode_paiement)}</span>
-                  </div>
-                )}
-                {facture.vendeur && (
-                  <div className="flex justify-between pt-2.5">
-                    <span className="text-slate-500">Vendeur</span>
-                    <span className="font-semibold text-slate-900">{facture.vendeur}</span>
-                  </div>
-                )}
-              </div>
-
-              <a
-                href={`/admin/boutique-clients?q=${encodeURIComponent(facture.client_nom ?? "")}`}
-                className="flex items-center justify-center gap-2 w-full px-4 py-2.5 rounded-xl border border-indigo-200 text-indigo-600 text-sm font-semibold hover:bg-indigo-50 transition-colors"
-              >
-                <User className="w-4 h-4" />
-                Voir fiche client
-              </a>
-            </div>
-          </div>
-
-          {/* État du paiement */}
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-100">
-              <h2 className="font-bold text-slate-900 text-base">État du Paiement</h2>
-            </div>
-            <div className="px-6 py-5 space-y-4">
-
-              {/* Progress bar */}
-              <div>
-                <div className="flex justify-between items-center mb-2">
-                  <span className="text-sm text-slate-600">
-                    Payé : <span className="font-semibold tabular-nums">{formatPrice(montantPaye)}</span>
-                  </span>
-                  <span className="text-sm font-bold text-slate-700">{pct}%</span>
-                </div>
-                <div className="h-2.5 bg-slate-100 rounded-full overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-500 ${
-                      pct >= 100 ? "bg-emerald-500" : pct > 0 ? "bg-amber-400" : "bg-slate-200"
-                    }`}
-                    style={{ width: `${Math.min(100, pct)}%` }}
-                  />
-                </div>
-              </div>
-
-              {/* Amounts */}
-              <div className="space-y-2 text-sm divide-y divide-slate-50">
-                <div className="flex justify-between pt-1">
-                  <span className="text-slate-500">Total</span>
-                  <span className="font-bold text-slate-900 tabular-nums">{formatPrice(baseAmount)}</span>
-                </div>
-                {resteAPayer > 0 ? (
-                  <div className="flex justify-between pt-2.5">
-                    <span className="text-slate-500">Reste à payer</span>
-                    <span className="font-bold text-red-600 tabular-nums">{formatPrice(resteAPayer)}</span>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-1.5 pt-2.5 text-emerald-600 text-sm font-semibold">
-                    <Check className="w-4 h-4" />
-                    Entièrement payé
-                  </div>
-                )}
-              </div>
-
-              {/* CTA */}
-              {resteAPayer > 0 && facture.statut !== "annule" && canAddPaiement && (
-                <button
-                  onClick={openPayModal}
-                  className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-indigo-600 text-white font-bold text-sm hover:bg-indigo-700 transition-colors"
-                >
-                  Enregistrer un Paiement
+              <p className="mt-2 flex flex-wrap justify-between gap-x-3 text-[13px] tabular-nums">
+                <span>Payé {formatPrice(montantPaye)}</span><span>Total {formatPrice(baseAmount)}</span>
+              </p>
+              {canPay && (
+                <button type="button" onClick={openPayModal}
+                  className="max-lg:hidden mt-4 w-full h-11 flex items-center justify-center gap-2 rounded-[10px] bg-white text-emerald-800 font-semibold hover:bg-emerald-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-emerald-800">
+                  <Banknote className="w-4 h-4" /> Encaisser
                 </button>
               )}
-            </div>
-          </div>
+            </section>
+          ) : (
+            <section aria-label="Paiement" className="order-1 rounded-[12px] p-5 bg-emerald-800 text-white text-sm">
+              <p className="flex items-center justify-between text-emerald-100">Payé en totalité <Check className="w-5 h-5 text-white" /></p>
+              <p className={`mt-0.5 ${amountSize(baseAmount)}`}>{formatPrice(baseAmount)}</p>
+              {facture.mode_paiement && <p className="mt-2 text-emerald-100">{modeLabel(facture.mode_paiement)}</p>}
+            </section>
+          )}
 
+          {/* Client */}
+          <section className={`${CARD} order-3 p-5 text-sm`}>
+            <h2 className="text-base font-bold text-slate-900">Client</h2>
+            <p className="mt-2.5 text-lg font-bold text-slate-900 leading-snug break-words">{facture.client_nom}</p>
+            {facture.client_tel && <p className="text-slate-600">{facture.client_tel}</p>}
+            {facture.client_email && <p className="text-slate-600 break-words">{facture.client_email}</p>}
+            <div className="mt-4 flex gap-2">
+              {facture.client_tel && (
+                <a href={`tel:${facture.client_tel.replace(/[^\d+]/g, "")}`} className={`${BUTTON} flex-1`}><Phone className="w-4 h-4" /> Appeler</a>
+              )}
+              <Link href={`/admin/boutique-clients?q=${encodeURIComponent(facture.client_nom ?? "")}`} className={`${BUTTON} flex-1`}>
+                <User className="w-4 h-4" /> Fiche
+              </Link>
+            </div>
+          </section>
+
+          {/* Delivery */}
+          {facture.avec_livraison === 1 && (
+            <section className={`${CARD} order-5 p-5 text-sm`}>
+              <h2 className="text-base font-bold text-slate-900">Livraison</h2>
+              <p className="mt-2 text-slate-900 break-words">{facture.adresse_livraison || "Adresse non renseignée"}</p>
+              {facture.contact_livraison && <p className="text-slate-600">Contact : {facture.contact_livraison}</p>}
+              {facture.lien_localisation && (
+                <a href={facture.lien_localisation} target="_blank" rel="noopener noreferrer" className={`${BUTTON} mt-3.5 w-full`}>
+                  <MapPin className="w-4 h-4" /> Voir le lieu
+                </a>
+              )}
+            </section>
+          )}
         </div>
       </div>
 
-      {/* ════ Payment Modal ════ */}
+      {/* ── Always at hand on phones ── */}
+      {canPay && (
+        <div className="lg:hidden fixed inset-x-0 bottom-0 z-20 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] bg-white shadow-[0_-4px_16px_rgba(15,23,42,0.08)]">
+          <button type="button" onClick={openPayModal}
+            className="w-full h-12 flex items-center justify-center gap-2 rounded-[10px] bg-emerald-800 text-white text-sm font-semibold hover:bg-emerald-900 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2">
+            <Banknote className="w-4 h-4" /> Encaisser {formatPrice(resteAPayer)}
+          </button>
+        </div>
+      )}
+
+      {/* ════ Payment modal ════ */}
       {payModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setPayModal(null)} />
-          <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto">
-
-            <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-slate-100">
-              <h3 className="font-bold text-slate-900 text-lg">Enregistrer un Paiement</h3>
-              <button onClick={() => setPayModal(null)} className="p-2 rounded-xl hover:bg-slate-100 text-slate-400 transition-colors">
-                <X className="w-4 h-4" />
-              </button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" onKeyDown={e => { if (e.key === "Escape") closePayModal(); }}>
+          <div className="absolute inset-0 bg-slate-900/50" onClick={closePayModal} />
+          <form role="dialog" aria-modal="true" aria-labelledby="encaisser-vente" noValidate
+            onSubmit={e => { e.preventDefault(); submitPayment(); }}
+            className="relative bg-white rounded-[12px] shadow-xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-4 border-b border-slate-200">
+              <div className="min-w-0">
+                <h3 id="encaisser-vente" className="font-bold text-slate-900 text-lg">Encaisser</h3>
+                <p className="mt-0.5 text-sm text-slate-600 break-words">{reference} · {facture.client_nom}</p>
+              </div>
+              <button type="button" aria-label="Fermer" onClick={closePayModal} className="w-10 h-10 -mt-1.5 -mr-2 shrink-0 inline-flex items-center justify-center rounded-[10px] hover:bg-slate-100 text-slate-600 transition-colors"><X className="w-5 h-5" /></button>
             </div>
-
-            <div className="px-6 py-5 space-y-5">
-              {/* Montant */}
+            <div className="p-5 space-y-5">
               <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1.5">Montant à payer</label>
-                <div className="flex rounded-xl border border-slate-200 overflow-hidden focus-within:border-indigo-400 transition-colors">
-                  <input
-                    type="number"
-                    min={1}
-                    max={resteAPayer}
+                <div className="mb-2 flex items-center justify-between gap-3 text-sm">
+                  <label htmlFor="montant-encaisse" className="font-semibold text-slate-700">Montant reçu</label>
+                  <button type="button" onClick={() => setPayModal(m => m ? { ...m, montant: String(resteAPayer), error: "" } : m)}
+                    className="py-1 font-semibold text-emerald-800 hover:underline tabular-nums">Tout : {formatPrice(resteAPayer)}</button>
+                </div>
+                <div className="relative">
+                  <input id="montant-encaisse" type="number" inputMode="numeric" min={1} max={resteAPayer} autoFocus
                     value={payModal.montant}
-                    onChange={e => setPayModal(m => m ? { ...m, montant: e.target.value } : m)}
-                    className="flex-1 px-4 py-3 text-sm outline-none"
-                    autoFocus
-                  />
-                  <span className="px-4 py-3 bg-slate-50 text-slate-500 text-sm font-semibold border-l border-slate-200">
-                    FCFA
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between">
-                  <p className="text-xs text-slate-400">
-                    Reste à payer : {new Intl.NumberFormat("fr-FR").format(resteAPayer)} FCFA
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setPayModal(m => m ? { ...m, montant: String(resteAPayer) } : m)}
-                    className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 transition-colors"
-                  >
-                    Solder le reste →
-                  </button>
+                    onChange={e => setPayModal(m => m ? { ...m, montant: e.target.value, error: "" } : m)}
+                    className="w-full h-12 pl-4 pr-16 rounded-[10px] bg-slate-200/70 text-lg font-bold text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-600" />
+                  <span className="absolute right-4 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-600 pointer-events-none">FCFA</span>
                 </div>
               </div>
-
-              {/* Mode */}
               <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1.5">Mode de paiement</label>
-                <select
-                  value={payModal.mode}
-                  onChange={e => setPayModal(m => m ? { ...m, mode: e.target.value } : m)}
-                  className="w-full px-4 py-3 text-sm bg-white rounded-xl border border-slate-200 focus:outline-none focus:border-indigo-400 transition-colors"
-                >
+                <p className="mb-2 text-sm font-semibold text-slate-700">Mode de paiement</p>
+                <div className="grid grid-cols-2 gap-2">
                   {MODES_PAIEMENT.map(m => (
-                    <option key={m.value} value={m.value}>{m.label}</option>
+                    <button key={m.value} type="button" aria-pressed={payModal.mode === m.value}
+                      onClick={() => setPayModal(p => p ? { ...p, mode: m.value } : p)}
+                      className={`min-h-11 px-3 py-1.5 flex items-center justify-center gap-2 rounded-[10px] text-sm font-semibold leading-tight transition-colors ${payModal.mode === m.value ? "bg-emerald-100 text-emerald-800" : "bg-slate-200/70 text-slate-700 hover:bg-slate-200"}`}>
+                      {payModal.mode === m.value && <Check className="w-4 h-4 shrink-0" />} {m.label}
+                    </button>
                   ))}
-                </select>
-              </div>
-
-              {/* Référence */}
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                  Référence <span className="font-normal text-slate-400">(optionnel)</span>
-                </label>
-                <input
-                  type="text"
-                  value={payModal.reference}
-                  onChange={e => setPayModal(m => m ? { ...m, reference: e.target.value } : m)}
-                  placeholder="Numéro de transaction..."
-                  className="w-full px-4 py-3 text-sm bg-white rounded-xl border border-slate-200 focus:outline-none focus:border-indigo-400 transition-colors"
-                />
-              </div>
-
-              {/* Notes */}
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                  Notes <span className="font-normal text-slate-400">(optionnel)</span>
-                </label>
-                <textarea
-                  rows={3}
-                  value={payModal.notes}
-                  onChange={e => setPayModal(m => m ? { ...m, notes: e.target.value } : m)}
-                  className="w-full px-4 py-3 text-sm bg-white rounded-xl border border-slate-200 focus:outline-none focus:border-indigo-400 transition-colors resize-none"
-                />
-              </div>
-
-              {payModal.error && (
-                <div className="flex items-center gap-2 px-3 py-2.5 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">
-                  <AlertTriangle className="w-4 h-4 shrink-0" /> {payModal.error}
                 </div>
+              </div>
+              {payModal.error && (
+                <p role="alert" className="flex items-center gap-2 px-3 py-2.5 bg-red-100 rounded-[10px] text-red-800 text-sm">
+                  <AlertTriangle className="w-4 h-4 shrink-0" /> {payModal.error}
+                </p>
               )}
-
-              <div className="flex gap-3 pt-1">
-                <button
-                  onClick={() => setPayModal(null)}
-                  className="flex-1 px-4 py-3 rounded-xl bg-slate-100 text-slate-700 font-semibold text-sm hover:bg-slate-200 transition-colors"
-                >
-                  Annuler
+              <div className="flex gap-2 pt-1">
+                <button type="submit" disabled={payModal.saving}
+                  className="flex-1 h-11 flex items-center justify-center gap-2 rounded-[10px] bg-emerald-800 text-white font-semibold text-sm hover:bg-emerald-900 disabled:opacity-50 transition-colors">
+                  {payModal.saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />} Enregistrer
                 </button>
-                <button
-                  onClick={submitPayment}
-                  disabled={payModal.saving}
-                  className="flex-1 flex items-center justify-center gap-2 py-3 rounded-xl bg-indigo-600 text-white font-bold text-sm hover:bg-indigo-700 disabled:opacity-50 transition-colors"
-                >
-                  {payModal.saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                  Enregistrer
-                </button>
+                <button type="button" onClick={closePayModal} className={BUTTON}>Fermer</button>
               </div>
             </div>
-          </div>
+          </form>
         </div>
       )}
 
