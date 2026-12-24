@@ -30,6 +30,8 @@ const ScanProduits = dynamic(() => import("@/components/admin/ScanProduits"), { 
 
 interface Dette  { montant: number; factures: number; jours_retard: number; depuis: string | null }
 
+/** Hidden for now, at the shop's request. Set to true to bring the shortcuts back. */
+const SHOW_FAVORIS: boolean = false;
 const FAVORIS_MAX = 6;
 // 16px text on phones: iPhones zoom in on smaller fields
 const FIELD = INPUT.replace("h-11 ", "");
@@ -86,6 +88,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
   const { stock, setStock, state: stockState, load: loadStock } = useStockBoutique();
   const [favorisIds, setFavorisIds] = useState<string[]>([]);
   useEffect(() => {
+    if (!SHOW_FAVORIS) return;
     fetch("/api/admin/ventes/favoris")
       .then(res => (res.ok ? res.json() : null))
       .then(data => setFavorisIds((data?.items ?? []).map((f: { produit_id: number; variant_id: number | null }) => articleKey({ produit_id: f.produit_id, variant_id: f.variant_id ?? undefined }))))

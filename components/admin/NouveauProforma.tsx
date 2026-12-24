@@ -2,9 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Check, ChevronLeft, Loader2, PenLine, Printer, ScanLine } from "lucide-react";
+import { AlertTriangle, Check, Loader2, PenLine, Printer, ScanLine } from "lucide-react";
 import type { BoutiqueStockItem, Devis } from "@/lib/admin-db";
 import { formatPrice } from "@/lib/utils";
 import { trouverProduit } from "@/lib/vente-brouillon";
@@ -137,18 +136,10 @@ export default function NouveauProforma() {
 
   return (
     <div className="max-w-6xl max-lg:pb-52">
-      {/* data-page-header hides the menu row of AdminShell, as on the sales page */}
-      <div data-page-header className="flex items-center gap-3">
-        <Link href={LISTE} aria-label="Retour aux proformas" title="Retour aux proformas" className={`${SECONDARY} w-11 !px-0 shrink-0`}>
-          <ChevronLeft className="w-5 h-5" />
-        </Link>
-        <div className="min-w-0">
-          <h1 className="text-xl font-bold text-slate-900 leading-tight">Nouveau proforma</h1>
-          <p className="text-[13px] text-slate-600">Une offre : le stock et la caisse ne bougent pas</p>
-        </div>
-      </div>
+      {/* No header on screen: on phones, AdminShell then shows its own menu row */}
+      <h1 className="sr-only">Nouveau proforma</h1>
 
-      <div className="mt-3 sm:mt-5 grid gap-2.5 lg:gap-3 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_360px] items-start">
+      <div className="grid gap-2.5 lg:gap-3 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_360px] items-start">
 
         {/* ── Products offered ── */}
         <section className={`${CARD} min-w-0 p-4 sm:p-5`}>
