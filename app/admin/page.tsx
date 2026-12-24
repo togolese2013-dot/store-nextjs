@@ -3,10 +3,9 @@ import { getAdminById, getUtilisateurById } from "@/lib/admin-db";
 import type { AdminPermissions } from "@/lib/admin-permissions";
 import { ADMIN_MODULES, getAccessibleModules, type ModuleKey } from "@/lib/admin-permissions";
 import { canOpenPage } from "@/lib/admin-access";
-import Image from "next/image";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
-import AdminUserChip from "@/components/admin/AdminUserChip";
+import LogoutButton from "@/components/admin/LogoutButton";
 import WorkspaceArt, { type WorkspaceKey } from "@/components/admin/WorkspaceArt";
 
 export const metadata = { title: "Accueil Admin" };
@@ -33,6 +32,9 @@ const ALL_MODULES: Workspace[] = [
 const ASSISTANT: Workspace = {
   key: "assistant", label: "Assistant IA", desc: "Résumé et conseils", href: "/admin/assistant", color: "#141A1F", ink: "#FFFFFF",
 };
+
+/** Italic serif of the title. Loaded at run time: next/font breaks the build when Google answers badly. */
+const TITLE_FONT_URL = "https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@1&display=swap";
 
 export default async function AdminHomePage() {
   const session = await getAdminSession();
@@ -84,15 +86,13 @@ export default async function AdminHomePage() {
 
   return (
     <div className="fixed inset-0 bg-[#E9EEEB] sm:bg-white overflow-y-auto">
-      {session && <AdminUserChip nom={session.nom} role={role} />}
+      <link rel="stylesheet" href={TITLE_FONT_URL} precedence="default" />
 
-      <div className="flex items-center gap-3 h-[76px] px-5 sm:px-8">
-        <Image src="/logo-togolese-icon.svg" alt="" width={36} height={36} unoptimized />
-        <span className="font-display font-bold text-lg tracking-tight text-[#10201A]">Togolese Shop</span>
-      </div>
-
-      <main className="max-w-[1160px] mx-auto px-5 sm:px-8 pt-2 sm:pt-5 pb-7 sm:pb-10">
-        <h1 className="font-display font-bold text-[22px] sm:text-[44px] leading-[1.15] text-[#10201A] mb-5 sm:mb-8">
+      <main className="max-w-[1160px] mx-auto px-5 sm:px-8 pt-8 sm:pt-14 pb-7 sm:pb-10">
+        <h1
+          style={{ fontFamily: '"Instrument Serif", Georgia, "Times New Roman", serif', letterSpacing: "0", wordSpacing: "0.06em" }}
+          className="font-normal italic text-[30px] sm:text-[56px] leading-[1.1] text-[#10201A] mb-5 sm:mb-8"
+        >
           Que souhaitez-vous gérer&nbsp;?
         </h1>
 
@@ -126,6 +126,13 @@ export default async function AdminHomePage() {
               </Link>
             ))}
           </nav>
+        )}
+
+        {session && (
+          <div className="mt-5 sm:mt-8 flex flex-wrap items-center justify-center gap-x-2">
+            <span className="text-sm text-[#53645C]">Connecté&nbsp;: {session.nom}</span>
+            <LogoutButton />
+          </div>
         )}
       </main>
     </div>
