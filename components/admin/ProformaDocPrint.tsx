@@ -3,31 +3,11 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { Printer, X } from "lucide-react";
+import type { Devis } from "@/lib/admin-db";
 import { montantEnLettres } from "@/lib/montant-en-lettres";
+import { parseItems } from "@/lib/recu";
 import { fontUrl } from "@/lib/theme-utils";
 import { formatPrice } from "@/lib/utils";
-
-export interface ProformaItem {
-  nom:        string;
-  reference?: string;
-  qty:        number;
-  prix:       number;
-  total:      number;
-}
-
-export interface ProformaDocPrintProps {
-  reference:     string;
-  date:          string;
-  client_nom:    string;
-  client_tel?:   string | null;
-  items:         ProformaItem[];
-  sous_total:    number;
-  remise?:       number;
-  total:         number;
-  valide_jusqu?: string | null;
-  note?:         string | null;
-  onClose:       () => void;
-}
 
 const SHOP = {
   adresse: "Kégué, derrière l'hôtel O'Balkan, Lomé, Togo",
@@ -64,9 +44,12 @@ function Ligne({ label, children, strong }: { label: string; children: React.Rea
   );
 }
 
-export default function ProformaDocPrint({
-  reference, date, client_nom, client_tel, items, sous_total, remise = 0, total, valide_jusqu, note, onClose,
-}: ProformaDocPrintProps) {
+export default function ProformaDocPrint({ devis, onClose }: { devis: Devis; onClose: () => void }) {
+  const { reference, client_nom, client_tel, valide_jusqu, note } = devis;
+  const items = parseItems(devis.items);
+  // Amounts of the database come as text
+  const remise = Number(devis.remise), total = Number(devis.total);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     document.addEventListener("keydown", onKey);
@@ -135,7 +118,7 @@ export default function ProformaDocPrint({
             <section className={BOX}>
               <h2 className={BOX_TITLE}>Offre</h2>
               <div className="px-[17px] py-3.5 space-y-2">
-                <Ligne label="Émise le" strong>{fmtDate(date)}</Ligne>
+                <Ligne label="Émise le" strong>{fmtDate(devis.created_at)}</Ligne>
                 {valide_jusqu && <Ligne label="Valable jusqu'au" strong><span className="text-[#065f46]">{fmtDate(valide_jusqu)}</span></Ligne>}
               </div>
             </section>
@@ -144,7 +127,7 @@ export default function ProformaDocPrint({
 
         <table className="w-full border-separate border-spacing-0">
           <thead>
-            <tr className="bg-[#065f46] [clip-path:inset(0_round_10px)] text-white">
+            <tr className="bg-[#065f46] [&>th]:shadow-[0_0_0_1px_#065f46] [clip-path:inset(0_round_10px)] text-white">
               <th scope="col" className={`${HEAD} w-[62px] !text-center`}>Qté</th>
               <th scope="col" className={`${HEAD} !text-left`}>Produit</th>
               <th scope="col" className={`${HEAD} pl-4`}>Prix unitaire</th>
@@ -176,7 +159,7 @@ export default function ProformaDocPrint({
             <div className="rounded-[12px] border border-[#065f46] overflow-hidden">
               {remise > 0 && (
                 <div className="px-[17px] py-3 space-y-1.5">
-                  <Ligne label="Sous-total">{formatPrice(sous_total)}</Ligne>
+                  <Ligne label="Sous-total">{formatPrice(Number(devis.sous_total))}</Ligne>
                   <Ligne label="Remise">− {formatPrice(remise)}</Ligne>
                 </div>
               )}

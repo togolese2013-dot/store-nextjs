@@ -13,6 +13,7 @@ import {
 import { garderVente, lireVentes, posterVente, retirerVente, suivreEnvois } from "@/lib/ventes-hors-ligne";
 import { depassePlafond } from "@/lib/ventes-regles";
 import ArticlesVente from "@/components/admin/ArticlesVente";
+import ChampClient, { type ClientConnu } from "@/components/admin/ChampClient";
 import { dateInDays } from "@/components/admin/EcheancePicker";
 import { Flash } from "@/components/admin/Fenetre";
 import RechercheProduit, { useStockBoutique } from "@/components/admin/RechercheProduit";
@@ -27,13 +28,11 @@ import VentesEnAttente, { type VenteEnAttente } from "@/components/admin/VentesE
 // The camera reader is only loaded by those who scan
 const ScanProduits = dynamic(() => import("@/components/admin/ScanProduits"), { ssr: false });
 
-interface Client { id: number; nom: string; telephone: string | null }
 interface Dette  { montant: number; factures: number; jours_retard: number; depuis: string | null }
 
 const FAVORIS_MAX = 6;
 // 16px text on phones: iPhones zoom in on smaller fields
 const FIELD = INPUT.replace("h-11 ", "");
-const MENU  = "absolute left-0 right-0 top-full mt-1 z-10 max-h-72 overflow-y-auto bg-white rounded-[12px] shadow-xl ring-1 ring-slate-200";
 
 function MapPreview({ url }: { url: string }) {
   const match = url.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
@@ -183,32 +182,14 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
   }
 
   /* ── Client ── */
-  const [suggestions,     setSuggestions]     = useState<Client[]>([]);
-  const [showSuggestions, setShowSuggestions] = useState(false);
-  const lastClientSearch = useRef(0);
-
-  async function handleClientName(nom: string) {
-    const current = ++lastClientSearch.current;
+  function handleClientName(nom: string) {
     update({ clientNom: nom, clientTel: "", nouveauClient: nom.trim().length >= 2 });
     setPhoneMissing(false);
-    let list: Client[] = [];
-    if (nom.trim().length >= 2) {
-      try {
-        const res = await fetch(`/api/admin/boutique-clients?q=${encodeURIComponent(nom)}&page=1`);
-        list = ((await res.json()).data ?? []).slice(0, 6);
-      } catch { /* no suggestion: the name can still be typed */ }
-    }
-    if (current !== lastClientSearch.current) return; // typed again, or chosen, since
-    setSuggestions(list);
-    setShowSuggestions(list.length > 0);
   }
 
-  function selectClient(c: Client) {
-    lastClientSearch.current++;
+  function selectClient(c: ClientConnu) {
     update({ clientNom: c.nom, clientTel: c.telephone ?? "", nouveauClient: false });
     setPhoneMissing(!hasFullPhone(c.telephone));
-    setSuggestions([]);
-    setShowSuggestions(false);
   }
 
   /* ── What the client already owes ── */
@@ -456,26 +437,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
 
             {/* Client */}
             <div>
-              <div className="relative" onKeyDown={e => { if (e.key === "Escape") setShowSuggestions(false); }}>
-                <label htmlFor="vente-client" className={LABEL}>Client</label>
-                <input id="vente-client" type="text" autoComplete="off" placeholder="Nom du client" value={form.clientNom}
-                  onChange={e => handleClientName(e.target.value)}
-                  onFocus={() => setShowSuggestions(suggestions.length > 0)}
-                  onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
-                  className={`${FIELD} h-11 font-semibold placeholder:font-normal`} />
-                {showSuggestions && (
-                  <div className={`${MENU} p-1.5`}>
-                    {suggestions.map(c => (
-                      // mousedown: the click would come after the field has lost the focus and closed the list
-                      <button key={c.id} type="button" onMouseDown={() => selectClient(c)} onClick={() => selectClient(c)}
-                        className="w-full px-3 py-2 rounded-[10px] text-left text-sm hover:bg-slate-100 focus:outline-none focus-visible:bg-slate-100 transition-colors">
-                        <span className="block font-semibold text-slate-900 break-words leading-snug">{c.nom}</span>
-                        {c.telephone && <span className="block text-[13px] text-slate-600">{c.telephone}</span>}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <ChampClient id="vente-client" value={form.clientNom} onType={handleClientName} onChoose={selectClient} />
               {!form.nouveauClient && !phoneMissing && form.clientTel && (
                 <p className="mt-1.5 flex items-center gap-1.5 text-[13px] text-emerald-700"><UserCheck className="w-3.5 h-3.5" /> Client enregistré, {form.clientTel}</p>
               )}

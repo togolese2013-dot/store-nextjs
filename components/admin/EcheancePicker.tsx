@@ -9,7 +9,7 @@ export function dateInDays(days: number): string {
   return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 }
 
-export default function EcheancePicker({ value, onChange }: { value: string; onChange: (date: string) => void }) {
+export default function EcheancePicker({ value, onChange, label = "Date d'échéance" }: { value: string; onChange: (date: string) => void; label?: string }) {
   return (
     <div className="space-y-2">
       <div className="grid grid-cols-3 gap-2">
@@ -22,7 +22,7 @@ export default function EcheancePicker({ value, onChange }: { value: string; onC
           );
         })}
       </div>
-      <input type="date" aria-label="Date d'échéance" value={value} min={dateInDays(0)} onChange={e => onChange(e.target.value)} className={`${INPUT} font-semibold`} />
+      <input type="date" aria-label={label} value={value} min={dateInDays(0)} onChange={e => onChange(e.target.value)} className={`${INPUT} font-semibold`} />
     </div>
   );
 }

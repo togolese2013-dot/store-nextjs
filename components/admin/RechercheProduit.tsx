@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, Search } from "lucide-react";
+import { Loader2, PenLine, Search } from "lucide-react";
 import type { BoutiqueStockItem } from "@/lib/admin-db";
 import { formatPrice } from "@/lib/utils";
 import { articleKey, trouverProduit } from "@/lib/vente-brouillon";
@@ -10,8 +10,10 @@ import { INPUT } from "@/components/admin/ui";
 
 export type StockState = "loading" | "ready" | "failed";
 
-/** Products that can be sold now. */
-export function useStockBoutique() {
+const PAGE = 500; // most rows the API returns at once
+
+/** Products that can be sold now, or the whole catalogue with those that are sold out. */
+export function useStockBoutique({ epuises = false } = {}) {
   const [stock, setStock] = useState<BoutiqueStockItem[]>([]);
   const [state, setState] = useState<StockState>("loading");
 
@@ -19,9 +21,15 @@ export function useStockBoutique() {
   const load = useCallback(async (): Promise<BoutiqueStockItem[] | null> => {
     setState("loading");
     try {
-      const res = await fetch("/api/admin/stock-boutique?limit=500&filter=disponible");
-      if (!res.ok) throw new Error();
-      const items: BoutiqueStockItem[] = (await res.json()).items ?? [];
+      const items: BoutiqueStockItem[] = [];
+      for (let total = 1; items.length < total;) {
+        const res = await fetch(`/api/admin/stock-boutique?limit=${PAGE}&offset=${items.length}&filter=${epuises ? "all" : "disponible"}`);
+        if (!res.ok) throw new Error();
+        const page = await res.json();
+        if (!page.items?.length) break;
+        items.push(...page.items);
+        total = page.total;
+      }
       setStock(items);
       setState("ready");
       return items;
@@ -29,7 +37,7 @@ export function useStockBoutique() {
       setState("failed");
       return null;
     }
-  }, []);
+  }, [epuises]);
   useEffect(() => { load(); }, [load]);
 
   return { stock, setStock, state, load };
@@ -37,9 +45,11 @@ export function useStockBoutique() {
 
 const normalize = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 
-/** Search field with the list of the products in stock. */
-export default function RechercheProduit({ stock, state, onRetry, onChoose }: {
+/** Search field with the list of the products. */
+export default function RechercheProduit({ stock, state, onRetry, onChoose, onHorsStock }: {
   stock: BoutiqueStockItem[]; state: StockState; onRetry: () => void; onChoose: (p: BoutiqueStockItem) => void;
+  /** Proforma only: sold out products can be chosen, and the typed name added as it is */
+  onHorsStock?: (nom: string) => void;
 }) {
   const [search, setSearch] = useState("");
   const [open,   setOpen]   = useState(false);
@@ -81,9 +91,9 @@ export default function RechercheProduit({ stock, state, onRetry, onChoose }: {
         {state === "loading" && <Loader2 className="absolute right-3.5 top-3.5 w-4 h-4 animate-spin text-slate-500" />}
         {open && state === "ready" && (
           <div className="absolute left-0 right-0 top-full mt-1 z-10 max-h-72 overflow-y-auto p-1.5 bg-white rounded-[12px] shadow-xl ring-1 ring-slate-200">
-            {products.length === 0 && <p className="px-3 py-3 text-sm text-slate-600">Aucun produit en stock ne correspond.</p>}
+            {products.length === 0 && !onHorsStock && <p className="px-3 py-3 text-sm text-slate-600">Aucun produit en stock ne correspond.</p>}
             {products.map(p => (
-              <button key={articleKey(p)} type="button" disabled={p.quantite <= 0} onClick={() => choose(p)}
+              <button key={articleKey(p)} type="button" disabled={p.quantite <= 0 && !onHorsStock} onClick={() => choose(p)}
                 className="w-full px-3 py-2.5 flex items-start justify-between gap-3 rounded-[10px] text-left text-sm hover:bg-slate-100 focus:outline-none focus-visible:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
                 <span className="min-w-0">
                   <span className="block font-semibold text-slate-900 break-words leading-snug">{p.nom}</span>
@@ -98,6 +108,12 @@ export default function RechercheProduit({ stock, state, onRetry, onChoose }: {
                 </span>
               </button>
             ))}
+            {onHorsStock && query && (
+              <button type="button" onClick={() => { onHorsStock(search.trim()); setSearch(""); setOpen(false); }}
+                className="w-full px-3 py-2.5 flex items-start gap-2.5 rounded-[10px] text-left text-sm font-semibold text-emerald-800 hover:bg-emerald-50 focus:outline-none focus-visible:bg-emerald-50 transition-colors">
+                <PenLine className="w-4 h-4 mt-0.5 shrink-0" /> <span className="min-w-0 break-words">Ajouter « {search.trim()} » hors stock</span>
+              </button>
+            )}
           </div>
         )}
       </div>
