@@ -18,7 +18,7 @@ import FavorisVente, { FAVORIS_MAX } from "@/components/admin/FavorisVente";
 import { Flash } from "@/components/admin/Fenetre";
 import RechercheProduit, { useStockBoutique } from "@/components/admin/RechercheProduit";
 import type { ScanResult } from "@/components/admin/ScanProduits";
-import { CARD, INPUT, LABEL, SECONDARY } from "@/components/admin/ui";
+import { CARD, COMPACT, INPUT, LABEL, SECONDARY } from "@/components/admin/ui";
 import { useAdminSSE } from "@/components/admin/useAdminSSE";
 import VenteEnregistree, { type VenteFaite } from "@/components/admin/VenteEnregistree";
 import VentePaiement from "@/components/admin/VentePaiement";
@@ -374,11 +374,11 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
         </div>
       </div>
 
-      <div className="mt-3 sm:mt-5 grid gap-2.5 lg:gap-3 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_360px] items-start">
+      <div className={`${COMPACT} mt-3 sm:mt-5 grid gap-2.5 lg:gap-3 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_360px] items-start`}>
 
         {/* ── Products sold ── */}
         <section className={`${CARD} min-w-0 p-4 sm:p-5`}>
-          <h2 className="max-sm:sr-only mb-3 font-bold text-slate-900">Articles</h2>
+          <h2 className="max-sm:sr-only mb-3 text-[14px] font-bold text-slate-900">Articles</h2>
           <div className="flex gap-2">
             <div className="flex-1 min-w-0"><RechercheProduit stock={stock} state={stockState} onRetry={loadStock} onChoose={addProduct} /></div>
             <button type="button" onClick={() => setScanning(true)} disabled={stock.length === 0} aria-label="Scanner" title="Scanner une étiquette" className={`${SECONDARY} shrink-0 max-sm:w-11 max-sm:!px-0`}>
@@ -425,14 +425,14 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
           {/* ── Total, on computers (at the bottom of the screen on phones) ── */}
           <section aria-label="Total" className="max-lg:hidden rounded-[12px] p-5 bg-emerald-800 text-white text-sm">
             <p className="text-emerald-100">{vente.credit ? "Total de la vente" : "Total à encaisser"}</p>
-            <p className={`mt-0.5 font-bold leading-tight tabular-nums ${total >= 1e6 ? "text-2xl" : "text-[32px]"}`}>{formatPrice(total)}</p>
+            <p className={`mt-0.5 font-bold leading-tight tabular-nums ${total >= 1e6 ? "text-2xl" : "text-3xl"}`}>{formatPrice(total)}</p>
             <p className="mt-1 text-emerald-100">
               {articles} article{articles > 1 ? "s" : ""}{remise > 0 && `, remise ${formatPrice(remise)}`}
             </p>
             <div className="mt-4 space-y-3">
               {errorMessage}
               <button type="button" onClick={submit} disabled={blocked}
-                className="w-full h-11 flex items-center justify-center gap-2 rounded-[10px] bg-white text-emerald-800 font-semibold hover:bg-emerald-50 disabled:opacity-60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-emerald-800">
+                className="w-full h-11 flex items-center justify-center gap-2 rounded-[10px] bg-white text-emerald-800 text-[14px] font-semibold hover:bg-emerald-50 disabled:opacity-60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-emerald-800">
                 {saveLabel}
               </button>
             </div>
@@ -530,13 +530,13 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
       </div>
 
       {/* ── Total, always at hand on phones ── */}
-      <div className="lg:hidden fixed inset-x-0 bottom-0 z-20 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-2.5 bg-white shadow-[0_-4px_16px_rgba(15,23,42,0.08)]">
+      <div className={`${COMPACT} lg:hidden fixed inset-x-0 bottom-0 z-20 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-2.5 bg-white shadow-[0_-4px_16px_rgba(15,23,42,0.08)]`}>
         {errorMessage}
         <p className="flex items-center justify-between text-sm text-slate-600">
           Total <span className="text-xl font-bold text-slate-900 tabular-nums">{formatPrice(total)}</span>
         </p>
         <button type="button" onClick={submit} disabled={blocked}
-          className="w-full h-12 flex items-center justify-center gap-2 rounded-[10px] bg-emerald-800 text-white text-sm font-semibold hover:bg-emerald-900 disabled:opacity-60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2">
+          className="w-full h-12 flex items-center justify-center gap-2 rounded-[10px] bg-emerald-800 text-white text-[14px] font-semibold hover:bg-emerald-900 disabled:opacity-60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2">
           {saveLabel}
         </button>
       </div>

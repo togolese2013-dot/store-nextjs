@@ -24,3 +24,6 @@ export const TD      = "px-4 py-3";
 /** Block of rows: one white card per row on phones (with MOBILE_CARDS), a single table on desktop */
 export const TABLE_BOX = "lg:bg-white lg:rounded-[12px] lg:shadow-sm lg:overflow-x-auto";
 export const ROW_CARDS = "max-lg:[&_tbody]:space-y-2 max-lg:[&_tr]:bg-white max-lg:[&_tr]:rounded-[12px] max-lg:[&_tr]:shadow-sm";
+
+/** Text sizes of the sales page (13px, 12px for details) for a whole block, shared components included. Fields keep 16px on phones. */
+export const COMPACT = "[--text-sm:13px] [&_[class*='text-[13px]']]:text-xs";
