@@ -63,58 +63,22 @@ export async function getObjectifs(mois: string, only?: { id: number; compte: Co
     .sort((a, b) => b.montant - a.montant || a.nom.localeCompare(b.nom, "fr"));
 }
 
-/** Goal a seller has not read about yet. */
-export interface MessageObjectif {
-  mois:     string; // month the message is about: the current one
-  depuis:   string; // month the goal was set in
-  objectif: number;
-  taux:     number;
-}
-
-interface Vendeur { id: number; compte: Compte }
-
-// Togo is on UTC
-const moisActuel = () => new Date().toISOString().slice(0, 7);
-
-/** Goal in force for a month: the last one set, that month or before. */
-async function getRegle({ id, compte }: Vendeur, mois: string) {
-  const [rows] = await db.execute<mysql.RowDataPacket[]>(
-    `SELECT DATE_FORMAT(mois, '%Y-%m') AS depuis, objectif, taux, a_voir FROM vendeur_objectifs
-     WHERE vendeur_id = ? AND compte = ? AND mois <= ? ORDER BY mois DESC LIMIT 1`, [id, compte, `${mois}-01`]
-  );
-  const r = rows[0];
-  return r ? { depuis: String(r.depuis), objectif: Number(r.objectif), taux: Number(r.taux), aVoir: Boolean(r.a_voir) } : null;
-}
-
 export async function setObjectif(
   data: { id: number; compte: Compte; mois: string; objectif: number; taux: number }
 ): Promise<void> {
   await ensureVentesSchema();
-  const avant  = await getRegle(data, data.mois);
-  const change = avant?.objectif !== data.objectif || avant.taux !== data.taux;
-  // Told once per change, for the current month only; a message still unread stays so
-  const aVoir  = data.objectif > 0 && ((change && data.mois === moisActuel()) || Boolean(avant?.aVoir));
   await db.execute(
-    `INSERT INTO vendeur_objectifs (vendeur_id, compte, mois, objectif, taux, a_voir) VALUES (?,?,?,?,?,?)
-     ON DUPLICATE KEY UPDATE objectif = VALUES(objectif), taux = VALUES(taux), a_voir = VALUES(a_voir)`,
-    [data.id, data.compte, `${data.mois}-01`, data.objectif, data.taux, aVoir ? 1 : 0]
+    `INSERT INTO vendeur_objectifs (vendeur_id, compte, mois, objectif, taux) VALUES (?,?,?,?,?)
+     ON DUPLICATE KEY UPDATE objectif = VALUES(objectif), taux = VALUES(taux)`,
+    [data.id, data.compte, `${data.mois}-01`, data.objectif, data.taux]
   );
 }
 
-export async function getMessageObjectif(vendeur: Vendeur): Promise<MessageObjectif | null> {
-  await ensureVentesSchema();
-  const mois  = moisActuel();
-  const regle = await getRegle(vendeur, mois);
-  if (!regle?.aVoir) return null;
-  return { mois, depuis: regle.depuis, objectif: regle.objectif, taux: regle.taux };
-}
+export type MonObjectif = Pick<ObjectifVendeur, "objectif" | "montant"> & { mois: string };
 
-/** Only closes the message that was read: a goal changed in the meantime is still to be shown. */
-export async function marquerObjectifVu({ id, compte }: Vendeur, lu: Omit<MessageObjectif, "mois">): Promise<void> {
-  await ensureVentesSchema();
-  await db.execute(
-    `UPDATE vendeur_objectifs SET a_voir = 0
-     WHERE vendeur_id = ? AND compte = ? AND mois = ? AND objectif = ? AND taux = ?`,
-    [id, compte, `${lu.depuis}-01`, lu.objectif, lu.taux]
-  );
+/** Goal of one seller for the current month, null when none is set. */
+export async function getMonObjectif(vendeur: { id: number; compte: Compte }): Promise<MonObjectif | null> {
+  const mois = new Date().toISOString().slice(0, 7); // Togo is on UTC
+  const [v]  = await getObjectifs(mois, vendeur);
+  return v?.objectif ? { mois, objectif: v.objectif, montant: v.montant } : null;
 }

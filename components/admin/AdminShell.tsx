@@ -3,10 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { AdminMenuButton, AdminMenuContext } from "@/components/admin/AdminMenuContext";
-import AdminSidebar from "./AdminSidebar";
+import AdminSidebar, { getActiveModule } from "./AdminSidebar";
 import OrderNotifier from "./OrderNotifier";
 import MessageNotifier from "./MessageNotifier";
-import MessageObjectif from "./MessageObjectif";
+import NotificationObjectif from "./NotificationObjectif";
 import RemisesAValider from "./RemisesAValider";
 import VentesHorsLigne from "./VentesHorsLigne";
 import { AdminSSEProvider, useAdminSSE } from "./useAdminSSE";
@@ -99,8 +99,9 @@ export default function AdminShell(props: Props) {
   return (
     <AdminSSEProvider>
       <AdminShellContent {...props} />
-      {/* Out of the content, which is rebuilt between the home page and the others: closed, it stays closed */}
-      <MessageObjectif canOpen={canOpenPage(props, "/admin/objectifs")} />
+      {getActiveModule(pathname) === "boutique" && (
+        <NotificationObjectif compte={`${props.role === "staff" ? "staff" : "admin"}_${props.id}`} canOpen={canOpenPage(props, "/admin/objectifs")} />
+      )}
     </AdminSSEProvider>
   );
 }

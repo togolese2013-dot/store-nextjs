@@ -124,9 +124,7 @@ export const ADMIN_ROUTES: [Method, string, RouteRule][] = [
   ["patch",  "/ventes/remises/:id",                "admins"],
   ["get",    "/ventes/objectifs",                  ["boutique:objectifs"]], // own line only
   ["put",    "/ventes/objectifs",                  "admins"],
-  // A seller's own message, even without the right to the page
-  ["get",    "/ventes/objectifs/message",          "signed_in"],
-  ["post",   "/ventes/objectifs/message/vu",       "signed_in"],
+  ["get",    "/ventes/objectifs/moi",              "signed_in"], // own goal, even without the right to the page
   ["get",    "/ventes/livraisons",                 "own"],
   ["get",    "/ventes/devis",                      "own"],
   ["get",    "/ventes/devis/:id",                  "own"],

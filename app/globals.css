@@ -111,6 +111,10 @@ h1, h2, h3, h4, h5 {
   from { opacity: 0; transform: translateY(16px); }
   to   { opacity: 1; transform: translateY(0); }
 }
+@keyframes slide-down {
+  from { opacity: 0; transform: translateY(-120%); }
+  to   { opacity: 1; transform: none; }
+}
 @keyframes shimmer {
   0%   { background-position: -600px 0; }
   100% { background-position:  600px 0; }
@@ -121,6 +125,8 @@ h1, h2, h3, h4, h5 {
   100% { transform: scale(1.5); opacity: 0; }
 }
 
+.animate-slide-down { animation: slide-down .35s ease both; }
+@media (prefers-reduced-motion: reduce) { .animate-slide-down { animation: none; } }
 .animate-fade-up { animation: fade-up .45s ease both; }
 .animate-shimmer {
   background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);

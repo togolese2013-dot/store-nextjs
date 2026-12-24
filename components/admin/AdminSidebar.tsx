@@ -172,7 +172,7 @@ const ROUTE_TO_MODULE: [string, ModuleKey][] = [
   ["/admin/comptes-clients",       "crm"],
 ];
 
-function getActiveModule(pathname: string): ModuleKey | null {
+export function getActiveModule(pathname: string): ModuleKey | null {
   for (const [prefix, key] of ROUTE_TO_MODULE) {
     // Whole path segments only: "/admin/stock" must not match "/admin/stock-boutique"
     if (pathname === prefix || pathname.startsWith(`${prefix}/`)) return key;
