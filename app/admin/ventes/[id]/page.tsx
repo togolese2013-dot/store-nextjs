@@ -10,11 +10,13 @@ export default async function VenteDetailPage({ params, searchParams }: {
   params: Promise<{ id: string }>; searchParams: Promise<{ encaisser?: string }>;
 }) {
   const [{ id }, { encaisser }] = await Promise.all([params, searchParams]);
-  const canAddPaiement = await adminCan("boutique", "add_paiement");
+  const [canAddPaiement, canReturn, canCreate] = await Promise.all([
+    adminCan("boutique", "add_paiement"), adminCan("boutique", "retour_vente"), adminCan("boutique", "create_vente"),
+  ]);
   try {
     const facture = await apiGet<Facture>(`/api/admin/ventes/factures/${id}`);
     if (!facture) return notFound();
-    return <FactureDetailPage facture={facture} canAddPaiement={canAddPaiement} openPayment={encaisser === "1"} />;
+    return <FactureDetailPage facture={facture} canAddPaiement={canAddPaiement} canReturn={canReturn} canCreate={canCreate} openPayment={encaisser === "1"} />;
   } catch {
     return notFound();
   }

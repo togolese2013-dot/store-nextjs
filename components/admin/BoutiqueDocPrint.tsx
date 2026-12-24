@@ -37,6 +37,7 @@ const MODES: Record<string, string> = {
   tmoney:            "TMoney",
   virement_bancaire: "Virement bancaire",
   mix_by_yas:        "Mix by Yas",
+  mixte:             "Mixte",
 };
 
 function fmt(n: number) {

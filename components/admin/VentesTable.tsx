@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { Eye, Pencil, Printer, Trash2, Truck } from "lucide-react";
+import { Eye, MessageCircle, Pencil, Printer, Trash2, Truck, Undo2 } from "lucide-react";
 import type { Facture, FactureItem } from "@/lib/admin-db";
+import { lienRecu, recuOf } from "@/lib/recu";
 import { formatPrice } from "@/lib/utils";
 import RowMenu, { ICON_BUTTON } from "@/components/admin/RowMenu";
 
@@ -11,16 +12,19 @@ interface Props {
   canEdit:     boolean;
   canDelete:   boolean;
   canDeliver:  boolean;
+  canReturn:   boolean;
   onView:      (f: Facture) => void;
   onEdit:      (f: Facture) => void;
   onPrint:     (f: Facture) => void;
   onDelete:    (f: Facture) => void;
   onDelivered: (orderId: number) => void;
+  onReturn:    (f: Facture) => void;
 }
 
 export const MODES: Record<string, string> = {
   especes: "Espèces", mix_by_yas: "Mix by Yas", tmoney: "Mix by Yas", yas_direct: "Mix by Yas",
   moov_money: "Moov Money", moov_direct: "Moov Money", virement_bancaire: "Virement", virement: "Virement",
+  mixte: "Mixte", retour: "Retour d'articles",
 };
 
 export const GREEN = "bg-emerald-100 text-emerald-800", AMBER = "bg-amber-100 text-amber-800";
@@ -30,6 +34,7 @@ export const RED   = "bg-red-100 text-red-800",         GREY  = "bg-slate-200/70
 function describe(f: Facture) {
   const total     = f.source === "site_order" ? Math.max(0, (f.sous_total ?? f.total) - (f.coupon_remise ?? 0)) : f.total;
   const cancelled = f.statut === "annule";
+  const retour    = f.source === "retour";
   const paid      = f.statut === "paye" || f.statut_paiement === "paye_total" || f.statut_paiement === "paye";
   const deposit   = !paid && f.statut_paiement === "acompte" ? Number(f.montant_acompte ?? 0) : 0;
 
@@ -52,9 +57,9 @@ function describe(f: Facture) {
     article:   items[0]?.nom ?? "",
     autres:    items.length > 1 ? `+ ${items.length - 1} article${items.length > 2 ? "s" : ""}` : "",
     remise:    Number(f.remise) > 0 ? `Remise ${formatPrice(f.remise)}` : "",
-    statut:    cancelled ? { label: "Annulé", color: RED } : f.statut === "brouillon" ? { label: "Brouillon", color: GREY } : { label: "Validé", color: GREEN },
+    statut:    retour ? { label: "Retour", color: GREY } : cancelled ? { label: "Annulé", color: RED } : f.statut === "brouillon" ? { label: "Brouillon", color: GREY } : { label: "Validé", color: GREEN },
     origine:   f.source === "site_order" ? "Commande du site" : f.avec_livraison === 1 ? "Livraison" : "",
-    paiement:  paid ? { label: "Payé", color: GREEN }
+    paiement:  retour ? { label: f.mode_paiement ? "Remboursé" : "Sur sa dette", color: GREY } : paid ? { label: "Payé", color: GREEN }
       : deposit > 0 ? { label: `Acompte ${total > 0 ? Math.round((deposit / total) * 100) : 0} %`, color: AMBER }
       : { label: "Non payé", color: cancelled ? GREY : RED },
     mode:      paid ? MODES[f.mode_paiement ?? ""] ?? "" : "",
@@ -69,9 +74,13 @@ export function Tag({ label, color }: { label: string; color: string }) {
 
 const HEADERS = ["Date", "Référence", "Client", "Montant", "Statut", "Paiement", "Vendeur", "Actions"];
 
-export default function VentesTable({ ventes, canEdit, canDelete, canDeliver, onView, onEdit, onPrint, onDelete, onDelivered }: Props) {
-  const actionsOf = (f: Facture) => [
+export default function VentesTable({ ventes, canEdit, canDelete, canDeliver, canReturn, onView, onEdit, onPrint, onDelete, onDelivered, onReturn }: Props) {
+  // A return is final: it can only be opened
+  const actionsOf = (f: Facture) => f.source === "retour" ? [] : [
     { label: "Imprimer", icon: Printer, run: () => onPrint(f), show: true },
+    { label: "Envoyer le reçu", icon: MessageCircle, run: () => window.open(lienRecu(recuOf(f))!, "_blank", "noopener"),
+      show: f.source !== "site_order" && f.statut !== "annule" && lienRecu(recuOf(f)) !== null },
+    { label: "Retour ou échange", icon: Undo2, run: () => onReturn(f), show: canReturn && f.source !== "site_order" && f.statut !== "annule" && f.statut !== "brouillon" },
     { label: "Modifier", icon: Pencil, run: () => onEdit(f), show: canEdit && f.statut !== "annule" },
     { label: "Valider la livraison", icon: Truck, run: () => onDelivered(f.order_id!),
       show: canDeliver && f.source === "site_order" && !!f.order_id && f.order_status !== "delivered" && f.order_status !== "cancelled" },
@@ -83,7 +92,7 @@ export default function VentesTable({ ventes, canEdit, canDelete, canDeliver, on
       <button type="button" onClick={() => onView(f)} aria-label={`Voir le détail de ${f.reference}`} title="Voir le détail" className={ICON_BUTTON}>
         <Eye className="w-4 h-4" />
       </button>
-      <RowMenu name={f.reference} overline={describe(f).reference} title={f.client_nom} amount={formatPrice(describe(f).total)} actions={actionsOf(f)} />
+      {actionsOf(f).length > 0 && <RowMenu name={f.reference} overline={describe(f).reference} title={f.client_nom} amount={formatPrice(describe(f).total)} actions={actionsOf(f)} />}
     </div>
   );
 

@@ -1,292 +1,203 @@
 "use client";
 
-import { X, Printer } from "lucide-react";
+import { useEffect } from "react";
+import { Montserrat } from "next/font/google";
+import { createPortal } from "react-dom";
+import { Printer, X } from "lucide-react";
+import { montantEnLettres } from "@/lib/montant-en-lettres";
+import { formatPrice } from "@/lib/utils";
+
+const montserrat = Montserrat({ subsets: ["latin"], weight: ["400", "600", "700"], preload: false });
 
 export interface ProformaItem {
-  nom: string;
+  nom:        string;
   reference?: string;
-  qty: number;
-  prix: number;
-  total: number;
+  qty:        number;
+  prix:       number;
+  total:      number;
 }
 
 export interface ProformaDocPrintProps {
-  reference: string;
-  date: string;
-  client_nom: string;
-  client_tel?: string | null;
-  items: ProformaItem[];
-  sous_total: number;
-  remise?: number;
-  total: number;
+  reference:     string;
+  date:          string;
+  client_nom:    string;
+  client_tel?:   string | null;
+  items:         ProformaItem[];
+  sous_total:    number;
+  remise?:       number;
+  total:         number;
   valide_jusqu?: string | null;
-  note?: string | null;
-  onClose: () => void;
+  note?:         string | null;
+  onClose:       () => void;
 }
 
-const INDIGO  = "#1e3a8a";
-const INDIGO2 = "#1e40af";
-const AMBER   = "#d97706";
-const LIGHT   = "#eff6ff";
+const SHOP = {
+  adresse: "Kégué, derrière l'hôtel O'Balkan, Lomé, Togo",
+  tel:     "+228 90 22 64 91",
+  email:   "contact@togolese.fr",
+};
 
-function fmt(n: number) {
-  return new Intl.NumberFormat("fr-FR").format(Math.round(n));
-}
+// Only the document is printed: the page behind it is removed, not just hidden, so that a long
+// list flows over several pages. The margins belong to the page, so every sheet gets them.
+const PRINT_CSS = `
+  @media print {
+    @page { size: A4 portrait; margin: 12mm 13mm; }
+    html, body { height: auto !important; overflow: visible !important; background: white !important; }
+    body > *:not(#proforma-print) { display: none !important; }
+  }
+`;
+
+const BOX       = "rounded-[12px] border border-[#bccac3] overflow-hidden";
+const BOX_TITLE = "px-[17px] py-2 bg-[#f3f7f5] border-b border-[#bccac3] font-semibold";
+const MUTED     = "text-[#5b6963]";
+const CELL      = "py-3.5 align-top text-right whitespace-nowrap border-b border-[#dfe6e2]";
+const HEAD      = "py-3 font-semibold text-right whitespace-nowrap";
 
 function fmtDate(d: string) {
-  return new Date(d).toLocaleDateString("fr-FR", {
-    day: "2-digit", month: "long", year: "numeric",
-  });
+  return new Date(d).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
 }
 
-function triggerPrint() {
-  document.getElementById("proforma-print-style")?.remove();
-  const s = document.createElement("style");
-  s.id = "proforma-print-style";
-  s.textContent = `
-    @media print {
-      body * { visibility: hidden !important; }
-      #proforma-print-zone { visibility: visible !important; position: fixed !important; inset: 0 !important; background: white !important; z-index: 99999 !important; overflow: visible !important; }
-      #proforma-print-zone * { visibility: visible !important; }
-      .no-print { display: none !important; }
-      @page { size: A4 portrait; margin: 0; }
-    }
-  `;
-  document.head.appendChild(s);
-  window.print();
-  setTimeout(() => s.remove(), 2000);
-}
-
-function CircleLogo() {
+function Ligne({ label, children, strong }: { label: string; children: React.ReactNode; strong?: boolean }) {
   return (
-    <svg width="48" height="48" viewBox="0 0 48 48" fill="none">
-      <circle cx="24" cy="24" r="24" fill={INDIGO} />
-      <text x="24" y="31" textAnchor="middle" fontSize="22" fontWeight="900" fill="white" fontFamily="sans-serif">T</text>
-    </svg>
+    <div className="flex justify-between gap-4">
+      <span className={MUTED}>{label}</span>
+      <span className={strong ? "font-semibold" : ""}>{children}</span>
+    </div>
   );
 }
 
 export default function ProformaDocPrint({
-  reference, date, client_nom, client_tel,
-  items, sous_total, remise = 0, total,
-  valide_jusqu, note, onClose,
+  reference, date, client_nom, client_tel, items, sous_total, remise = 0, total, valide_jusqu, note, onClose,
 }: ProformaDocPrintProps) {
-  return (
-    <>
-      {/* ── Action bar ── */}
-      <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6" style={{ backdropFilter: "blur(6px)" }}>
-        <div className="no-print absolute top-5 right-5 flex items-center gap-2 z-10">
-          <button
-            onClick={triggerPrint}
-            className="flex items-center gap-2 px-5 py-2.5 text-white rounded-xl text-sm font-bold shadow-xl transition-colors"
-            style={{ background: INDIGO }}
-          >
-            <Printer className="w-4 h-4" />
-            Imprimer / PDF
-          </button>
-          <button onClick={onClose} className="p-2.5 bg-white hover:bg-slate-100 rounded-xl shadow-xl transition-colors">
-            <X className="w-4 h-4 text-slate-600" />
-          </button>
-        </div>
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
 
-        {/* ── Document ── */}
-        <div className="overflow-auto max-h-full" style={{ maxWidth: "210mm" }}>
-          <div
-            id="proforma-print-zone"
-            style={{
-              width: "210mm",
-              minHeight: "297mm",
-              background: "white",
-              fontFamily: "'Inter', 'Helvetica Neue', Arial, sans-serif",
-              boxShadow: "0 25px 60px rgba(0,0,0,.45)",
-              display: "flex",
-              flexDirection: "column",
-              boxSizing: "border-box",
-              overflow: "hidden",
-            }}
-          >
+  async function print() {
+    await document.fonts.ready;
+    // Browsers name the PDF after the title of the page
+    const title = document.title;
+    document.title = `Proforma ${reference}`;
+    window.addEventListener("afterprint", () => { document.title = title; }, { once: true });
+    window.print();
+  }
 
-            {/* ══ TOP ACCENT BAR ══ */}
-            <div style={{ height: 6, background: `linear-gradient(90deg, ${INDIGO} 0%, ${AMBER} 100%)` }} />
+  return createPortal(
+    <div id="proforma-print" role="dialog" aria-modal="true" aria-label={`Proforma ${reference}`}
+      className="fixed inset-0 z-50 overflow-auto bg-black/70 p-4 pt-20 print:static print:overflow-visible print:bg-white print:p-0">
+      <style>{PRINT_CSS}</style>
 
-            {/* ══ HEADER ══ */}
-            <div style={{ padding: "32px 44px 24px", display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-              {/* Left: logo + company name + address */}
-              <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-                <CircleLogo />
-                <div>
-                  <div style={{ fontSize: 16, fontWeight: 900, color: INDIGO, letterSpacing: "1px", textTransform: "uppercase" }}>
-                    Togolese Shop
-                  </div>
-                  <div style={{ fontSize: 11, color: "#64748b", marginTop: 3 }}>Lomé, Togo</div>
-                  <div style={{ fontSize: 11, color: "#64748b" }}>togolese.tg</div>
-                  <div style={{ fontSize: 11, color: "#64748b" }}>+228 90 52 79 12</div>
-                </div>
-              </div>
-              {/* Right: PROFORMA title */}
-              <div style={{ textAlign: "right" }}>
-                <div style={{ fontSize: 48, fontWeight: 900, color: INDIGO, letterSpacing: "-2px", lineHeight: 1, textTransform: "uppercase" }}>
-                  Proforma
-                </div>
-                <div style={{ fontSize: 12, color: "#94a3b8", fontWeight: 600, letterSpacing: "3px", textTransform: "uppercase", marginTop: 4 }}>
-                  Devis · Offre commerciale
-                </div>
-              </div>
-            </div>
-
-            {/* ══ 3-COLUMN INFO BAND ══ */}
-            <div style={{
-              margin: "0 44px",
-              display: "grid",
-              gridTemplateColumns: "1fr 1fr 1fr",
-              border: `1px solid ${INDIGO}`,
-              borderRadius: 8,
-              overflow: "hidden",
-            }}>
-              {/* Col 1: CLIENT */}
-              <div style={{ padding: "16px 18px", borderRight: `1px solid ${INDIGO}` }}>
-                <div style={{ fontSize: 9, fontWeight: 800, color: AMBER, letterSpacing: "2px", textTransform: "uppercase", marginBottom: 10 }}>
-                  Client
-                </div>
-                <div style={{ fontSize: 13, fontWeight: 800, color: INDIGO }}>{client_nom}</div>
-                {client_tel && (
-                  <div style={{ fontSize: 11, color: "#475569", marginTop: 4 }}>{client_tel}</div>
-                )}
-              </div>
-
-              {/* Col 2: ÉMETTEUR */}
-              <div style={{ padding: "16px 18px", borderRight: `1px solid ${INDIGO}`, background: LIGHT }}>
-                <div style={{ fontSize: 9, fontWeight: 800, color: AMBER, letterSpacing: "2px", textTransform: "uppercase", marginBottom: 10 }}>
-                  Émetteur
-                </div>
-                <div style={{ fontSize: 13, fontWeight: 800, color: INDIGO }}>Togolese Shop</div>
-                <div style={{ fontSize: 11, color: "#475569", marginTop: 4 }}>togolese.tg</div>
-                <div style={{ fontSize: 11, color: "#475569" }}>+228 90 52 79 12</div>
-                <div style={{ fontSize: 11, color: "#475569" }}>Lomé, Togo</div>
-              </div>
-
-              {/* Col 3: INFOS DOC */}
-              <div style={{ padding: "16px 18px" }}>
-                <div style={{ fontSize: 9, fontWeight: 800, color: AMBER, letterSpacing: "2px", textTransform: "uppercase", marginBottom: 10 }}>
-                  Infos document
-                </div>
-                <div style={{ fontSize: 11, color: "#64748b" }}>N° <span style={{ fontWeight: 800, color: INDIGO }}>{reference}</span></div>
-                <div style={{ fontSize: 11, color: "#64748b", marginTop: 4 }}>Émis le <span style={{ fontWeight: 700, color: "#1e293b" }}>{fmtDate(date)}</span></div>
-                {valide_jusqu && (
-                  <div style={{ fontSize: 11, color: "#64748b", marginTop: 4 }}>
-                    Valable jusqu'au{" "}
-                    <span style={{ fontWeight: 700, color: AMBER }}>{fmtDate(valide_jusqu)}</span>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* ══ ITEMS TABLE ══ */}
-            <div style={{ margin: "24px 44px 0" }}>
-              <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                <thead>
-                  <tr style={{ background: INDIGO }}>
-                    <th style={{ padding: "11px 14px", textAlign: "left",   fontSize: 10, fontWeight: 800, color: "white", textTransform: "uppercase", letterSpacing: "1.2px" }}>Description</th>
-                    <th style={{ padding: "11px 14px", textAlign: "right",  fontSize: 10, fontWeight: 800, color: "white", textTransform: "uppercase", letterSpacing: "1.2px", width: 110 }}>Prix unit.</th>
-                    <th style={{ padding: "11px 14px", textAlign: "center", fontSize: 10, fontWeight: 800, color: "white", textTransform: "uppercase", letterSpacing: "1.2px", width: 60 }}>Qté</th>
-                    <th style={{ padding: "11px 14px", textAlign: "right",  fontSize: 10, fontWeight: 800, color: "white", textTransform: "uppercase", letterSpacing: "1.2px", width: 110 }}>Montant</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((item, i) => (
-                    <tr key={i} style={{ background: i % 2 === 0 ? "white" : LIGHT, borderBottom: "1px solid #dbeafe" }}>
-                      <td style={{ padding: "10px 14px" }}>
-                        <div style={{ fontSize: 12, fontWeight: 600, color: "#1e293b" }}>{item.nom}</div>
-                        {item.reference && (
-                          <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 1, fontFamily: "monospace" }}>{item.reference}</div>
-                        )}
-                      </td>
-                      <td style={{ padding: "10px 14px", textAlign: "right",  fontSize: 12, color: "#475569" }}>{fmt(item.prix)} F</td>
-                      <td style={{ padding: "10px 14px", textAlign: "center", fontSize: 12, color: "#475569", fontWeight: 700 }}>{item.qty}</td>
-                      <td style={{ padding: "10px 14px", textAlign: "right",  fontSize: 12, fontWeight: 800, color: INDIGO }}>{fmt(item.total)} F</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {/* ══ TOTALS ══ */}
-            <div style={{ display: "flex", justifyContent: "flex-end", margin: "16px 44px 0" }}>
-              <div style={{ minWidth: 260 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", padding: "5px 14px", fontSize: 12, color: "#64748b" }}>
-                  <span>Sous-total</span>
-                  <span>{fmt(sous_total)} FCFA</span>
-                </div>
-                {remise > 0 && (
-                  <div style={{ display: "flex", justifyContent: "space-between", padding: "5px 14px", fontSize: 12, color: AMBER, fontWeight: 600 }}>
-                    <span>Remise</span>
-                    <span>− {fmt(remise)} FCFA</span>
-                  </div>
-                )}
-                <div style={{ height: 1, background: "#dbeafe", margin: "4px 0" }} />
-                {/* Total box */}
-                <div style={{
-                  display: "flex", justifyContent: "space-between", alignItems: "center",
-                  padding: "12px 14px",
-                  background: INDIGO,
-                  borderRadius: 6,
-                  marginTop: 4,
-                }}>
-                  <span style={{ fontSize: 12, fontWeight: 800, color: "white", textTransform: "uppercase", letterSpacing: "1px" }}>Total</span>
-                  <span style={{ fontSize: 16, fontWeight: 900, color: "white" }}>{fmt(total)} FCFA</span>
-                </div>
-              </div>
-            </div>
-
-            {/* ══ SPACER ══ */}
-            <div style={{ flex: 1 }} />
-
-            {/* ══ CONDITIONS / NOTE FOOTER ══ */}
-            <div style={{ margin: "24px 44px 0" }}>
-              {/* Signature line */}
-              <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 20 }}>
-                <div style={{ width: 180, textAlign: "center" }}>
-                  <div style={{ borderTop: `2px solid ${INDIGO}`, paddingTop: 6 }}>
-                    <div style={{ fontSize: 10, fontWeight: 700, color: INDIGO, textTransform: "uppercase", letterSpacing: "1px" }}>Signature & Cachet</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* ══ BOTTOM BAND ══ */}
-            <div style={{ background: INDIGO, padding: "16px 44px", marginTop: 8 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-                <div>
-                  <div style={{ fontSize: 9, fontWeight: 800, color: AMBER, letterSpacing: "2px", textTransform: "uppercase", marginBottom: 6 }}>
-                    Conditions & Validité
-                  </div>
-                  <div style={{ fontSize: 10, color: "#bfdbfe", lineHeight: 1.6 }}>
-                    {valide_jusqu
-                      ? `Ce devis est valable jusqu'au ${fmtDate(valide_jusqu)}. Passé ce délai, les prix sont susceptibles de changer.`
-                      : "Ce devis est soumis à conditions. Contactez-nous pour toute question."
-                    }
-                    {note && (
-                      <span style={{ display: "block", marginTop: 4, color: "white", fontWeight: 600 }}>{note}</span>
-                    )}
-                  </div>
-                </div>
-                <div style={{ textAlign: "right", marginLeft: 24 }}>
-                  <div style={{ fontSize: 9, fontWeight: 800, color: AMBER, letterSpacing: "2px", textTransform: "uppercase", marginBottom: 6 }}>Contact</div>
-                  <div style={{ fontSize: 10, color: "#bfdbfe", lineHeight: 1.8 }}>
-                    <div>+228 90 52 79 12</div>
-                    <div>togolese.tg</div>
-                    <div>Lomé, Togo</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* ══ BOTTOM ACCENT BAR ══ */}
-            <div style={{ height: 4, background: `linear-gradient(90deg, ${AMBER} 0%, ${INDIGO} 100%)` }} />
-
-          </div>
-        </div>
+      <div className="fixed top-4 right-4 z-10 flex items-center gap-2 print:hidden">
+        <button type="button" autoFocus onClick={print}
+          className="h-11 px-5 inline-flex items-center gap-2 rounded-[10px] bg-emerald-800 hover:bg-emerald-900 text-white text-sm font-semibold shadow-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+          <Printer className="w-4 h-4" /> Imprimer ou PDF
+        </button>
+        <button type="button" aria-label="Fermer" onClick={onClose}
+          className="w-11 h-11 inline-flex items-center justify-center rounded-[10px] bg-white hover:bg-slate-100 text-slate-700 shadow-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600">
+          <X className="w-4 h-4" />
+        </button>
       </div>
-    </>
+
+      {/* ── A4 sheet, scaled down to fit a phone ── */}
+      <article className={`${montserrat.className} mx-auto w-[210mm] min-h-[297mm] px-[13mm] py-[12mm] flex flex-col bg-white text-[#16211c] text-[13.5px] leading-[1.55] tabular-nums [print-color-adjust:exact] [-webkit-print-color-adjust:exact] max-sm:[zoom:0.43] max-lg:[zoom:0.85] print:[zoom:1] print:w-auto print:min-h-[272mm] print:p-0`}>
+        <header>
+          <div className="flex items-center justify-between gap-6">
+            <div className="flex items-center gap-4">
+              <div className="w-[60px] h-[60px] shrink-0 inline-flex items-center justify-center rounded-[14px] bg-[#065f46] text-white text-[29px] font-bold">T</div>
+              <div>
+                <p className="text-[29px] font-bold leading-[1.15] tracking-[-0.8px]">Togolese.</p>
+                <p className={MUTED}>togolese.tg · Vente et distribution</p>
+              </div>
+            </div>
+            <div className="text-right leading-[1.75]">
+              <p>{SHOP.adresse}</p>
+              <p><span className="font-semibold text-[#065f46]">Tél :</span> {SHOP.tel}</p>
+              <p><span className="font-semibold text-[#065f46]">Email :</span> {SHOP.email}</p>
+            </div>
+          </div>
+          <div className="mt-6 mb-8 h-1 rounded-full bg-[linear-gradient(90deg,#065f46,#10b981_60%,#d1fae5)]" />
+
+          <div className="mb-6 flex items-center justify-between gap-6">
+            <h1 className="text-[37px] font-semibold leading-[1.1] tracking-[-1.2px]">Proforma</h1>
+            <p className="px-4 py-1.5 rounded-[10px] border border-[#6fb79b] bg-[#ecfdf5] text-[#065f46] text-[15.5px] font-semibold tracking-[0.4px]">{reference}</p>
+          </div>
+
+          <div className="mb-7 grid grid-cols-2 gap-4">
+            <section className={BOX}>
+              <h2 className={BOX_TITLE}>Client</h2>
+              <div className="px-[17px] py-3.5">
+                <p className="text-[19px] font-semibold leading-snug text-[#065f46] break-words">{client_nom}</p>
+                {client_tel && <p className="mt-1">{client_tel}</p>}
+              </div>
+            </section>
+            <section className={BOX}>
+              <h2 className={BOX_TITLE}>Offre</h2>
+              <div className="px-[17px] py-3.5 space-y-2">
+                <Ligne label="Émise le" strong>{fmtDate(date)}</Ligne>
+                {valide_jusqu && <Ligne label="Valable jusqu'au" strong><span className="text-[#065f46]">{fmtDate(valide_jusqu)}</span></Ligne>}
+              </div>
+            </section>
+          </div>
+        </header>
+
+        <table className="w-full border-separate border-spacing-0">
+          <thead>
+            <tr className="bg-[#065f46] [clip-path:inset(0_round_10px)] text-white">
+              <th scope="col" className={`${HEAD} w-[62px] !text-center`}>Qté</th>
+              <th scope="col" className={`${HEAD} !text-left`}>Produit</th>
+              <th scope="col" className={`${HEAD} pl-4`}>Prix unitaire</th>
+              <th scope="col" className={`${HEAD} pl-6 pr-[17px]`}>Montant</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((item, i) => (
+              <tr key={i} className="break-inside-avoid">
+                <td className={`${CELL} !text-center font-semibold`}>{item.qty}</td>
+                <td className={`${CELL} !text-left !whitespace-normal`}>
+                  <p className="text-[15px] font-semibold leading-snug [overflow-wrap:anywhere]">{item.nom}</p>
+                  {item.reference && <p className={MUTED}>{item.reference}</p>}
+                </td>
+                <td className={`${CELL} pl-4`}>{formatPrice(item.prix)}</td>
+                <td className={`${CELL} pl-6 pr-[17px] font-semibold`}>{formatPrice(item.total)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        {/* ── Kept together, so the total is never cut or left without its signature ── */}
+        <div className="flex-1 flex flex-col break-inside-avoid">
+          <div className="mt-6 grid grid-cols-[minmax(0,1fr)_330px] gap-8 items-end">
+            <div>
+              <p className={MUTED}>Arrêté le présent proforma à la somme de</p>
+              <p className="text-[15.5px] font-semibold leading-snug">{montantEnLettres(total)}</p>
+            </div>
+            <div className="rounded-[12px] border border-[#065f46] overflow-hidden">
+              {remise > 0 && (
+                <div className="px-[17px] py-3 space-y-1.5">
+                  <Ligne label="Sous-total">{formatPrice(sous_total)}</Ligne>
+                  <Ligne label="Remise">− {formatPrice(remise)}</Ligne>
+                </div>
+              )}
+              <div className="px-[17px] py-3.5 flex items-baseline justify-between gap-4 bg-[#065f46] text-white font-semibold">
+                <span className="text-[15.5px]">Total</span>
+                <span className="text-[23px] leading-tight tracking-[-0.3px] whitespace-nowrap">{formatPrice(total)}</span>
+              </div>
+            </div>
+          </div>
+          {note && <p className="mt-6 whitespace-pre-line [overflow-wrap:anywhere]"><span className="font-semibold">Note :</span> {note}</p>}
+
+          <div className="mt-auto pt-8">
+            <p className="ml-auto w-[330px] h-[140px] text-center text-[15px] font-semibold">Signature et cachet</p>
+          </div>
+          <footer className="mt-6 pt-3.5 border-t-2 border-[#16211c] text-center">
+            <p className="text-[15px] font-semibold">Merci pour votre confiance !</p>
+            <p className={`text-[13px] ${MUTED}`}>Ce proforma n&apos;est pas une facture et n&apos;est pas une preuve de paiement.</p>
+          </footer>
+        </div>
+      </article>
+    </div>,
+    document.body
   );
 }

@@ -1,7 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, ArrowDownLeft, Check, ChevronLeft, ChevronRight, Loader2, Package, Search, X } from "lucide-react";
+import { AlertTriangle, ArrowDownLeft, QrCode, Check, ChevronLeft, ChevronRight, Loader2, Package, Search, X } from "lucide-react";
 import type { BoutiqueJour, BoutiqueMouvement, BoutiqueStats, BoutiqueStockItem } from "@/lib/admin-db";
 import PageHeader from "@/components/admin/PageHeader";
 import StockBoutiqueStats from "@/components/admin/StockBoutiqueStats";
@@ -206,6 +207,7 @@ export default function StockBoutiqueManager({
         onSearchChange={q => show({ q }, 250)}
         onSearch={e => { e.preventDefault(); show({}); }}
         searchPlaceholder="Nom ou référence"
+        extra={<Link href="/admin/stock-boutique/etiquettes" className="h-10 px-4 inline-flex items-center gap-2 bg-slate-200/70 text-slate-700 text-sm font-semibold hover:bg-slate-200 transition-colors"><QrCode className="w-4 h-4" /> Étiquettes</Link>}
         ctaLabel="Retrait"
         ctaIcon={ArrowDownLeft}
         onCtaClick={canAjustement ? () => openRetrait() : undefined}

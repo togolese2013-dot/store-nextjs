@@ -49,11 +49,12 @@ const PAGE_RULES: Record<string, PageRule> = {
   // These four pages show their own message
   "ventes":                { title: "Ventes",                rule: "signed_in" },
   "ventes/nouvelle":       { title: "Créer une vente",       rule: ["boutique:create_vente"] },
+  "objectifs":             { title: "Objectifs",             rule: ["boutique:objectifs"] },
   "finance":               { title: "Finance",               rule: "signed_in" },
   "creances":              { title: "Créances",              rule: "signed_in" },
   "whatsapp-campagne":     { title: "Campagnes WhatsApp",    rule: "signed_in" },
   "proforma":              { title: "Proforma",              rule: ["boutique:proforma"] },
-  "stock-boutique":        { title: "Stock boutique",        rule: ["boutique:stock-boutique"] },
+  "stock-boutique":        { title: "Stock boutique",        rule: ["boutique:stock-boutique"] }, // and its labels
   "livraisons":            { title: "Livraisons",            rule: ["boutique:livraisons", "boutique:livreurs"] },
   "boutique-clients":      { title: "Clients boutique",      rule: ["boutique:boutique-clients"] },
   "boutique-segmentation": { title: "Segmentation",          rule: ["boutique:boutique-segmentation"] },

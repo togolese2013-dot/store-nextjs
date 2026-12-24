@@ -288,7 +288,7 @@ export async function getHistorique(factureId: number): Promise<HistoriqueEntry[
      FROM facture_relances WHERE facture_id = ?`, [factureId]
   );
   const [payments] = await db.execute<mysql.RowDataPacket[]>(
-    `SELECT fp.montant, fp.mode_paiement, fp.created_at, COALESCE(au.nom, util.nom) AS auteur
+    `SELECT fp.montant, fp.mode_paiement, fp.created_at, COALESCE(fp.admin_nom, au.nom, util.nom) AS auteur
      FROM facture_paiements fp
      LEFT JOIN admin_users au ON au.id = fp.admin_id
      LEFT JOIN utilisateurs util ON util.id = fp.admin_id
@@ -379,8 +379,8 @@ export async function encaisser(id: number, data: { montant: number; mode: strin
 
     await keepOlderDeposit(conn, f);
     await conn.execute(
-      "INSERT INTO facture_paiements (facture_id, montant, mode_paiement, admin_id) VALUES (?,?,?,?)",
-      [id, data.montant, data.mode, actor.id]
+      "INSERT INTO facture_paiements (facture_id, montant, mode_paiement, admin_id, admin_nom) VALUES (?,?,?,?,?)",
+      [id, data.montant, data.mode, actor.id, actor.nom]
     );
     const apres = avant - data.montant;
     if (apres <= 0) {

@@ -6,11 +6,15 @@ import { AdminMenuButton, AdminMenuContext } from "@/components/admin/AdminMenuC
 import AdminSidebar from "./AdminSidebar";
 import OrderNotifier from "./OrderNotifier";
 import MessageNotifier from "./MessageNotifier";
+import RemisesAValider from "./RemisesAValider";
+import VentesHorsLigne from "./VentesHorsLigne";
 import { AdminSSEProvider, useAdminSSE } from "./useAdminSSE";
 
+import { isAllowed } from "@/lib/admin-access";
 import type { AdminPermissions } from "@/lib/admin-permissions";
 
 interface Props {
+  id:          number;
   nom:         string;
   role:        string;
   poste:       string | null;
@@ -19,7 +23,7 @@ interface Props {
 }
 
 /* ── Inner shell — consumes SSE context ─────────────────────────────────── */
-function AdminShellContent({ nom, role, poste, permissions, children }: Props) {
+function AdminShellContent({ id, nom, role, poste, permissions, children }: Props) {
   const pathname    = usePathname();
   const router      = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -34,7 +38,7 @@ function AdminShellContent({ nom, role, poste, permissions, children }: Props) {
 
   useEffect(() => {
     return subscribe((event) => {
-      if (event.type === "connected" || event.type === "reconnect" || event.type === "message") return;
+      if (event.type === "connected" || event.type === "reconnect" || event.type === "message" || event.type === "remise") return;
       if (debounceRef.current) clearTimeout(debounceRef.current);
       debounceRef.current = setTimeout(() => {
         // Skip if user is actively typing in an input or textarea
@@ -52,7 +56,9 @@ function AdminShellContent({ nom, role, poste, permissions, children }: Props) {
     !STORE_EXCEPTIONS.some(s => pathname.startsWith(s))
   );
 
-  if (isAdminZone) return <>{children}</>;
+  const remises = isAllowed({ role, permissions }, "admins") && <RemisesAValider />;
+
+  if (isAdminZone) return <>{children}{remises}</>;
 
   return (
     <div className="min-h-screen bg-slate-50 overflow-x-hidden">
@@ -71,12 +77,14 @@ function AdminShellContent({ nom, role, poste, permissions, children }: Props) {
             <div className="lg:hidden mb-4 group-has-[[data-page-header]]/page:hidden">
               <AdminMenuButton />
             </div>
+            <VentesHorsLigne vendeur={`${role === "staff" ? "staff" : "admin"}_${id}`} canSell={isAllowed({ role, permissions }, ["boutique:create_vente"])} />
             {children}
           </AdminMenuContext.Provider>
         </main>
       </div>
       <OrderNotifier />
       <MessageNotifier />
+      {remises}
     </div>
   );
 }

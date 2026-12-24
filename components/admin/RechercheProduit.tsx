@@ -1,0 +1,112 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Loader2, Search } from "lucide-react";
+import type { BoutiqueStockItem } from "@/lib/admin-db";
+import { formatPrice } from "@/lib/utils";
+import { articleKey, trouverProduit } from "@/lib/vente-brouillon";
+import { AMBER, Tag } from "@/components/admin/VentesTable";
+import { INPUT } from "@/components/admin/ui";
+
+export type StockState = "loading" | "ready" | "failed";
+
+/** Products that can be sold now. */
+export function useStockBoutique() {
+  const [stock, setStock] = useState<BoutiqueStockItem[]>([]);
+  const [state, setState] = useState<StockState>("loading");
+
+  /** Resolves to the products, or null when they could not be loaded */
+  const load = useCallback(async (): Promise<BoutiqueStockItem[] | null> => {
+    setState("loading");
+    try {
+      const res = await fetch("/api/admin/stock-boutique?limit=500&filter=disponible");
+      if (!res.ok) throw new Error();
+      const items: BoutiqueStockItem[] = (await res.json()).items ?? [];
+      setStock(items);
+      setState("ready");
+      return items;
+    } catch {
+      setState("failed");
+      return null;
+    }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  return { stock, setStock, state, load };
+}
+
+const normalize = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+/** Search field with the list of the products in stock. */
+export default function RechercheProduit({ stock, state, onRetry, onChoose }: {
+  stock: BoutiqueStockItem[]; state: StockState; onRetry: () => void; onChoose: (p: BoutiqueStockItem) => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [open,   setOpen]   = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const closeOutside = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, []);
+
+  const query    = normalize(search.trim());
+  const products = query ? stock.filter(p => normalize(p.nom).includes(query) || normalize(p.reference).includes(query)) : stock;
+
+  function choose(p: BoutiqueStockItem) {
+    onChoose(p);
+    setSearch(""); setOpen(false);
+  }
+
+  function onKeyDown(e: React.KeyboardEvent) {
+    if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(false); }
+    if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement)) return;
+    e.preventDefault();
+    // Barcode readers plugged into a computer type the code, then press Enter
+    const exact = trouverProduit(stock, search) ?? (query && products.length === 1 ? products[0] : null);
+    if (exact) choose(exact);
+  }
+
+  return (
+    <>
+      <div ref={box} className="relative" onKeyDown={onKeyDown}>
+        <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
+        <input type="text" aria-label="Ajouter un produit" autoComplete="off"
+          placeholder={state === "loading" ? "Chargement du stock…" : "Ajouter un produit"}
+          value={search} disabled={state !== "ready"}
+          onChange={e => { setSearch(e.target.value); setOpen(true); }}
+          onFocus={() => setOpen(true)} onClick={() => setOpen(true)}
+          className={`${INPUT} pl-10`} />
+        {state === "loading" && <Loader2 className="absolute right-3.5 top-3.5 w-4 h-4 animate-spin text-slate-500" />}
+        {open && state === "ready" && (
+          <div className="absolute left-0 right-0 top-full mt-1 z-10 max-h-72 overflow-y-auto p-1.5 bg-white rounded-[12px] shadow-xl ring-1 ring-slate-200">
+            {products.length === 0 && <p className="px-3 py-3 text-sm text-slate-600">Aucun produit en stock ne correspond.</p>}
+            {products.map(p => (
+              <button key={articleKey(p)} type="button" disabled={p.quantite <= 0} onClick={() => choose(p)}
+                className="w-full px-3 py-2.5 flex items-start justify-between gap-3 rounded-[10px] text-left text-sm hover:bg-slate-100 focus:outline-none focus-visible:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+                <span className="min-w-0">
+                  <span className="block font-semibold text-slate-900 break-words leading-snug">{p.nom}</span>
+                  <span className="block mt-0.5 text-[13px] text-slate-600 break-words">{[p.variant_nom, p.reference].filter(Boolean).join(" · ")}</span>
+                  {p.entrepot_nom && <Tag label={`Ext. ${p.entrepot_nom}`} color={AMBER} />}
+                </span>
+                <span className="shrink-0 text-right">
+                  <span className="block font-semibold text-slate-900 tabular-nums">{formatPrice(p.prix_unitaire)}</span>
+                  <span className={`block mt-0.5 text-[13px] ${p.quantite <= 0 ? "text-red-700" : p.quantite <= 3 ? "text-amber-800" : "text-slate-600"}`}>
+                    {p.quantite <= 0 ? "Épuisé" : p.externe ? "Disponible" : `${p.quantite} en stock`}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {state === "failed" && (
+        <p role="alert" className="mt-3 flex items-center justify-between gap-3 px-3 py-2 bg-red-100 rounded-[10px] text-red-800 text-sm">
+          Le stock n&apos;a pas pu être chargé.
+          <button type="button" onClick={onRetry} className="py-1 font-semibold underline">Réessayer</button>
+        </p>
+      )}
+    </>
+  );
+}

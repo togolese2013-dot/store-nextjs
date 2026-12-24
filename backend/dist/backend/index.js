@@ -14,9 +14,9 @@ var __export = (target, all) => {
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
-    for (let key of __getOwnPropNames(from))
-      if (!__hasOwnProp.call(to, key) && key !== except)
-        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    for (let key2 of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key2) && key2 !== except)
+        __defProp(to, key2, { get: () => from[key2], enumerable: !(desc = __getOwnPropDesc(from, key2)) || desc.enumerable });
   }
   return to;
 };
@@ -705,7 +705,6 @@ __export(admin_db_exports, {
   createStockSortie: () => createStockSortie,
   createTombolaSession: () => createTombolaSession,
   createUtilisateur: () => createUtilisateur,
-  createVenteWithStock: () => createVenteWithStock,
   deleteAchat: () => deleteAchat,
   deleteAdminUser: () => deleteAdminUser,
   deleteBoutiqueClient: () => deleteBoutiqueClient,
@@ -739,6 +738,7 @@ __export(admin_db_exports, {
   financeEntrieCols: () => financeEntrieCols,
   findBoutiqueClientIdByPhone: () => findBoutiqueClientIdByPhone,
   fixPendingMmOrders: () => fixPendingMmOrders,
+  generateVenteRef: () => generateVenteRef,
   getAchatById: () => getAchatById,
   getAchatStats: () => getAchatStats,
   getAdminByEmail: () => getAdminByEmail,
@@ -756,6 +756,7 @@ __export(admin_db_exports, {
   getClientStats: () => getClientStats,
   getDashboardStats: () => getDashboardStats,
   getDeliveryZones: () => getDeliveryZones,
+  getDevis: () => getDevis,
   getFactureById: () => getFactureById,
   getFacturePaiements: () => getFacturePaiements,
   getFinanceStats: () => getFinanceStats,
@@ -836,6 +837,7 @@ __export(admin_db_exports, {
   setUtilisateurPermissions: () => setUtilisateurPermissions,
   spinTombola: () => spinTombola,
   subscribeNewsletter: () => subscribeNewsletter,
+  syncBoutiqueClient: () => syncBoutiqueClient,
   updateAchat: () => updateAchat,
   updateAchatStatut: () => updateAchatStatut,
   updateAdminLastLogin: () => updateAdminLastLogin,
@@ -862,9 +864,9 @@ __export(admin_db_exports, {
   upsertDeliveryZone: () => upsertDeliveryZone,
   upsertEntrepot: () => upsertEntrepot
 });
-function runOnce(key, fn) {
-  if (!_ensurePromises.has(key)) _ensurePromises.set(key, fn());
-  return _ensurePromises.get(key);
+function runOnce(key2, fn) {
+  if (!_ensurePromises.has(key2)) _ensurePromises.set(key2, fn());
+  return _ensurePromises.get(key2);
 }
 async function getProduitsWithStock() {
   let hasVariantsTable = false;
@@ -1697,21 +1699,21 @@ async function getSettings() {
 }
 async function getClientSettings() {
   const all = await loadSettings();
-  return Object.fromEntries(Object.entries(all).filter(([key]) => !SECRET_SETTINGS.includes(key)));
+  return Object.fromEntries(Object.entries(all).filter(([key2]) => !SECRET_SETTINGS.includes(key2)));
 }
-async function getSetting(key) {
+async function getSetting(key2) {
   const all = await loadSettings();
-  if (key in all) return all[key] ?? "";
+  if (key2 in all) return all[key2] ?? "";
   const [rows] = await db.execute(
     "SELECT `value` FROM settings WHERE `key` = ?",
-    [key]
+    [key2]
   );
   return rows[0]?.value ?? "";
 }
-async function setSetting(key, value) {
+async function setSetting(key2, value) {
   await db.execute(
     "INSERT INTO settings (`key`, `value`) VALUES (?,?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)",
-    [key, value]
+    [key2, value]
   );
   invalidateSettingsCache();
 }
@@ -2829,30 +2831,30 @@ async function listVendeurs() {
   return rows.map((r) => ({ id: r.id === null ? "site" : Number(r.id), nom: String(r.nom) }));
 }
 async function ensureFacturePaiementsTable() {
-  return runOnce("facture_paiements", () => db.execute(`
+  return runOnce("facture_paiements", async () => {
+    await db.execute(`
     CREATE TABLE IF NOT EXISTS facture_paiements (
       id            INT AUTO_INCREMENT PRIMARY KEY,
       facture_id    INT NOT NULL,
       montant       DECIMAL(12,2) NOT NULL,
       mode_paiement VARCHAR(50) NULL,
       admin_id      INT NULL,
+      admin_nom     VARCHAR(150) NULL,
       created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       INDEX idx_fp_facture (facture_id)
     )
-  `).then(() => {
-  }));
-}
-async function createFacturePaiement(data) {
-  await ensureFacturePaiementsTable();
-  await db.execute(
-    `INSERT INTO facture_paiements (facture_id, montant, mode_paiement, admin_id) VALUES (?,?,?,?)`,
-    [data.facture_id, data.montant, data.mode_paiement ?? null, data.admin_id ?? null]
-  );
+  `);
+    try {
+      await db.execute("ALTER TABLE facture_paiements ADD COLUMN admin_nom VARCHAR(150) NULL");
+    } catch (err) {
+      if (err.code !== "ER_DUP_FIELDNAME") throw err;
+    }
+  });
 }
 async function getFacturePaiements(facture_id) {
   await ensureFacturePaiementsTable();
   const [rows] = await db.execute(
-    `SELECT fp.*, COALESCE(au.nom, util.nom) AS vendeur
+    `SELECT fp.*, COALESCE(fp.admin_nom, au.nom, util.nom) AS vendeur
      FROM facture_paiements fp
      LEFT JOIN admin_users au ON au.id = fp.admin_id
      LEFT JOIN utilisateurs util ON util.id = fp.admin_id
@@ -2864,7 +2866,7 @@ async function getFacturePaiements(facture_id) {
 async function getFactureById(id) {
   const [rows] = await db.execute(
     `SELECT f.*, COALESCE(o.coupon_remise, 0) AS coupon_remise,
-            CASE WHEN f.source = 'site_order' AND f.admin_id IS NULL THEN 'Site web' ELSE COALESCE(au.nom, util.nom) END AS vendeur
+            ${VENDEUR_SQL} AS vendeur
      FROM factures f
      LEFT JOIN orders o ON o.id = f.order_id
      LEFT JOIN admin_users au ON au.id = f.admin_id
@@ -2875,6 +2877,13 @@ async function getFactureById(id) {
   if (!rows[0]) return null;
   const facture = rows[0];
   facture.paiements = await getFacturePaiements(id);
+  const [liens] = await db.execute(
+    "SELECT id, reference, total, created_at, retour_de FROM factures WHERE retour_de = ? OR id = ? ORDER BY id",
+    [id, facture.retour_de ?? 0]
+  );
+  facture.retours = liens.filter((l) => l.retour_de === id).map((l) => ({ id: l.id, reference: l.reference, total: Number(l.total), created_at: l.created_at }));
+  const origine = liens.find((l) => l.id === facture.retour_de);
+  facture.origine = origine ? { id: origine.id, reference: origine.reference } : null;
   try {
     const items = typeof facture.items === "string" ? JSON.parse(facture.items) : facture.items ?? [];
     const produitIds = items.map((i) => Number(i.produit_id)).filter(Boolean);
@@ -2898,7 +2907,7 @@ async function getFactureById(id) {
   return facture;
 }
 async function getBoutiqueClientFactures(client) {
-  const key = phoneKey(client.telephone);
+  const key2 = phoneKey(client.telephone);
   const [rows] = await db.query(
     `SELECT f.*, CASE WHEN f.source = 'site_order' AND f.admin_id IS NULL THEN 'Site web' ELSE COALESCE(au.nom, util.nom) END AS vendeur
      FROM factures f
@@ -2907,7 +2916,7 @@ async function getBoutiqueClientFactures(client) {
      ${FACTURE_CLIENT_JOINS_SQL}
      WHERE ${FACTURE_CLIENT_ID_SQL} = ? OR (? <> '' AND ${F_PHONE_SQL} = ?)
      ORDER BY f.created_at DESC LIMIT 50`,
-    [client.id, key.length === 8 ? key : "", key]
+    [client.id, key2.length === 8 ? key2 : "", key2]
   );
   return rows;
 }
@@ -2942,175 +2951,6 @@ async function createFacture(data) {
   }
   return result.insertId;
 }
-async function createVenteWithStock(data) {
-  const conn = await db.getConnection();
-  try {
-    await conn.beginTransaction();
-    for (const item of data.items) {
-      if (item.variant_id) {
-        const [[vRow]] = await conn.execute(
-          "SELECT stock_boutique FROM product_variants WHERE id = ? LIMIT 1",
-          [item.variant_id]
-        );
-        const dispo = Number(vRow?.stock_boutique ?? 0);
-        if (dispo < item.qty) {
-          throw new Error(`Stock boutique insuffisant pour "${item.nom}" (dispo: ${dispo}, demand\xE9: ${item.qty})`);
-        }
-      } else {
-        const [[prod]] = await conn.execute(
-          "SELECT entrepot_id FROM produits WHERE id = ? LIMIT 1",
-          [item.produit_id]
-        );
-        if (prod?.entrepot_id) continue;
-        const [rows] = await conn.execute(
-          "SELECT quantite FROM boutique_stock WHERE produit_id = ? LIMIT 1",
-          [item.produit_id]
-        );
-        const dispo = Number(rows[0]?.quantite ?? 0);
-        if (dispo < item.qty) {
-          throw new Error(`Stock insuffisant pour "${item.nom}" (dispo: ${dispo}, demand\xE9: ${item.qty})`);
-        }
-      }
-    }
-    const reference = generateVenteRef("VT");
-    data.client_nom = data.client_nom.trim().toUpperCase();
-    const [result] = await conn.execute(
-      `INSERT INTO factures
-         (reference, client_nom, client_tel, items,
-          sous_total, remise, total,
-          avec_livraison, adresse_livraison, contact_livraison, lien_localisation,
-          mode_paiement, statut_paiement, montant_acompte, date_echeance,
-          statut, note, admin_id)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [
-        reference,
-        data.client_nom,
-        data.client_tel ?? null,
-        JSON.stringify(data.items),
-        data.sous_total,
-        data.remise ?? 0,
-        data.total,
-        data.avec_livraison ? 1 : 0,
-        data.adresse_livraison ?? null,
-        data.contact_livraison ?? null,
-        data.lien_localisation ?? null,
-        data.mode_paiement ?? null,
-        data.statut_paiement ?? null,
-        data.montant_acompte ?? null,
-        data.date_echeance ?? null,
-        "valide",
-        data.note ?? null,
-        data.admin_id ?? null
-      ]
-    );
-    const factureId2 = result.insertId;
-    for (const item of data.items) {
-      if (item.variant_id) {
-        await conn.execute(
-          "UPDATE product_variants SET stock_boutique = GREATEST(0, stock_boutique - ?) WHERE id = ?",
-          [item.qty, item.variant_id]
-        );
-      } else {
-        const [[p]] = await conn.execute(
-          "SELECT entrepot_id FROM produits WHERE id = ? LIMIT 1",
-          [item.produit_id]
-        );
-        if (!p?.entrepot_id) {
-          await conn.execute(
-            "UPDATE boutique_stock SET quantite = GREATEST(0, quantite - ?), updated_at = NOW() WHERE produit_id = ?",
-            [item.qty, item.produit_id]
-          );
-          try {
-            await conn.execute(
-              `UPDATE produits p JOIN boutique_stock bs ON bs.produit_id = p.id
-             SET p.stock_boutique = bs.quantite WHERE p.id = ?`,
-              [item.produit_id]
-            );
-          } catch {
-          }
-        }
-      }
-      await conn.execute(
-        `INSERT INTO boutique_mouvements (produit_id, type, quantite, motif, ref_commande, admin_id)
-         VALUES (?,?,?,?,?,?)`,
-        [item.produit_id, "sortie", item.qty, "Vente", reference, data.admin_id ?? null]
-      );
-    }
-    if (data.avec_livraison) {
-      const livRef = generateVenteRef("LV");
-      await conn.execute(
-        `INSERT INTO livraisons_ventes
-           (reference, facture_id, client_nom, client_tel, adresse, contact_livraison, lien_localisation, statut)
-         VALUES (?,?,?,?,?,?,?,?)`,
-        [
-          livRef,
-          factureId2,
-          data.client_nom,
-          data.client_tel ?? null,
-          data.adresse_livraison ?? null,
-          data.contact_livraison ?? null,
-          data.lien_localisation ?? null,
-          "en_attente"
-        ]
-      );
-    }
-    await conn.commit();
-    if (data.client_nom?.trim() && data.client_tel?.trim()) {
-      await syncBoutiqueClient(data.client_nom, data.client_tel).catch(() => {
-      });
-    }
-    if (data.statut_paiement && data.statut_paiement !== "non_paye") {
-      const montantInitial = data.statut_paiement === "acompte" ? data.montant_acompte ?? 0 : data.total;
-      if (montantInitial > 0) {
-        await createFacturePaiement({
-          facture_id: factureId2,
-          montant: montantInitial,
-          mode_paiement: data.mode_paiement ?? null,
-          admin_id: data.admin_id ?? null
-        }).catch(() => {
-        });
-      }
-    }
-    if (!data.avec_livraison && data.statut_paiement && data.statut_paiement !== "non_paye") {
-      const brut = data.statut_paiement === "acompte" ? data.montant_acompte ?? 0 : data.total;
-      let coutEntrepot = 0;
-      try {
-        const produitIds = data.items.map((i) => i.produit_id);
-        const placeholders = produitIds.map(() => "?").join(",");
-        const [eRows] = await db.query(
-          `SELECT id, prix_entrepot FROM produits WHERE id IN (${placeholders}) AND entrepot_id IS NOT NULL AND prix_entrepot IS NOT NULL`,
-          produitIds
-        );
-        const eMap = /* @__PURE__ */ new Map();
-        for (const r of eRows) eMap.set(Number(r.id), Number(r.prix_entrepot));
-        for (const item of data.items) {
-          const pe = eMap.get(item.produit_id);
-          if (pe != null) coutEntrepot += pe * item.qty;
-        }
-      } catch {
-      }
-      const montantFinance = Math.max(0, brut - coutEntrepot);
-      if (montantFinance > 0) {
-        await createFinanceEntry({
-          type: "vente",
-          mode_paiement: data.mode_paiement ?? "especes",
-          categorie: "Vente boutique",
-          description: `Vente ${reference} \u2013 ${data.client_nom.trim()}${coutEntrepot > 0 ? ` (marge nette, co\xFBt entrep\xF4t ${coutEntrepot} FCFA d\xE9duit)` : ""}`,
-          montant: montantFinance,
-          date_entree: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
-          facture_id: factureId2
-        }).catch((err) => console.error("[createVenteWithStock/createFinanceEntry]", err));
-      }
-    }
-    invalidateVentesStats();
-    return { id: factureId2, reference };
-  } catch (err) {
-    await conn.rollback();
-    throw err;
-  } finally {
-    conn.release();
-  }
-}
 async function updateFacture(id, data) {
   const sets = [];
   const params = [];
@@ -3143,12 +2983,16 @@ async function listDevis(opts = {}) {
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
   const [rows] = await db.query(
     `SELECT id, reference, client_nom, client_tel, client_email, items,
-            sous_total, remise, total, statut, valide_jusqu, note, admin_id, created_at, updated_at
+            sous_total, remise, total, statut, valide_jusqu, note, admin_id, facture_id, created_at, updated_at
      FROM devis ${where} ORDER BY created_at DESC LIMIT ${Number(limit)} OFFSET ${Number(offset)}`,
     params
   );
   const [cnt] = await db.query(`SELECT COUNT(*) AS cnt FROM devis ${where}`, params);
   return { items: rows, total: Number(cnt[0]?.cnt ?? 0) };
+}
+async function getDevis(id) {
+  const [rows] = await db.execute("SELECT * FROM devis WHERE id = ?", [id]);
+  return rows[0] ?? null;
 }
 async function createDevis(data) {
   const reference = generateVenteRef("DV");
@@ -3501,7 +3345,7 @@ async function getVentesStats() {
   const SITE_COND2 = "(f.source IS NULL OR f.source != 'site_order' OR _so.id IS NOT NULL)";
   const [[f], [l], [ca], [fp], [tj], [cj], [pm]] = await Promise.all([
     db.execute(
-      `SELECT COUNT(*) AS cnt FROM factures f ${SITE_JOIN2} WHERE ${SITE_COND2}`
+      `SELECT COUNT(*) AS cnt FROM factures f ${SITE_JOIN2} WHERE f.retour_de IS NULL AND ${SITE_COND2}`
     ),
     db.execute("SELECT COUNT(*) AS cnt FROM livraisons_ventes"),
     db.execute(
@@ -3519,7 +3363,9 @@ async function getVentesStats() {
     db.execute(
       // The amount includes delivered website orders, but they are counted apart (next query)
       `SELECT COALESCE(SUM(e.montant), 0) AS montant,
-              COALESCE(SUM(e.montant > 0 AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.finance_entry_id = e.id)), 0) AS cnt
+              -- One sale may be paid in several ways: one line each in the cash register
+              COUNT(DISTINCT CASE WHEN e.montant > 0 AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.finance_entry_id = e.id)
+                                  THEN COALESCE(e.facture_id, -e.id) END) AS cnt
        FROM finance_entries e
        WHERE e.type = 'vente' AND DATE(e.date_entree) = CURDATE()`
     ),
@@ -3532,7 +3378,7 @@ async function getVentesStats() {
     // From the invoices, not the cash register, which only holds what was paid
     db.execute(
       `SELECT AVG(f.total) AS panier FROM factures f ${SITE_JOIN2}
-       WHERE f.created_at >= CURDATE() AND f.statut NOT IN ('annule','brouillon') AND ${SITE_COND2}`
+       WHERE f.created_at >= CURDATE() AND f.statut NOT IN ('annule','brouillon') AND f.retour_de IS NULL AND ${SITE_COND2}`
     )
   ]);
   let depenses_jour = 0;
@@ -4066,10 +3912,10 @@ function phoneKey(telephone) {
   return (telephone ?? "").replace(/[^0-9]/g, "").slice(-8);
 }
 async function findBoutiqueClientIdByPhone(telephone) {
-  const key = phoneKey(telephone);
+  const key2 = phoneKey(telephone);
   const [rows] = await db.execute(
-    key ? `SELECT bc.id FROM boutique_clients bc WHERE ${BC_PHONE_SQL} = ? ORDER BY bc.id LIMIT 1` : "SELECT bc.id FROM boutique_clients bc WHERE bc.telephone = ? ORDER BY bc.id LIMIT 1",
-    [key || telephone.trim()]
+    key2 ? `SELECT bc.id FROM boutique_clients bc WHERE ${BC_PHONE_SQL} = ? ORDER BY bc.id LIMIT 1` : "SELECT bc.id FROM boutique_clients bc WHERE bc.telephone = ? ORDER BY bc.id LIMIT 1",
+    [key2 || telephone.trim()]
   );
   return rows[0] ? Number(rows[0].id) : null;
 }
@@ -4694,7 +4540,8 @@ var init_admin_db = __esm({
   LEFT JOIN orders _so ON _so.id = f.order_id AND _so.status IN ('confirmed','shipped','delivered')
   LEFT JOIN admin_users au ON au.id = f.admin_id
   LEFT JOIN utilisateurs util ON util.id = f.admin_id`;
-    VENDEUR_SQL = "CASE WHEN f.source = 'site_order' AND f.admin_id IS NULL THEN 'Site web' ELSE COALESCE(au.nom, util.nom) END";
+    VENDEUR_SQL = `CASE WHEN f.source = 'site_order' AND f.admin_id IS NULL THEN 'Site web'
+  WHEN f.vendeur_compte = 'staff' THEN util.nom ELSE COALESCE(au.nom, util.nom) END`;
     FACTURE_VISIBLE_SQL = "(f.source IS NULL OR f.source != 'site_order' OR _so.id IS NOT NULL)";
     FACTURE_PAYEE_SQL = "(f.statut = 'paye' OR COALESCE(f.statut_paiement, '') IN ('paye', 'paye_total'))";
     PAIEMENT_SQL = {
@@ -4756,7 +4603,7 @@ __export(index_exports, {
 module.exports = __toCommonJS(index_exports);
 var import_dotenv = require("dotenv");
 var import_path2 = require("path");
-var import_express47 = __toESM(require("express"));
+var import_express48 = __toESM(require("express"));
 var import_cors = __toESM(require("cors"));
 var import_cookie_parser = __toESM(require("cookie-parser"));
 var import_helmet = __toESM(require("helmet"));
@@ -4962,9 +4809,24 @@ var ADMIN_ROUTES = [
   ["get", "/ventes/factures/:id/annulation", "own"],
   ["patch", "/ventes/factures/:id", "own"],
   ["delete", "/ventes/factures/:id", "own"],
+  ["get", "/ventes/factures/:id/retour", "own"],
+  ["post", "/ventes/factures/:id/retour", "own"],
   ["get", "/ventes/vendeurs", "own"],
+  ["get", "/ventes/favoris", ["boutique:create_vente"]],
+  ["get", "/ventes/attente", ["boutique:create_vente"]],
+  ["post", "/ventes/attente", ["boutique:create_vente"]],
+  ["delete", "/ventes/attente/:id", ["boutique:create_vente"]],
+  // Asking is for sellers, answering for administrators
+  ["get", "/ventes/remises", "admins"],
+  ["post", "/ventes/remises", ["boutique:create_vente"]],
+  ["get", "/ventes/remises/:id", ["boutique:create_vente"]],
+  ["patch", "/ventes/remises/:id", "admins"],
+  ["get", "/ventes/objectifs", ["boutique:objectifs"]],
+  // own line only
+  ["put", "/ventes/objectifs", "admins"],
   ["get", "/ventes/livraisons", "own"],
   ["get", "/ventes/devis", "own"],
+  ["get", "/ventes/devis/:id", "own"],
   ["post", "/ventes/devis", "own"],
   ["patch", "/ventes/devis/:id", "own"],
   ["delete", "/ventes/devis/:id", "own"],
@@ -5156,8 +5018,8 @@ var LOCKOUT_MS = 15 * 60 * 1e3;
 var lockMap = /* @__PURE__ */ new Map();
 setInterval(() => {
   const now = Date.now();
-  for (const [key, entry] of lockMap) {
-    if (entry.lockedUntil && entry.lockedUntil < now) lockMap.delete(key);
+  for (const [key2, entry] of lockMap) {
+    if (entry.lockedUntil && entry.lockedUntil < now) lockMap.delete(key2);
   }
 }, 60 * 60 * 1e3);
 function isLocked(slug) {
@@ -5842,10 +5704,10 @@ router2.patch("/api/admin/products/:id", async (req, res) => {
       "prix_entrepot",
       "prod_condition"
     ];
-    for (const key of alwaysAllowed) {
-      if (key in body) {
-        sets.push(`\`${key}\` = ?`);
-        vals.push(body[key]);
+    for (const key2 of alwaysAllowed) {
+      if (key2 in body) {
+        sets.push(`\`${key2}\` = ?`);
+        vals.push(body[key2]);
       }
     }
     try {
@@ -6754,8 +6616,8 @@ function parseEcheance(value) {
   return raw;
 }
 function isReachablePhone(telephone) {
-  const key = phoneKey(telephone);
-  return key.length === 8 && !/^(\d)\1{7}$/.test(key);
+  const key2 = phoneKey(telephone);
+  return key2.length === 8 && !/^(\d)\1{7}$/.test(key2);
 }
 function etapeFor(jours) {
   if (jours <= -7) return "J+7";
@@ -6811,8 +6673,8 @@ async function buildRelances(creances) {
   const byPhone = /* @__PURE__ */ new Map();
   for (const c of creances) {
     if (c.jours === null || !isReachablePhone(c.client_tel)) continue;
-    const key = phoneKey(c.client_tel);
-    byPhone.set(key, [...byPhone.get(key) ?? [], c]);
+    const key2 = phoneKey(c.client_tel);
+    byPhone.set(key2, [...byPhone.get(key2) ?? [], c]);
   }
   if (byPhone.size === 0) return [];
   const [rows] = await db.query(
@@ -6825,7 +6687,7 @@ async function buildRelances(creances) {
   const done = new Set(rows.map((r) => `${r.facture_id}|${r.etape}|${r.echeance}`));
   const contacted = new Set(rows.filter((r) => Number(r.today) === 1).map((r) => r.tel_key));
   const relances = [];
-  for (const [key, list] of byPhone) {
+  for (const [key2, list] of byPhone) {
     const late = list.filter((c) => c.jours < 0);
     const soon = list.filter((c) => c.jours <= 2);
     const next = list.filter((c) => c.jours === Math.min(...list.map((x) => x.jours)));
@@ -6838,7 +6700,7 @@ async function buildRelances(creances) {
       joinList(target.map((c) => fmtDate(c.date_echeance))),
       joinList(target.map((c) => c.reference))
     ];
-    const dejaRelance = contacted.has(key);
+    const dejaRelance = contacted.has(key2);
     relances.push({
       facture_id: target[0].id,
       facture_ids: target.map((c) => c.id),
@@ -6876,8 +6738,8 @@ async function getCreances() {
 }
 async function getDetteClient(telephone) {
   await ensureCreancesSchema();
-  const key = phoneKey(telephone);
-  const list = key ? (await listOpen()).filter((c) => phoneKey(c.client_tel) === key) : [];
+  const key2 = phoneKey(telephone);
+  const list = key2 ? (await listOpen()).filter((c) => phoneKey(c.client_tel) === key2) : [];
   return {
     montant: list.reduce((sum, c) => sum + c.reste, 0),
     factures: list.length,
@@ -6894,7 +6756,7 @@ async function getHistorique(factureId2) {
     [factureId2]
   );
   const [payments] = await db.execute(
-    `SELECT fp.montant, fp.mode_paiement, fp.created_at, COALESCE(au.nom, util.nom) AS auteur
+    `SELECT fp.montant, fp.mode_paiement, fp.created_at, COALESCE(fp.admin_nom, au.nom, util.nom) AS auteur
      FROM facture_paiements fp
      LEFT JOIN admin_users au ON au.id = fp.admin_id
      LEFT JOIN utilisateurs util ON util.id = fp.admin_id
@@ -6966,8 +6828,8 @@ async function encaisser(id, data, actor) {
     if (data.montant > avant) throw new CreanceError(`Montant sup\xE9rieur au reste \xE0 payer (${fmtMontant(avant)}).`);
     await keepOlderDeposit(conn, f);
     await conn.execute(
-      "INSERT INTO facture_paiements (facture_id, montant, mode_paiement, admin_id) VALUES (?,?,?,?)",
-      [id, data.montant, data.mode, actor.id]
+      "INSERT INTO facture_paiements (facture_id, montant, mode_paiement, admin_id, admin_nom) VALUES (?,?,?,?,?)",
+      [id, data.montant, data.mode, actor.id, actor.nom]
     );
     const apres = avant - data.montant;
     if (apres <= 0) {
@@ -7017,13 +6879,13 @@ async function relancer(factureId2, montantAttendu, actor, send) {
   if (Math.abs(relance.montant - montantAttendu) > 0.01) {
     throw new CreanceError("Le montant d\xFB vient de changer. Relisez le message avant l'envoi.", 409);
   }
-  const key = phoneKey(relance.telephone);
+  const key2 = phoneKey(relance.telephone);
   const targets = creances.filter((c) => relance.facture_ids.includes(c.id));
-  const ids = await withClientLock(key, async (conn) => {
+  const ids = await withClientLock(key2, async (conn) => {
     const [[sent]] = await conn.execute(
       `SELECT COUNT(*) AS n FROM facture_relances
        WHERE type = 'relance' AND statut <> 'echouee' AND tel_key = ? AND DATE(created_at) = CURDATE()`,
-      [key]
+      [key2]
     );
     if (Number(sent.n) > 0) throw new CreanceError("Ce client a d\xE9j\xE0 \xE9t\xE9 relanc\xE9 aujourd'hui.", 409);
     const inserted = [];
@@ -7037,7 +6899,7 @@ async function relancer(factureId2, montantAttendu, actor, send) {
           c.date_echeance,
           send ? "api" : "lien",
           send ? "en_cours" : "ouverte",
-          key,
+          key2,
           c.reste,
           relance.message,
           actor.nom
@@ -7055,9 +6917,9 @@ async function relancer(factureId2, montantAttendu, actor, send) {
   );
   if (!result.success) throw new CreanceError(`WhatsApp a refus\xE9 l'envoi : ${result.error ?? "erreur inconnue"}`, 502);
 }
-async function withClientLock(key, fn) {
+async function withClientLock(key2, fn) {
   const conn = await db.getConnection();
-  const name = `relance:${key}`;
+  const name = `relance:${key2}`;
   try {
     const [[lock]] = await conn.execute("SELECT GET_LOCK(?, 5) AS ok", [name]);
     if (Number(lock.ok) !== 1) throw new CreanceError("Une relance est d\xE9j\xE0 en cours pour ce client.", 409);
@@ -7086,6 +6948,10 @@ async function updateRelanceStatut(waMessageId, waStatus, erreur) {
   return result.affectedRows > 0;
 }
 
+// ../lib/vente-creation.ts
+init_db();
+init_admin_db();
+
 // ../lib/ventes.ts
 init_db();
 init_admin_db();
@@ -7099,13 +6965,63 @@ function ensureVentesSchema() {
 }
 async function createSchema2() {
   await ensureCreancesSchema();
-  for (const column of ["annulee_le DATETIME NULL", "annulee_par VARCHAR(150) NULL"]) {
+  for (const change of [
+    "factures ADD COLUMN annulee_le DATETIME NULL",
+    "factures ADD COLUMN annulee_par VARCHAR(150) NULL",
+    // Key made by the browser: a sale sent twice is saved once
+    "factures ADD COLUMN cle_unique VARCHAR(64) NULL",
+    "factures ADD UNIQUE INDEX uq_fac_cle (cle_unique)",
+    // Sale that a return (source = 'retour') gives back
+    "factures ADD COLUMN retour_de INT NULL",
+    "factures ADD INDEX idx_fac_retour (retour_de)",
+    "factures ADD COLUMN vendeur_compte VARCHAR(10) NULL",
+    "devis ADD COLUMN facture_id INT NULL"
+  ]) {
     try {
-      await db.execute(`ALTER TABLE factures ADD COLUMN ${column}`);
+      await db.execute(`ALTER TABLE ${change}`);
     } catch (err) {
-      if (err.code !== "ER_DUP_FIELDNAME") throw err;
+      if (!["ER_DUP_FIELDNAME", "ER_DUP_KEYNAME"].includes(err.code ?? "")) throw err;
     }
   }
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS vente_remises (
+      id             INT AUTO_INCREMENT PRIMARY KEY,
+      vendeur_id     INT           NULL,
+      vendeur_compte VARCHAR(10)   NULL,
+      vendeur_nom    VARCHAR(150)  NOT NULL,
+      client_nom     VARCHAR(255)  NOT NULL,
+      sous_total     DECIMAL(15,2) NOT NULL,
+      remise         DECIMAL(15,2) NOT NULL,
+      motif          VARCHAR(500)  NOT NULL,
+      statut         ENUM('en_attente','acceptee','refusee','utilisee') NOT NULL DEFAULT 'en_attente',
+      decide_par     VARCHAR(150)  NULL,
+      decide_le      DATETIME      NULL,
+      facture_id     INT           NULL,
+      created_at     TIMESTAMP     DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_vr_statut (statut, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS ventes_attente (
+      id          INT AUTO_INCREMENT PRIMARY KEY,
+      vendeur_nom VARCHAR(150)  NOT NULL,
+      client_nom  VARCHAR(255)  NOT NULL,
+      articles    INT           NOT NULL,
+      total       DECIMAL(15,2) NOT NULL,
+      contenu     JSON          NOT NULL,
+      created_at  TIMESTAMP     DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS vendeur_objectifs (
+      vendeur_id INT           NOT NULL,
+      compte     VARCHAR(10)   NOT NULL,
+      mois       DATE          NOT NULL,
+      objectif   DECIMAL(15,2) NOT NULL DEFAULT 0,
+      taux       DECIMAL(5,2)  NOT NULL DEFAULT 0,
+      PRIMARY KEY (vendeur_id, compte, mois)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
 }
 var today = () => (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
 function parseItems(raw) {
@@ -7117,6 +7033,7 @@ async function readVente(conn, id, lock) {
   const [rows] = await conn.execute(
     `SELECT f.id, f.reference, f.client_nom, f.items, f.sous_total, f.total, f.statut, f.statut_paiement, f.montant_acompte,
             f.mode_paiement, f.source, f.order_id, f.annulee_le, f.created_at,
+            f.client_tel, f.admin_id, f.vendeur_compte, f.avec_livraison,
             CASE WHEN f.statut_paiement IN ('paye', 'paye_total') THEN f.total ELSE ${PAYE_SQL} END AS paye,
             (SELECT COUNT(*) FROM facture_paiements x WHERE x.facture_id = f.id) AS nb_paiements
      FROM factures f WHERE f.id = ? ${lock ? "FOR UPDATE" : ""}`,
@@ -7126,6 +7043,7 @@ async function readVente(conn, id, lock) {
   return rows[0];
 }
 function refuseSiteOrder(vente) {
+  if (vente.source === "retour") throw new CreanceError("Un retour enregistr\xE9 ne peut plus \xEAtre modifi\xE9.", 409);
   if (vente.source === "site_order") {
     throw new CreanceError("Cette vente vient d'une commande du site : g\xE9rez-la depuis Commandes.", 409);
   }
@@ -7144,6 +7062,12 @@ async function listCashEntries(conn, vente) {
   const exact = new RegExp(`(^|[^A-Za-z0-9-])${escaped}($|[^A-Za-z0-9-])|facture #${Number(vente.id)}(?!\\d)`);
   return rows.filter((r) => r.facture_id !== null || exact.test(String(r.description))).map((r) => ({ id: Number(r.id), mode: r.mode_paiement ?? "especes", montant: Number(r.montant) }));
 }
+async function refuseIfReturned(conn, id) {
+  const [rows] = await conn.execute("SELECT id FROM factures WHERE retour_de = ? LIMIT 1", [id]);
+  if (rows.length > 0) {
+    throw new CreanceError("Cette vente a d\xE9j\xE0 un retour. Faites un autre retour pour les articles qui restent.", 409);
+  }
+}
 var sumCash = (entries) => entries.reduce((sum, e) => sum + e.montant, 0);
 async function listStockItems(conn, vente) {
   const items = parseItems(vente.items).filter((i) => i.produit_id && Number(i.qty) > 0);
@@ -7160,7 +7084,7 @@ async function listStockItems(conn, vente) {
     qty: Number(i.qty)
   }));
 }
-async function restoreStock(conn, vente, actor) {
+async function restoreStock(conn, vente, actor, motif = "Annulation vente") {
   for (const item of await listStockItems(conn, vente)) {
     if (item.variant_id) {
       await conn.execute(
@@ -7180,8 +7104,8 @@ async function restoreStock(conn, vente, actor) {
     }
     await conn.execute(
       `INSERT INTO boutique_mouvements (produit_id, type, quantite, motif, ref_commande, admin_id)
-       VALUES (?, 'entree', ?, 'Annulation vente', ?, ?)`,
-      [item.produit_id, item.qty, vente.reference, actor.id]
+       VALUES (?, 'entree', ?, ?, ?, ?)`,
+      [item.produit_id, item.qty, motif, vente.reference, actor.id]
     );
   }
 }
@@ -7191,6 +7115,7 @@ async function previewAnnulation(id) {
   try {
     const vente = await readVente(conn, id, false);
     refuseSiteOrder(vente);
+    await refuseIfReturned(conn, id);
     const stock = await listStockItems(conn, vente);
     return {
       stock: stock.map(({ nom, qty }) => ({ nom, qty })),
@@ -7206,6 +7131,7 @@ async function annulerVente(id, actor) {
     const vente = await readVente(conn, id, true);
     refuseSiteOrder(vente);
     if (vente.statut === "annule") throw new CreanceError("Cette vente est d\xE9j\xE0 annul\xE9e.", 409);
+    await refuseIfReturned(conn, id);
     await restoreStock(conn, vente, actor);
     const byMode = /* @__PURE__ */ new Map();
     for (const e of await listCashEntries(conn, vente)) byMode.set(e.mode, (byMode.get(e.mode) ?? 0) + e.montant);
@@ -7239,6 +7165,7 @@ async function supprimerVente(id, actor) {
   await inTransaction(async (conn) => {
     const vente = await readVente(conn, id, true);
     refuseSiteOrder(vente);
+    await refuseIfReturned(conn, id);
     if (!vente.annulee_le) await restoreStock(conn, vente, actor);
     const entries = await listCashEntries(conn, vente);
     if (entries.length > 0) {
@@ -7292,7 +7219,7 @@ async function updateLivraison(id, data, actor, collectRest = false) {
   invalidateVentesStats();
 }
 async function settleDelivery(conn, vente, actor, collectRest) {
-  const mode = vente.mode_paiement ?? "especes";
+  const mode = vente.mode_paiement === "mixte" ? "especes" : vente.mode_paiement ?? "especes";
   const total = Number(vente.total);
   let paye = Number(vente.paye);
   if (collectRest) {
@@ -7309,18 +7236,33 @@ async function settleDelivery(conn, vente, actor, collectRest) {
       [vente.id]
     );
   }
-  const montant = paye - sumCash(await listCashEntries(conn, vente));
+  const entries = await listCashEntries(conn, vente);
+  const [[rendu]] = await conn.execute(
+    "SELECT COALESCE(SUM(montant), 0) AS total FROM facture_paiements WHERE facture_id = ? AND mode_paiement = 'retour'",
+    [vente.id]
+  );
+  const montant = paye - Number(rendu.total) - sumCash(entries);
   if (montant <= 0) return;
-  await createFinanceEntry({
-    type: "vente",
-    mode_paiement: mode,
-    categorie: "Vente boutique",
-    description: `Vente ${vente.reference} \u2013 ${vente.client_nom} (livraison)`,
-    montant,
-    date_entree: today(),
-    admin_nom: actor.nom,
-    facture_id: Number(vente.id)
-  }, conn);
+  const parts = vente.mode_paiement === "mixte" ? await missingByMode(conn, Number(vente.id), entries) : [{ mode, montant }];
+  for (const part of parts) {
+    await createFinanceEntry({
+      type: "vente",
+      mode_paiement: part.mode ?? "especes",
+      categorie: "Vente boutique",
+      description: `Vente ${vente.reference} \u2013 ${vente.client_nom} (livraison)`,
+      montant: part.montant,
+      date_entree: today(),
+      admin_nom: actor.nom,
+      facture_id: Number(vente.id)
+    }, conn);
+  }
+}
+async function missingByMode(conn, id, entries) {
+  const [paiements] = await conn.execute(
+    "SELECT COALESCE(mode_paiement, 'especes') AS mode, SUM(montant) AS montant FROM facture_paiements WHERE facture_id = ? AND COALESCE(mode_paiement, '') <> 'retour' GROUP BY mode",
+    [id]
+  );
+  return paiements.map((p) => ({ mode: String(p.mode), montant: Number(p.montant) - sumCash(entries.filter((e) => e.mode === p.mode)) })).filter((p) => p.montant > 0);
 }
 async function lockOrder(conn, id) {
   const [rows] = await conn.execute(
@@ -7393,8 +7335,8 @@ async function encaisserCommande(factureId2, data, actor) {
     if (data.montant > reste) throw new CreanceError("Montant sup\xE9rieur au reste \xE0 payer.");
     await keepOlderDeposit(conn, vente);
     await conn.execute(
-      "INSERT INTO facture_paiements (facture_id, montant, mode_paiement, admin_id) VALUES (?,?,?,?)",
-      [factureId2, data.montant, data.mode, actor.id]
+      "INSERT INTO facture_paiements (facture_id, montant, mode_paiement, admin_id, admin_nom) VALUES (?,?,?,?,?)",
+      [factureId2, data.montant, data.mode, actor.id, actor.nom]
     );
     const solde = data.montant >= reste;
     await conn.execute(
@@ -7443,9 +7385,602 @@ async function supprimerCommande(id) {
   invalidateVentesStats();
 }
 
+// ../lib/remises.ts
+init_db();
+var RECENT_SQL = "created_at >= NOW() - INTERVAL 24 HOUR";
+var toDemande = (r) => ({
+  id: Number(r.id),
+  vendeur: r.vendeur_nom,
+  client_nom: r.client_nom,
+  sous_total: Number(r.sous_total),
+  remise: Number(r.remise),
+  motif: r.motif,
+  statut: r.statut,
+  created_at: r.created_at
+});
+async function demanderRemise(data, actor) {
+  await ensureVentesSchema();
+  await db.execute(
+    "DELETE FROM vente_remises WHERE vendeur_id = ? AND vendeur_compte <=> ? AND statut = 'en_attente'",
+    [actor.id, actor.compte ?? null]
+  );
+  const [result] = await db.execute(
+    "INSERT INTO vente_remises (vendeur_id, vendeur_compte, vendeur_nom, client_nom, sous_total, remise, motif) VALUES (?,?,?,?,?,?,?)",
+    [actor.id, actor.compte ?? null, actor.nom, data.client_nom, data.sous_total, data.remise, data.motif]
+  );
+  return result.insertId;
+}
+async function listDemandes() {
+  await ensureVentesSchema();
+  const [rows] = await db.query(
+    `SELECT * FROM vente_remises WHERE statut = 'en_attente' AND ${RECENT_SQL} ORDER BY id LIMIT 50`
+  );
+  return rows.map(toDemande);
+}
+async function getDemande(id, actor) {
+  await ensureVentesSchema();
+  const [[row]] = await db.execute(
+    `SELECT * FROM vente_remises WHERE id = ? AND vendeur_id = ? AND vendeur_compte <=> ? AND ${RECENT_SQL}`,
+    [id, actor.id, actor.compte ?? null]
+  );
+  if (!row) throw new CreanceError("Cette demande n'existe plus.", 404);
+  return toDemande(row);
+}
+async function repondreDemande(id, accepter, actor) {
+  await ensureVentesSchema();
+  const [result] = await db.execute(
+    `UPDATE vente_remises SET statut = ?, decide_par = ?, decide_le = NOW() WHERE id = ? AND statut = 'en_attente' AND ${RECENT_SQL}`,
+    [accepter ? "acceptee" : "refusee", actor.nom, id]
+  );
+  if (result.affectedRows === 0) throw new CreanceError("Cette demande a d\xE9j\xE0 re\xE7u une r\xE9ponse ou n'est plus valable.", 409);
+}
+async function utiliserDemande(conn, id, vente) {
+  const [[d]] = await conn.execute(
+    `SELECT statut, sous_total, remise FROM vente_remises
+     WHERE id = ? AND vendeur_id = ? AND vendeur_compte <=> ? AND ${RECENT_SQL} FOR UPDATE`,
+    [id, vente.vendeur.id, vente.vendeur.compte ?? null]
+  );
+  if (d?.statut !== "acceptee") throw new CreanceError("La remise n'a pas (ou plus) l'accord d'un responsable.", 403);
+  if (vente.reduction - Number(d.remise) > 0.01 || Number(d.sous_total) - vente.catalogue > 0.01) {
+    throw new CreanceError("La vente a chang\xE9 depuis l'accord. Refaites la demande de remise.", 409);
+  }
+  await conn.execute("UPDATE vente_remises SET statut = 'utilisee', facture_id = ? WHERE id = ?", [vente.facture_id, id]);
+}
+
+// ../lib/ventes-regles.ts
+var MODES_VENTE = ["especes", "mix_by_yas", "moov_money", "virement_bancaire"];
+var isModeVente = (mode) => MODES_VENTE.includes(mode);
+var REMISE_MAX_POURCENT = 10;
+var depassePlafond = (remise, sousTotal) => remise > 0 && remise * 100 > sousTotal * REMISE_MAX_POURCENT;
+
+// ../lib/vente-creation.ts
+var key = (l) => `${l.produit_id}_${l.variant_id ?? 0}`;
+async function readLignes(conn, demandees, prixDevis) {
+  const merged = /* @__PURE__ */ new Map();
+  for (const l of demandees) {
+    const same2 = merged.get(key(l));
+    merged.set(key(l), same2 ? { ...same2, qty: same2.qty + l.qty } : { ...l });
+  }
+  const lignes = [...merged.values()].sort((a, b) => a.produit_id - b.produit_id || (a.variant_id ?? 0) - (b.variant_id ?? 0));
+  const variantIds = lignes.flatMap((l) => l.variant_id ?? []).sort((a, b) => a - b);
+  const produitIds = [...new Set(lignes.map((l) => l.produit_id))];
+  const [variants] = variantIds.length === 0 ? [[]] : await conn.query(
+    "SELECT id, produit_id, nom, prix, reference_sku, stock_boutique FROM product_variants WHERE id IN (?) ORDER BY id FOR UPDATE",
+    [variantIds]
+  );
+  const [stocks] = await conn.query(
+    "SELECT produit_id, quantite FROM boutique_stock WHERE produit_id IN (?) ORDER BY produit_id FOR UPDATE",
+    [produitIds]
+  );
+  const [produits] = await conn.query(
+    "SELECT id, nom, reference, prix_unitaire, entrepot_id, prix_entrepot FROM produits WHERE id IN (?)",
+    [produitIds]
+  );
+  const produitById = new Map(produits.map((p) => [Number(p.id), p]));
+  const variantById = new Map(variants.map((v) => [Number(v.id), v]));
+  const stockById = new Map(stocks.map((s) => [Number(s.produit_id), Number(s.quantite)]));
+  return lignes.map((l) => {
+    const produit = produitById.get(l.produit_id);
+    const variant = l.variant_id ? variantById.get(l.variant_id) : void 0;
+    if (!produit || l.variant_id && Number(variant?.produit_id) !== l.produit_id) {
+      throw new CreanceError("Un produit de cette vente n'existe plus. Retirez-le puis r\xE9essayez.", 409);
+    }
+    const nom = variant ? `${produit.nom} \u2014 ${variant.nom}` : String(produit.nom);
+    const externe = !variant && produit.entrepot_id !== null;
+    const catalogue = Number(variant && Number(variant.prix) > 0 ? variant.prix : produit.prix_unitaire);
+    const prix = prixDevis?.get(key(l)) ?? catalogue;
+    if (Math.abs(prix - l.prix) > 0.01) {
+      throw new CreanceError(`Le prix de \xAB ${nom} \xBB a chang\xE9. Retirez l'article, puis ajoutez-le de nouveau.`, 409);
+    }
+    const dispo = variant ? Number(variant.stock_boutique) : stockById.get(l.produit_id) ?? 0;
+    if (!externe && dispo < l.qty) {
+      throw new CreanceError(`Stock insuffisant pour \xAB ${nom} \xBB : ${Math.max(0, dispo)} disponible${dispo > 1 ? "s" : ""}, ${l.qty} demand\xE9${l.qty > 1 ? "s" : ""}.`, 409);
+    }
+    return {
+      produit_id: l.produit_id,
+      variant_id: l.variant_id,
+      nom,
+      reference: String(variant && variant.reference_sku || produit.reference || ""),
+      qty: l.qty,
+      prix,
+      catalogue,
+      externe,
+      cout: produit.entrepot_id !== null ? Number(produit.prix_entrepot ?? 0) : 0
+    };
+  });
+}
+async function readDevis(conn, id) {
+  const [[devis]] = await conn.execute("SELECT items, facture_id FROM devis WHERE id = ? FOR UPDATE", [id]);
+  if (!devis) throw new CreanceError("Ce proforma n'existe plus.", 409);
+  if (devis.facture_id) throw new CreanceError("Ce proforma a d\xE9j\xE0 \xE9t\xE9 transform\xE9 en vente.", 409);
+  const items = typeof devis.items === "string" ? JSON.parse(devis.items) : devis.items ?? [];
+  return new Map(items.filter((i) => i.produit_id).map((i) => [key({ produit_id: Number(i.produit_id), variant_id: i.variant_id }), Number(i.prix)]));
+}
+async function takeStock(conn, lignes, reference, actor) {
+  for (const l of lignes) {
+    if (l.variant_id) {
+      await conn.execute("UPDATE product_variants SET stock_boutique = stock_boutique - ? WHERE id = ?", [l.qty, l.variant_id]);
+    } else if (!l.externe) {
+      await conn.execute("UPDATE boutique_stock SET quantite = quantite - ?, updated_at = NOW() WHERE produit_id = ?", [l.qty, l.produit_id]);
+      await conn.execute(
+        "UPDATE produits p JOIN boutique_stock bs ON bs.produit_id = p.id SET p.stock_boutique = bs.quantite WHERE p.id = ?",
+        [l.produit_id]
+      );
+    }
+    await conn.execute(
+      "INSERT INTO boutique_mouvements (produit_id, type, quantite, motif, ref_commande, admin_id) VALUES (?, 'sortie', ?, 'Vente', ?, ?)",
+      [l.produit_id, l.qty, reference, actor.id]
+    );
+  }
+}
+async function insertFacture(conn, prefix, columns) {
+  const names = Object.keys(columns);
+  for (let attempt = 1; ; attempt++) {
+    const reference = generateVenteRef(prefix);
+    try {
+      const [result] = await conn.execute(
+        `INSERT INTO factures (reference, ${names.join(", ")}) VALUES (?${", ?".repeat(names.length)})`,
+        [reference, ...Object.values(columns)]
+      );
+      return { id: result.insertId, reference };
+    } catch (err) {
+      const { code, message } = err;
+      if (code !== "ER_DUP_ENTRY" || message?.includes("uq_fac_cle") || attempt >= 5) throw err;
+    }
+  }
+}
+async function insertVente(conn, data, actor) {
+  if (data.attente_id) {
+    const [held] = await conn.execute("DELETE FROM ventes_attente WHERE id = ?", [data.attente_id]);
+    if (held.affectedRows === 0) throw new CreanceError("Cette vente en attente a d\xE9j\xE0 \xE9t\xE9 enregistr\xE9e ou supprim\xE9e.", 409);
+  }
+  const lignes = await readLignes(conn, data.lignes, data.devis_id ? await readDevis(conn, data.devis_id) : null);
+  const sousTotal = lignes.reduce((s, l) => s + l.prix * l.qty, 0);
+  const catalogue = lignes.reduce((s, l) => s + l.catalogue * l.qty, 0);
+  if (data.remise > sousTotal) throw new CreanceError("La remise d\xE9passe le sous-total.");
+  const total = sousTotal - data.remise;
+  if (Math.abs(total - data.total) > 0.01) {
+    throw new CreanceError("Le total a chang\xE9. V\xE9rifiez les articles, puis recommencez.", 409);
+  }
+  const reduction = Math.max(data.remise, catalogue - total);
+  if (!actor.admin && depassePlafond(reduction, catalogue) && !data.demande_id) {
+    throw new CreanceError(`Remise de plus de ${REMISE_MAX_POURCENT} % : demandez l'accord d'un responsable.`, 403);
+  }
+  const paye = data.paiements.reduce((s, p) => s + p.montant, 0);
+  if (paye - total > 0.01) throw new CreanceError("Le montant pay\xE9 d\xE9passe le total de la vente.");
+  const solde = total - paye < 0.01;
+  const statut = solde ? "paye_total" : paye > 0 ? "acompte" : "non_paye";
+  if (!solde && !data.date_echeance) throw new CreanceError("Choisissez une date d'\xE9ch\xE9ance.");
+  const modes = new Set(data.paiements.map((p) => p.mode));
+  const client = data.client_nom.trim().toUpperCase();
+  const { id, reference } = await insertFacture(conn, "VT", {
+    client_nom: client,
+    client_tel: data.client_tel,
+    items: JSON.stringify(lignes.map((l) => ({
+      produit_id: l.produit_id,
+      nom: l.nom,
+      reference: l.reference,
+      qty: l.qty,
+      prix: l.prix,
+      total: l.prix * l.qty,
+      ...l.variant_id ? { variant_id: l.variant_id } : {}
+    }))),
+    sous_total: sousTotal,
+    remise: data.remise,
+    total,
+    avec_livraison: data.livraison ? 1 : 0,
+    adresse_livraison: data.livraison?.adresse ?? null,
+    contact_livraison: data.livraison?.contact ?? null,
+    lien_localisation: data.livraison?.lien ?? null,
+    mode_paiement: modes.size > 1 ? "mixte" : data.paiements[0]?.mode ?? data.mode,
+    statut_paiement: statut,
+    montant_acompte: statut === "acompte" ? paye : null,
+    date_echeance: solde ? null : data.date_echeance,
+    statut: "valide",
+    note: data.note,
+    admin_id: actor.id,
+    vendeur_compte: actor.compte ?? null,
+    cle_unique: data.cle
+  });
+  await takeStock(conn, lignes, reference, actor);
+  if (data.livraison) {
+    await conn.execute(
+      `INSERT INTO livraisons_ventes (reference, facture_id, client_nom, client_tel, adresse, contact_livraison, lien_localisation, statut)
+       VALUES (?,?,?,?,?,?,?,'en_attente')`,
+      [generateVenteRef("LV"), id, client, data.client_tel, data.livraison.adresse, data.livraison.contact, data.livraison.lien]
+    );
+  }
+  const cout = lignes.reduce((s, l) => s + l.cout * l.qty, 0);
+  let coutRestant = cout;
+  for (const p of data.paiements) {
+    await conn.execute(
+      "INSERT INTO facture_paiements (facture_id, montant, mode_paiement, admin_id, admin_nom) VALUES (?,?,?,?,?)",
+      [id, p.montant, p.mode, actor.id, actor.nom]
+    );
+    if (data.livraison) continue;
+    const deduit = Math.min(coutRestant, p.montant);
+    coutRestant -= deduit;
+    if (p.montant - deduit <= 0) continue;
+    await createFinanceEntry({
+      type: "vente",
+      mode_paiement: p.mode,
+      categorie: "Vente boutique",
+      description: `Vente ${reference} \u2013 ${client}${deduit > 0 ? ` (marge nette, co\xFBt entrep\xF4t ${deduit} FCFA d\xE9duit)` : ""}`,
+      montant: p.montant - deduit,
+      date_entree: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+      admin_id: actor.id ?? void 0,
+      admin_nom: actor.nom,
+      facture_id: id
+    }, conn);
+  }
+  if (data.demande_id) await utiliserDemande(conn, data.demande_id, { facture_id: id, vendeur: actor, reduction, catalogue });
+  if (data.devis_id) await conn.execute("UPDATE devis SET statut = 'accepte', facture_id = ? WHERE id = ?", [id, data.devis_id]);
+  return { id, reference, total };
+}
+async function findByCle(cle) {
+  if (!cle) return null;
+  const [[row]] = await db.execute("SELECT id, reference FROM factures WHERE cle_unique = ?", [cle]);
+  return row ? { id: Number(row.id), reference: String(row.reference) } : null;
+}
+async function onlyOnce(cle, save) {
+  await ensureVentesSchema();
+  for (let attempt = 1; ; attempt++) {
+    const existing = await findByCle(cle);
+    if (existing) return { ...existing, nouvelle: null };
+    try {
+      const saved = await inTransaction(save);
+      invalidateVentesStats();
+      return { id: saved.id, reference: saved.reference, nouvelle: saved };
+    } catch (err) {
+      const winner = await findByCle(cle);
+      if (winner) return { ...winner, nouvelle: null };
+      if (err.code !== "ER_LOCK_DEADLOCK" || attempt >= 3) throw err;
+    }
+  }
+}
+async function refuseIfChanged(saved, data) {
+  const [[row]] = await db.execute("SELECT client_nom, total, items FROM factures WHERE id = ?", [saved.id]);
+  const items = typeof row.items === "string" ? JSON.parse(row.items) : row.items;
+  const count = (list) => {
+    const qty = /* @__PURE__ */ new Map();
+    for (const l of list) qty.set(key(l), (qty.get(key(l)) ?? 0) + l.qty);
+    return [...qty].sort().join();
+  };
+  if (Number(row.total) !== data.total || row.client_nom !== data.client_nom.trim().toUpperCase() || count(items) !== count(data.lignes)) {
+    throw new CreanceError(`Une premi\xE8re version de cette vente est d\xE9j\xE0 enregistr\xE9e (${saved.reference}). V\xE9rifiez-la dans Ventes.`, 409);
+  }
+}
+async function creerVente(data, actor) {
+  const result = await onlyOnce(data.cle, (conn) => insertVente(conn, data, actor));
+  if (!result.nouvelle) await refuseIfChanged(result, data);
+  if (result.nouvelle && data.client_tel) {
+    await syncBoutiqueClient(data.client_nom.trim().toUpperCase(), data.client_tel).catch((err) => console.error("[ventes] client sync", err));
+  }
+  return result;
+}
+async function getFavoris(limit = 12) {
+  const [rows] = await db.query(
+    `SELECT j.produit_id, j.variant_id, SUM(j.qty) AS vendus
+     FROM factures f, JSON_TABLE(f.items, '$[*]' COLUMNS (
+       produit_id INT PATH '$.produit_id', variant_id INT PATH '$.variant_id', qty INT PATH '$.qty'
+     )) AS j
+     WHERE f.statut <> 'annule' AND f.created_at >= NOW() - INTERVAL 90 DAY AND j.produit_id > 0
+     GROUP BY j.produit_id, j.variant_id HAVING vendus > 0
+     ORDER BY vendus DESC, j.produit_id LIMIT ${Number(limit)}`
+  );
+  return rows.map((r) => ({ produit_id: Number(r.produit_id), variant_id: r.variant_id ? Number(r.variant_id) : null }));
+}
+
+// ../lib/retours.ts
+init_db();
+init_admin_db();
+var parse = (raw) => {
+  const items = typeof raw === "string" ? JSON.parse(raw) : raw;
+  return Array.isArray(items) ? items : [];
+};
+function check(vente) {
+  refuseSiteOrder(vente);
+  if (vente.statut === "annule") throw new CreanceError("Cette vente est annul\xE9e.", 409);
+  if (vente.statut === "brouillon") throw new CreanceError("Cette vente est encore un brouillon.", 409);
+}
+async function readRetournable(conn, vente) {
+  const [retours] = await conn.execute("SELECT id, items FROM factures WHERE retour_de = ?", [vente.id]);
+  const dejaRendu = /* @__PURE__ */ new Map();
+  for (const r of retours) {
+    for (const i of parse(r.items)) dejaRendu.set(i.ligne, (dejaRendu.get(i.ligne) ?? 0) - i.qty);
+  }
+  const items = parse(vente.items);
+  const bruts = items.map((i) => Number(i.total ?? Number(i.prix ?? 0) * Number(i.qty ?? 0)));
+  const brut = bruts.reduce((s, n) => s + n, 0);
+  const total = Number(vente.total);
+  let cumul = 0, attribue = 0;
+  const lignes = items.map((item, ligne) => {
+    cumul += bruts[ligne];
+    const net = (brut > 0 ? Math.round(total * cumul / brut) : 0) - attribue;
+    attribue += net;
+    const vendu = Number(item.qty ?? 0), rendu = dejaRendu.get(ligne) ?? 0;
+    const upTo = (n) => vendu > 0 ? Math.round(net * n / vendu) : 0;
+    return { ligne, item, vendu, restant: Math.max(0, vendu - rendu), valeur: (n) => upTo(rendu + n) - upTo(rendu) };
+  });
+  return { lignes, retourIds: retours.map((r) => Number(r.id)), reste: Math.max(0, total - Number(vente.paye)) };
+}
+async function previewRetour(id) {
+  await ensureVentesSchema();
+  const conn = await db.getConnection();
+  try {
+    const vente = await readVente(conn, id, false);
+    check(vente);
+    const { lignes, reste } = await readRetournable(conn, vente);
+    return {
+      reste,
+      lignes: lignes.map((l) => ({
+        ligne: l.ligne,
+        nom: l.item.nom ?? "Produit",
+        vendu: l.vendu,
+        restant: l.restant,
+        valeurs: Array.from({ length: l.restant + 1 }, (_, n) => l.valeur(n))
+      }))
+    };
+  } finally {
+    conn.release();
+  }
+}
+async function externalShare(conn, vente, retourIds, rendus) {
+  if (rendus.length === 0) return 0;
+  const [couts] = await conn.query(
+    "SELECT id, prix_entrepot FROM produits WHERE entrepot_id IS NOT NULL AND prix_entrepot > 0 AND id IN (?)",
+    [rendus.map((r) => r.produit_id)]
+  );
+  if (couts.length === 0) return 0;
+  const cout = rendus.reduce((s, r) => s + Number(couts.find((c) => Number(c.id) === r.produit_id)?.prix_entrepot ?? 0) * r.qty, 0);
+  const ids = [Number(vente.id), ...retourIds];
+  const [[argent]] = await conn.query(
+    "SELECT COALESCE(SUM(montant), 0) AS total FROM facture_paiements WHERE facture_id IN (?) AND COALESCE(mode_paiement, '') <> 'retour'",
+    [ids]
+  );
+  const [[caisse]] = await conn.query(
+    "SELECT COALESCE(SUM(montant), 0) AS total FROM finance_entries WHERE facture_id IN (?)",
+    [ids]
+  );
+  const anciennes = sumCash(await listCashEntries(conn, vente));
+  const [[liees]] = await conn.execute(
+    "SELECT COALESCE(SUM(montant), 0) AS total FROM finance_entries WHERE facture_id = ?",
+    [vente.id]
+  );
+  const horsCaisse = Number(argent.total) - (Number(caisse.total) - Number(liees.total) + anciennes);
+  return Math.min(cout, Math.max(0, horsCaisse));
+}
+async function insertRetour(conn, venteId, data, actor) {
+  const vente = await readVente(conn, venteId, true);
+  check(vente);
+  if (Number(vente.avec_livraison) === 1) {
+    const [enCours] = await conn.execute(
+      "SELECT id FROM livraisons_ventes WHERE facture_id = ? AND statut <> 'livre' LIMIT 1",
+      [venteId]
+    );
+    if (enCours.length > 0) throw new CreanceError("Cette vente n'est pas encore livr\xE9e : annulez-la ou confirmez la livraison.", 409);
+  }
+  const { lignes, retourIds, reste } = await readRetournable(conn, vente);
+  const compteur = /* @__PURE__ */ new Map();
+  const rendues = data.lignes.map(({ ligne, qty, etat }) => {
+    const source = lignes[ligne];
+    const deja = compteur.get(ligne) ?? 0;
+    if (!source || deja + qty > source.restant) {
+      throw new CreanceError("Cette quantit\xE9 a d\xE9j\xE0 \xE9t\xE9 rendue. Rechargez la page.", 409);
+    }
+    compteur.set(ligne, deja + qty);
+    return { ligne, qty, etat, item: source.item, valeur: source.valeur(deja + qty) - source.valeur(deja) };
+  });
+  const valeur = rendues.reduce((s, r) => s + r.valeur, 0);
+  const dette = Math.min(valeur, reste);
+  const rembourse = valeur - dette;
+  const { id, reference } = await insertFacture(conn, "RT", {
+    client_nom: vente.client_nom,
+    client_tel: vente.client_tel,
+    items: JSON.stringify(rendues.map((r) => ({
+      ligne: r.ligne,
+      produit_id: r.item.produit_id,
+      nom: r.item.nom ?? "Produit",
+      reference: r.item.reference ?? "",
+      qty: -r.qty,
+      prix: Math.round(r.valeur / r.qty),
+      total: -r.valeur,
+      etat: r.etat,
+      ...r.item.variant_id ? { variant_id: r.item.variant_id } : {}
+    }))),
+    sous_total: -valeur,
+    remise: 0,
+    total: -valeur,
+    mode_paiement: rembourse > 0 ? data.mode : null,
+    statut_paiement: "paye_total",
+    statut: "valide",
+    note: [data.motif, `Retour fait par ${actor.nom}`].filter(Boolean).join("\n"),
+    // The seller of the sale: the goal of the month goes down with the return
+    admin_id: vente.admin_id,
+    vendeur_compte: vente.vendeur_compte,
+    source: "retour",
+    retour_de: venteId,
+    cle_unique: data.cle
+  });
+  const revendables = rendues.filter((r) => r.etat === "revendable" && r.item.produit_id);
+  await restoreStock(conn, {
+    reference,
+    items: revendables.map((r) => ({ produit_id: r.item.produit_id, variant_id: r.item.variant_id, nom: r.item.nom, qty: r.qty }))
+  }, actor, "Retour client");
+  if (dette > 0) {
+    await keepOlderDeposit(conn, vente);
+    await conn.execute(
+      "INSERT INTO facture_paiements (facture_id, montant, mode_paiement, admin_id, admin_nom) VALUES (?,?,'retour',?,?)",
+      [venteId, dette, actor.id, actor.nom]
+    );
+    if (reste - dette < 0.01) {
+      await conn.execute("UPDATE factures SET statut = 'paye', statut_paiement = 'paye_total', montant_acompte = NULL WHERE id = ?", [venteId]);
+    } else {
+      await conn.execute(
+        "UPDATE factures SET statut_paiement = 'acompte', montant_acompte = ? WHERE id = ?",
+        [Number(vente.paye) + dette, venteId]
+      );
+    }
+  }
+  if (rembourse > 0) {
+    const part = await externalShare(
+      conn,
+      vente,
+      retourIds,
+      revendables.filter((r) => !r.item.variant_id).map((r) => ({ produit_id: Number(r.item.produit_id), qty: r.qty }))
+    );
+    await conn.execute(
+      "INSERT INTO facture_paiements (facture_id, montant, mode_paiement, admin_id, admin_nom) VALUES (?,?,?,?,?)",
+      [id, -rembourse, data.mode, actor.id, actor.nom]
+    );
+    const sortie = rembourse - Math.min(part, rembourse);
+    if (sortie > 0) {
+      await createFinanceEntry({
+        type: "vente",
+        mode_paiement: data.mode,
+        categorie: "Retour client",
+        description: `Retour ${reference} de la vente ${vente.reference} \u2013 ${vente.client_nom}`,
+        montant: -sortie,
+        date_entree: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+        admin_id: actor.id ?? void 0,
+        admin_nom: actor.nom,
+        facture_id: id
+      }, conn);
+    }
+  }
+  let echangeId = null;
+  if (data.echange) {
+    const vendu = await insertVente(conn, {
+      ...data.echange,
+      cle: null,
+      client_nom: vente.client_nom,
+      client_tel: vente.client_tel,
+      livraison: null,
+      paiements: data.echange.total > 0 ? [{ mode: data.mode, montant: data.echange.total }] : [],
+      mode: data.mode,
+      date_echeance: null,
+      note: `\xC9change, retour ${reference}`,
+      devis_id: null,
+      attente_id: null
+    }, actor);
+    echangeId = vendu.id;
+  }
+  return { id, reference, valeur, dette, rembourse, echange_id: echangeId };
+}
+async function creerRetour(venteId, data, actor) {
+  return onlyOnce(data.cle, (conn) => insertRetour(conn, venteId, data, actor));
+}
+
+// lib/ventes-input.ts
+function actorOf(session) {
+  return {
+    id: session.id,
+    nom: session.nom,
+    compte: session.role === "staff" ? "staff" : "admin",
+    admin: ["super_admin", "admin"].includes(session.role)
+  };
+}
+function parseText(value, max) {
+  return typeof value === "string" && value.trim() ? value.trim().slice(0, max) : null;
+}
+function parseMontant(value, label) {
+  const n = typeof value === "string" && value.trim() ? Number(value) : value;
+  if (typeof n !== "number" || !Number.isFinite(n) || n < 0 || n > 1e10) throw new CreanceError(`${label} invalide.`);
+  return n;
+}
+function parseId(value) {
+  if (value === void 0 || value === null) return null;
+  const id = Number(value);
+  if (!Number.isSafeInteger(id) || id <= 0) throw new CreanceError("Identifiant invalide.");
+  return id;
+}
+function parseCle(value) {
+  if (value === void 0 || value === null) return null;
+  if (typeof value !== "string" || !/^[\w-]{16,64}$/.test(value)) throw new CreanceError("Cl\xE9 de vente invalide.");
+  return value;
+}
+function parseQty(value) {
+  const qty = Number(value);
+  if (!Number.isSafeInteger(qty) || qty < 1 || qty > 1e5) throw new CreanceError("Quantit\xE9 invalide.");
+  return qty;
+}
+function parseList(value) {
+  if (!Array.isArray(value) || value.length === 0) throw new CreanceError("Ajoutez au moins un article.");
+  if (value.length > 200 || value.some((v) => !v || typeof v !== "object")) throw new CreanceError("Liste d'articles invalide.");
+  return value;
+}
+function parseLignes(value) {
+  return parseList(value).map((i) => {
+    const produit_id = parseId(i.produit_id);
+    if (!produit_id) throw new CreanceError("Un article n'est pas dans le stock : choisissez-le dans la liste.");
+    return { produit_id, variant_id: parseId(i.variant_id), qty: parseQty(i.qty), prix: parseMontant(i.prix, "Prix") };
+  });
+}
+function parseLignesRetour(value) {
+  return parseList(value).map((i) => {
+    const ligne = Number(i.ligne), etat = i.etat;
+    if (!Number.isSafeInteger(ligne) || ligne < 0) throw new CreanceError("Article invalide.");
+    if (etat !== "revendable" && etat !== "abime") throw new CreanceError("Indiquez l'\xE9tat de l'article.");
+    return { ligne, qty: parseQty(i.qty), etat };
+  });
+}
+function parseLignesDevis(value) {
+  return parseList(value).map((i) => {
+    const nom = parseText(i.nom, 255);
+    if (!nom) throw new CreanceError("Donnez un nom \xE0 chaque produit.");
+    const produit_id = i.produit_id === 0 ? null : parseId(i.produit_id);
+    const variant_id = produit_id ? parseId(i.variant_id) : null;
+    const qty = parseQty(i.qty), prix = parseMontant(i.prix, `Prix de \xAB ${nom} \xBB`);
+    return {
+      produit_id: produit_id ?? 0,
+      nom,
+      reference: parseText(i.reference, 100) ?? "",
+      qty,
+      prix,
+      total: prix * qty,
+      ...variant_id ? { variant_id } : {}
+    };
+  });
+}
+function parsePaiements(body, total) {
+  let raw = body.paiements;
+  if (raw === void 0) {
+    const montant = body.statut_paiement === "paye_total" ? total : body.statut_paiement === "acompte" ? body.montant_acompte : 0;
+    raw = Number(montant) > 0 ? [{ mode: body.mode_paiement, montant }] : [];
+  }
+  if (!Array.isArray(raw) || raw.length > 4) throw new CreanceError("Paiement invalide.");
+  const paiements = raw.map((p) => {
+    const montant = parseMontant(p?.montant, "Montant pay\xE9");
+    if (!isModeVente(p?.mode)) throw new CreanceError("Mode de paiement invalide.");
+    if (montant <= 0) throw new CreanceError("Saisissez le montant de chaque paiement.");
+    return { mode: p.mode, montant };
+  });
+  if (new Set(paiements.map((p) => p.mode)).size !== paiements.length) throw new CreanceError("Un mode de paiement est saisi deux fois.");
+  return paiements;
+}
+
 // routes/admin/ventes.ts
 var router6 = import_express7.default.Router();
-var MODES_PAIEMENT = ["especes", "mix_by_yas", "moov_money", "virement_bancaire"];
 var DEVIS_STATUTS = ["brouillon", "envoye", "accepte", "refuse", "expire"];
 function can(session, permission) {
   return ["super_admin", "admin"].includes(session.role) || hasPageAccess(session.role, session.permissions, "boutique", permission);
@@ -7530,44 +8065,95 @@ router6.post("/api/admin/ventes/factures", async (req, res) => {
     return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
   }
   try {
-    const body = req.body;
-    if (!body.client_nom || !body.items?.length) {
-      return res.status(400).json({ error: "client_nom et items sont requis." });
-    }
-    const isCredit = ["acompte", "non_paye"].includes(body.statut_paiement);
-    const date_echeance = isCredit ? parseEcheance(body.date_echeance) : null;
-    if (phoneKey(String(body.client_tel ?? "")).length < 8) {
+    const body = req.body ?? {};
+    const client_nom = parseText(body.client_nom, 255);
+    const client_tel = parseText(body.client_tel, 50);
+    if (!client_nom) throw new CreanceError("Le nom du client est requis.");
+    if (phoneKey(client_tel ?? "").length < 8) {
       throw new CreanceError("Le num\xE9ro WhatsApp du client est obligatoire (8 chiffres minimum).");
     }
-    if (body.statut_paiement === "acompte") {
-      const acompte = Number(body.montant_acompte);
-      if (!(acompte > 0 && acompte < Number(body.total))) {
-        throw new CreanceError("L'acompte doit \xEAtre sup\xE9rieur \xE0 0 et inf\xE9rieur au total.");
-      }
-    }
-    await ensureCreancesSchema();
-    const { id, reference } = await createVenteWithStock({ ...body, date_echeance, admin_id: session.id });
-    emitAdminEvent("vente");
-    if (body.client_tel) {
-      const rawItems = typeof body.items === "string" ? JSON.parse(body.items) : body.items ?? [];
+    const total = parseMontant(body.total, "Total");
+    const lignes = parseLignes(body.items);
+    const paiements = parsePaiements(body, total);
+    const paye = paiements.reduce((sum, p) => sum + p.montant, 0);
+    const vente = await creerVente({
+      cle: parseCle(body.cle),
+      client_nom,
+      client_tel,
+      lignes,
+      paiements,
+      total,
+      remise: parseMontant(body.remise ?? 0, "Remise"),
+      mode: isModeVente(body.mode_paiement) ? body.mode_paiement : null,
+      // Credit sales need a due date, so that they can be followed up in "Créances"
+      date_echeance: paye < total ? parseEcheance(body.date_echeance) : null,
+      note: parseText(body.note, 2e3),
+      livraison: body.avec_livraison ? {
+        adresse: parseText(body.adresse_livraison, 500),
+        contact: parseText(body.contact_livraison, 255),
+        lien: parseText(body.lien_localisation, 500)
+      } : null,
+      demande_id: parseId(body.demande_id),
+      devis_id: parseId(body.devis_id),
+      attente_id: parseId(body.attente_id)
+    }, actorOf(session));
+    if (vente.nouvelle) {
+      emitAdminEvent("vente");
+      emitAdminEvent("stock");
+      const saved = await getFactureById(vente.id);
+      const items = typeof saved?.items === "string" ? JSON.parse(saved.items) : saved?.items ?? [];
       sendBoutiqueVenteNotif({
-        telephone: body.client_tel,
-        nom: body.client_nom,
-        reference,
-        total: Number(body.total ?? 0),
-        montant_acompte: body.montant_acompte ? Number(body.montant_acompte) : null,
-        statut_paiement: body.statut_paiement ?? null,
-        items: rawItems.map((i) => ({
-          nom: i.nom ?? "Produit",
-          qty: i.qty ?? 1,
-          total: i.total ?? 0
-        }))
+        telephone: client_tel,
+        nom: client_nom,
+        reference: vente.reference,
+        total,
+        montant_acompte: saved?.montant_acompte != null ? Number(saved.montant_acompte) : null,
+        statut_paiement: saved?.statut_paiement ?? null,
+        items: items.map(({ nom, qty, total: total2 }) => ({ nom, qty, total: total2 }))
       }).catch(console.error);
     }
-    res.json({ ok: true, id });
+    res.json({ ok: true, id: vente.id, reference: vente.reference });
   } catch (err) {
-    if (err instanceof CreanceError) return res.status(err.status).json({ error: err.message });
-    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
+    sendError(res, err);
+  }
+});
+router6.get("/api/admin/ventes/factures/:id/retour", async (req, res) => {
+  try {
+    const session = await getSession(req);
+    if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+    if (!can(session, "retour_vente")) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
+    res.json(await previewRetour(Number(req.params.id)));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+router6.post("/api/admin/ventes/factures/:id/retour", async (req, res) => {
+  try {
+    const session = await getSession(req);
+    if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+    const body = req.body ?? {};
+    if (!can(session, "retour_vente") || body.echange && !can(session, "create_vente")) {
+      return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
+    }
+    if (!isModeVente(body.mode)) throw new CreanceError("Mode de paiement invalide.");
+    const retour = await creerRetour(Number(req.params.id), {
+      cle: parseCle(body.cle),
+      lignes: parseLignesRetour(body.lignes),
+      mode: body.mode,
+      motif: parseText(body.motif, 500),
+      echange: body.echange ? {
+        lignes: parseLignes(body.echange.items),
+        remise: parseMontant(body.echange.remise ?? 0, "Remise"),
+        total: parseMontant(body.echange.total, "Total"),
+        demande_id: null
+      } : null
+    }, actorOf(session));
+    emitAdminEvent("vente");
+    emitAdminEvent("stock");
+    emitAdminEvent("finance");
+    res.json({ ok: true, id: retour.id, reference: retour.reference, echange_id: retour.nouvelle?.echange_id ?? null });
+  } catch (err) {
+    sendError(res, err);
   }
 });
 router6.get("/api/admin/ventes/factures/:id", async (req, res) => {
@@ -7607,6 +8193,9 @@ router6.patch("/api/admin/ventes/factures/:id", async (req, res) => {
     }
     const facture = await getFactureById(id);
     if (!facture) return res.status(404).json({ error: "Vente introuvable." });
+    if (facture.source === "retour") {
+      return res.status(409).json({ error: "Un retour enregistr\xE9 ne peut plus \xEAtre modifi\xE9." });
+    }
     if (facture.statut === "annule") {
       return res.status(409).json({ error: "Cette vente est annul\xE9e : elle ne peut plus \xEAtre modifi\xE9e." });
     }
@@ -7617,7 +8206,7 @@ router6.patch("/api/admin/ventes/factures/:id", async (req, res) => {
       if (typeof reste_attendu !== "number" || !Number.isFinite(reste_attendu)) {
         return res.status(400).json({ error: "Rechargez la page avant d'enregistrer ce paiement." });
       }
-      if (!MODES_PAIEMENT.includes(mode_paiement)) return res.status(400).json({ error: "Mode de paiement invalide." });
+      if (!isModeVente(mode_paiement)) return res.status(400).json({ error: "Mode de paiement invalide." });
       await encaisserCommande(
         id,
         { montant: montant_paiement, mode: mode_paiement, resteAttendu: reste_attendu },
@@ -7632,6 +8221,9 @@ router6.patch("/api/admin/ventes/factures/:id", async (req, res) => {
     }
     if (statut !== void 0 && !["brouillon", "valide"].includes(statut)) {
       return res.status(400).json({ error: "Statut invalide." });
+    }
+    if (mode_paiement !== void 0 && mode_paiement !== facture.mode_paiement && !isModeVente(mode_paiement)) {
+      return res.status(400).json({ error: "Mode de paiement invalide." });
     }
     await updateFacture(id, { statut, mode_paiement });
     emitAdminEvent("vente");
@@ -7669,19 +8261,44 @@ router6.get("/api/admin/ventes/devis", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
+router6.get("/api/admin/ventes/devis/:id", async (req, res) => {
+  try {
+    const session = await getSession(req);
+    if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+    if (!canAny(session, "proforma", "create_vente")) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
+    const devis = await getDevis(Number(req.params.id));
+    if (!devis) return res.status(404).json({ error: "Proforma introuvable." });
+    res.json(devis);
+  } catch (err) {
+    sendError(res, err);
+  }
+});
 router6.post("/api/admin/ventes/devis", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!can(session, "proforma")) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
   try {
-    const body = req.body;
-    if (!body.client_nom || !body.items?.length) {
-      return res.status(400).json({ error: "client_nom et items sont requis." });
-    }
-    const id = await createDevis({ ...body, admin_id: session.id });
+    const body = req.body ?? {};
+    const client_nom = parseText(body.client_nom, 255);
+    if (!client_nom) throw new CreanceError("Le nom du client est requis.");
+    const items = parseLignesDevis(body.items);
+    const sous_total = items.reduce((s, i) => s + i.total, 0);
+    const remise = parseMontant(body.remise ?? 0, "Remise");
+    if (remise > sous_total) throw new CreanceError("La remise d\xE9passe le total du proforma.");
+    const id = await createDevis({
+      client_nom,
+      items,
+      sous_total,
+      remise,
+      total: sous_total - remise,
+      client_tel: parseText(body.client_tel, 50) ?? void 0,
+      valide_jusqu: body.valide_jusqu ? parseEcheance(body.valide_jusqu) : void 0,
+      note: parseText(body.note, 2e3) ?? void 0,
+      admin_id: session.id
+    });
     res.json({ ok: true, id });
   } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
+    sendError(res, err);
   }
 });
 router6.patch("/api/admin/ventes/devis/:id", async (req, res) => {
@@ -7738,11 +8355,177 @@ router6.post("/api/admin/ventes/backfill-entrepot-finance", async (req, res) => 
 });
 var ventes_default = router6;
 
-// routes/admin/creances.ts
+// routes/admin/ventes-outils.ts
 var import_express8 = __toESM(require("express"));
-init_admin_db();
+
+// ../lib/objectifs.ts
+init_db();
+var COMPTE_SQL = "COALESCE(f.vendeur_compte, IF(au.id IS NOT NULL, 'admin', 'staff'))";
+async function getObjectifs(mois, only) {
+  await ensureVentesSchema();
+  const debut = `${mois}-01`;
+  const [[comptes], [ventes], [regles]] = await Promise.all([
+    db.query(
+      `SELECT id, 'admin' AS compte, nom FROM admin_users WHERE actif = 1 AND role <> 'livreur'
+       UNION ALL
+       SELECT id, 'staff', nom FROM utilisateurs WHERE actif = 1 AND permissions LIKE '%boutique%'`
+    ),
+    db.query(
+      `SELECT f.admin_id AS id, ${COMPTE_SQL} AS compte, MAX(COALESCE(IF(${COMPTE_SQL} = 'admin', au.nom, u.nom), '')) AS nom,
+              SUM(f.total) AS montant, SUM(COALESCE(f.source, '') <> 'retour') AS ventes
+       FROM factures f
+       LEFT JOIN admin_users au ON au.id = f.admin_id
+       LEFT JOIN utilisateurs u ON u.id = f.admin_id
+       WHERE f.admin_id IS NOT NULL AND f.statut NOT IN ('annule', 'brouillon') AND COALESCE(f.source, '') <> 'site_order'
+         AND f.created_at >= ? AND f.created_at < ? + INTERVAL 1 MONTH
+       GROUP BY f.admin_id, ${COMPTE_SQL}`,
+      [debut, debut]
+    ),
+    // A goal stays valid until the next one
+    db.query(
+      `SELECT o.vendeur_id, o.compte, o.objectif, o.taux FROM vendeur_objectifs o
+       WHERE o.mois = (SELECT MAX(x.mois) FROM vendeur_objectifs x
+                       WHERE x.vendeur_id = o.vendeur_id AND x.compte = o.compte AND x.mois <= ?)`,
+      [debut]
+    )
+  ]);
+  const keyOf = (id, compte) => `${compte}_${id}`;
+  const regle = new Map(regles.map((r) => [keyOf(r.vendeur_id, r.compte), r]));
+  const vendus = new Map(ventes.map((v) => [keyOf(v.id, v.compte), v]));
+  const noms = new Map([...ventes, ...comptes].map((c) => [keyOf(c.id, c.compte), c]));
+  return [...noms.entries()].map(([key2, c]) => {
+    const montant = Number(vendus.get(key2)?.montant ?? 0);
+    const taux = Number(regle.get(key2)?.taux ?? 0);
+    return {
+      id: Number(c.id),
+      compte: c.compte,
+      nom: String(c.nom),
+      ventes: Number(vendus.get(key2)?.ventes ?? 0),
+      montant,
+      objectif: Number(regle.get(key2)?.objectif ?? 0),
+      taux,
+      commission: Math.max(0, Math.round(montant * taux / 100))
+    };
+  }).filter((v) => !only || v.id === only.id && v.compte === only.compte).sort((a, b) => b.montant - a.montant || a.nom.localeCompare(b.nom, "fr"));
+}
+async function setObjectif(data) {
+  await ensureVentesSchema();
+  await db.execute(
+    `INSERT INTO vendeur_objectifs (vendeur_id, compte, mois, objectif, taux) VALUES (?,?,?,?,?)
+     ON DUPLICATE KEY UPDATE objectif = VALUES(objectif), taux = VALUES(taux)`,
+    [data.id, data.compte, `${data.mois}-01`, data.objectif, data.taux]
+  );
+}
+
+// ../lib/ventes-attente.ts
+init_db();
+async function listAttente() {
+  await ensureVentesSchema();
+  const [rows] = await db.query("SELECT * FROM ventes_attente ORDER BY id DESC LIMIT 50");
+  return rows.map((r) => ({
+    id: Number(r.id),
+    vendeur: r.vendeur_nom,
+    client_nom: r.client_nom,
+    articles: Number(r.articles),
+    total: Number(r.total),
+    contenu: typeof r.contenu === "string" ? JSON.parse(r.contenu) : r.contenu,
+    created_at: r.created_at
+  }));
+}
+async function mettreEnAttente(data, actor) {
+  await ensureVentesSchema();
+  const contenu = JSON.stringify(data.contenu);
+  if (data.id) {
+    const [result] = await db.execute(
+      "UPDATE ventes_attente SET client_nom = ?, articles = ?, total = ?, contenu = ? WHERE id = ?",
+      [data.client_nom, data.articles, data.total, contenu, data.id]
+    );
+    if (result.affectedRows === 0) throw new CreanceError("Cette vente en attente a d\xE9j\xE0 \xE9t\xE9 enregistr\xE9e ou supprim\xE9e.", 409);
+    return;
+  }
+  await db.execute(
+    "INSERT INTO ventes_attente (vendeur_nom, client_nom, articles, total, contenu) VALUES (?,?,?,?,?)",
+    [actor.nom, data.client_nom, data.articles, data.total, contenu]
+  );
+}
+async function supprimerAttente(id) {
+  await ensureVentesSchema();
+  await db.execute("DELETE FROM ventes_attente WHERE id = ?", [id]);
+}
+
+// routes/admin/ventes-outils.ts
 var router7 = import_express8.default.Router();
-var MODES_PAIEMENT2 = ["especes", "mix_by_yas", "moov_money", "virement_bancaire"];
+function handle(run) {
+  return async (req, res) => {
+    try {
+      const session = await getSession(req);
+      if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+      res.json(await run(req, session) ?? { ok: true });
+    } catch (err) {
+      if (err instanceof CreanceError) return res.status(err.status).json({ error: err.message });
+      console.error("[ventes-outils]", err);
+      res.status(500).json({ error: "Erreur serveur." });
+    }
+  };
+}
+function requireId(value) {
+  const id = parseId(value);
+  if (!id) throw new CreanceError("Identifiant invalide.");
+  return id;
+}
+router7.get("/api/admin/ventes/favoris", handle(async () => ({ items: await getFavoris() })));
+router7.get("/api/admin/ventes/attente", handle(async () => ({ items: await listAttente() })));
+router7.post("/api/admin/ventes/attente", handle(async (req, session) => {
+  const { id, client_nom, articles, total, contenu } = req.body ?? {};
+  if (!contenu || typeof contenu !== "object" || JSON.stringify(contenu).length > 6e4) throw new CreanceError("Vente invalide.");
+  await mettreEnAttente({
+    id: parseId(id),
+    client_nom: parseText(client_nom, 255) ?? "",
+    articles: parseMontant(articles, "Nombre d'articles"),
+    total: parseMontant(total, "Total"),
+    contenu
+  }, actorOf(session));
+}));
+router7.delete("/api/admin/ventes/attente/:id", handle((req) => supprimerAttente(requireId(req.params.id))));
+router7.get("/api/admin/ventes/remises", handle(async () => ({ items: await listDemandes() })));
+router7.post("/api/admin/ventes/remises", handle(async (req, session) => {
+  const motif = parseText(req.body?.motif, 500);
+  if (!motif) throw new CreanceError("Indiquez le motif de la remise.");
+  const sous_total = parseMontant(req.body.sous_total, "Sous-total");
+  const remise = parseMontant(req.body.remise, "Remise");
+  if (remise <= 0 || remise > sous_total) throw new CreanceError("Remise invalide.");
+  const id = await demanderRemise({ client_nom: parseText(req.body.client_nom, 255) ?? "", sous_total, remise, motif }, actorOf(session));
+  emitAdminEvent("remise");
+  return { id };
+}));
+router7.get("/api/admin/ventes/remises/:id", handle((req, session) => getDemande(requireId(req.params.id), actorOf(session))));
+router7.patch("/api/admin/ventes/remises/:id", handle(async (req, session) => {
+  if (typeof req.body?.accepter !== "boolean") throw new CreanceError("R\xE9ponse invalide.");
+  await repondreDemande(requireId(req.params.id), req.body.accepter, actorOf(session));
+  emitAdminEvent("remise");
+}));
+function parseMois(value) {
+  if (typeof value !== "string" || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(value)) throw new CreanceError("Mois invalide.");
+  return value;
+}
+router7.get("/api/admin/ventes/objectifs", handle(async (req, session) => {
+  const { id, compte, admin } = actorOf(session);
+  return { items: await getObjectifs(parseMois(req.query.mois), admin || !id || !compte ? void 0 : { id, compte }) };
+}));
+router7.put("/api/admin/ventes/objectifs", handle(async (req) => {
+  const { id, compte, mois, objectif, taux } = req.body ?? {};
+  if (compte !== "admin" && compte !== "staff") throw new CreanceError("Vendeur invalide.");
+  const percent = parseMontant(taux, "Commission");
+  if (percent > 100) throw new CreanceError("La commission ne peut pas d\xE9passer 100 %.");
+  await setObjectif({ id: requireId(id), compte, mois: parseMois(mois), objectif: parseMontant(objectif, "Objectif"), taux: percent });
+}));
+var ventes_outils_default = router7;
+
+// routes/admin/creances.ts
+var import_express9 = __toESM(require("express"));
+init_admin_db();
+var router8 = import_express9.default.Router();
+var MODES_PAIEMENT = ["especes", "mix_by_yas", "moov_money", "virement_bancaire"];
 function guarded(permissions, handler) {
   return async (req, res) => {
     const session = await getSession(req);
@@ -7775,7 +8558,7 @@ async function relanceTemplates() {
   ]);
   return { rappel: rappel.trim(), retard: retard.trim(), lang: lang || "fr" };
 }
-router7.get("/api/admin/creances", guarded(["creances"], async (_req, res) => {
+router8.get("/api/admin/creances", guarded(["creances"], async (_req, res) => {
   const [data, templates] = await Promise.all([getCreances(), relanceTemplates()]);
   res.json({
     ...data,
@@ -7786,15 +8569,15 @@ router7.get("/api/admin/creances", guarded(["creances"], async (_req, res) => {
     }))
   });
 }));
-router7.get("/api/admin/creances/client", guarded(["creances", "create_vente"], async (req, res) => {
+router8.get("/api/admin/creances/client", guarded(["creances", "create_vente"], async (req, res) => {
   res.json(await getDetteClient(String(req.query.tel ?? "")));
 }));
-router7.get("/api/admin/creances/:id/historique", guarded(["creances"], async (req, res) => {
+router8.get("/api/admin/creances/:id/historique", guarded(["creances"], async (req, res) => {
   res.json({ items: await getHistorique(factureId(req)) });
 }));
-router7.post("/api/admin/creances/:id/paiement", guarded(["add_paiement"], async (req, res, session) => {
+router8.post("/api/admin/creances/:id/paiement", guarded(["add_paiement"], async (req, res, session) => {
   const { montant, mode_paiement, reste_attendu } = req.body ?? {};
-  if (!MODES_PAIEMENT2.includes(mode_paiement)) throw new CreanceError("Mode de paiement invalide.");
+  if (!MODES_PAIEMENT.includes(mode_paiement)) throw new CreanceError("Mode de paiement invalide.");
   const result = await encaisser(factureId(req), {
     montant: amount(montant, "Montant"),
     mode: mode_paiement,
@@ -7803,12 +8586,12 @@ router7.post("/api/admin/creances/:id/paiement", guarded(["add_paiement"], async
   emitAdminEvent("vente");
   res.json({ ok: true, ...result });
 }));
-router7.post("/api/admin/creances/:id/echeance", guarded(["creances"], async (req, res, session) => {
+router8.post("/api/admin/creances/:id/echeance", guarded(["creances"], async (req, res, session) => {
   await reporterEcheance(factureId(req), parseEcheance(req.body?.date_echeance), session);
   emitAdminEvent("creance");
   res.json({ ok: true });
 }));
-router7.post("/api/admin/creances/:id/relance", guarded(["creances"], async (req, res, session) => {
+router8.post("/api/admin/creances/:id/relance", guarded(["creances"], async (req, res, session) => {
   const { montant_attendu, canal } = req.body ?? {};
   if (canal !== "api" && canal !== "lien") throw new CreanceError("Canal invalide.");
   const templates = await relanceTemplates();
@@ -7828,7 +8611,7 @@ router7.post("/api/admin/creances/:id/relance", guarded(["creances"], async (req
   }
   res.json({ ok: true });
 }));
-var creances_default = router7;
+var creances_default = router8;
 
 // ../lib/clotures.ts
 init_db();
@@ -7944,10 +8727,10 @@ async function cloturer(data, actor) {
 }
 
 // routes/admin/livraisons.ts
-var import_express9 = __toESM(require("express"));
+var import_express10 = __toESM(require("express"));
 init_admin_db();
-var router8 = import_express9.default.Router();
-router8.get("/api/admin/livraisons", async (req, res) => {
+var router9 = import_express10.default.Router();
+router9.get("/api/admin/livraisons", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const search = req.query.q || void 0;
@@ -7960,7 +8743,7 @@ router8.get("/api/admin/livraisons", async (req, res) => {
   ]);
   res.json({ items, total, stats });
 });
-router8.post("/api/admin/livraisons", async (req, res) => {
+router9.post("/api/admin/livraisons", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   try {
@@ -7973,7 +8756,7 @@ router8.post("/api/admin/livraisons", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router8.patch("/api/admin/livraisons/:id", async (req, res) => {
+router9.patch("/api/admin/livraisons/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   try {
@@ -7986,19 +8769,19 @@ router8.patch("/api/admin/livraisons/:id", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router8.delete("/api/admin/livraisons/:id", async (req, res) => {
+router9.delete("/api/admin/livraisons/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   await deleteLivraison(Number(req.params.id));
   res.json({ ok: true });
 });
-router8.get("/api/admin/livreurs", async (req, res) => {
+router9.get("/api/admin/livreurs", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const livreurs = await listLivreurs();
   res.json({ items: livreurs });
 });
-router8.post("/api/admin/livreurs", async (req, res) => {
+router9.post("/api/admin/livreurs", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   try {
@@ -8010,7 +8793,7 @@ router8.post("/api/admin/livreurs", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router8.patch("/api/admin/livreurs/:id", async (req, res) => {
+router9.patch("/api/admin/livreurs/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   try {
@@ -8020,16 +8803,16 @@ router8.patch("/api/admin/livreurs/:id", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router8.delete("/api/admin/livreurs/:id", async (req, res) => {
+router9.delete("/api/admin/livreurs/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   await deleteLivreur(Number(req.params.id));
   res.json({ ok: true });
 });
-var livraisons_default = router8;
+var livraisons_default = router9;
 
 // routes/admin/finance.ts
-var import_express10 = __toESM(require("express"));
+var import_express11 = __toESM(require("express"));
 init_admin_db();
 
 // ../lib/finance.ts
@@ -8053,7 +8836,7 @@ var SANS_CATEGORIE = "aucune";
 var isCategorieDepense = (value) => CATEGORIES_DEPENSE.includes(value);
 
 // ../lib/finance.ts
-var COMPTE_SQL = "IF(f.mode_paiement = 'tmoney', 'mix_by_yas', COALESCE(f.mode_paiement, 'especes'))";
+var COMPTE_SQL2 = "IF(f.mode_paiement = 'tmoney', 'mix_by_yas', COALESCE(f.mode_paiement, 'especes'))";
 var DEST_SQL = "IF(f.compte_destination = 'tmoney', 'mix_by_yas', f.compte_destination)";
 var NOM_SQL = "COALESCE(f.admin_nom, au.nom, u.nom)";
 var FROM_SQL = `FROM finance_entries f
@@ -8069,7 +8852,7 @@ async function listFinance(query) {
   };
   if (query.du) add("f.date_entree >= ?", query.du);
   if (query.au) add("f.date_entree <= ?", query.au);
-  if (query.compte) add(`(${COMPTE_SQL} = ? OR (f.type = 'transfert' AND ${DEST_SQL} = ?))`, query.compte, query.compte);
+  if (query.compte) add(`(${COMPTE_SQL2} = ? OR (f.type = 'transfert' AND ${DEST_SQL} = ?))`, query.compte, query.compte);
   if (query.utilisateur) add(`${NOM_SQL} = ?`, query.utilisateur);
   if (query.categorie === SANS_CATEGORIE) add("COALESCE(f.categorie, '') = ''");
   else if (query.categorie) add("f.categorie = ?", query.categorie);
@@ -8126,7 +8909,7 @@ async function getFinanceMois() {
     return { jour, ...byDay.get(jour) ?? { entrees: 0, depenses: 0 } };
   });
   const before = [...byDay].filter(([jour]) => jour < debut).map(([, v]) => v);
-  const sum = (list, key) => list.reduce((s, v) => s + v[key], 0);
+  const sum = (list, key2) => list.reduce((s, v) => s + v[key2], 0);
   return {
     entrees: sum(jours, "entrees"),
     depenses: sum(jours, "depenses"),
@@ -8139,7 +8922,7 @@ async function getFinanceMois() {
 
 // routes/admin/finance.ts
 init_db();
-var router9 = import_express10.default.Router();
+var router10 = import_express11.default.Router();
 var ENTRY_TYPES = ["caisse", "depense", "rentree", "transfert"];
 var LIST_TYPES = ["depense", "rentree", "transfert"];
 var isAdmin = (s) => ["super_admin", "admin"].includes(s.role);
@@ -8160,8 +8943,8 @@ function guarded2(allowed, handler) {
 }
 var isMode2 = (value) => CLOTURE_MODES.includes(value);
 var isDay = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().startsWith(value);
-router9.get("/api/admin/finance", guarded2((s) => can2(s, "finance"), async (req, res) => {
-  const text = (key) => typeof req.query[key] === "string" ? req.query[key].trim().slice(0, 150) : "";
+router10.get("/api/admin/finance", guarded2((s) => can2(s, "finance"), async (req, res) => {
+  const text = (key2) => typeof req.query[key2] === "string" ? req.query[key2].trim().slice(0, 150) : "";
   const type = LIST_TYPES.find((t) => t === text("type"));
   const du = text("du"), au = text("au"), compte = text("compte"), categorie = text("categorie");
   const [list, stats, mois, utilisateurs] = await Promise.all([
@@ -8182,7 +8965,7 @@ router9.get("/api/admin/finance", guarded2((s) => can2(s, "finance"), async (req
   ]);
   res.json({ ...list, stats, mois, utilisateurs });
 }));
-function parseMontant(value) {
+function parseMontant2(value) {
   const montant = Number(value);
   if (!Number.isFinite(montant) || montant <= 0 || montant > 1e12) throw new CreanceError("Montant invalide.");
   return montant;
@@ -8201,7 +8984,7 @@ function parseCategorie(value) {
   if (!isCategorieDepense(value)) throw new CreanceError("Cat\xE9gorie invalide.");
   return value;
 }
-router9.post("/api/admin/finance", guarded2((s) => can2(s, "finance"), async (req, res, session) => {
+router10.post("/api/admin/finance", guarded2((s) => can2(s, "finance"), async (req, res, session) => {
   const body = req.body ?? {};
   const type = ENTRY_TYPES.find((t) => t === body.type);
   if (!type) throw new CreanceError("Type d'\xE9criture invalide.");
@@ -8215,7 +8998,7 @@ router9.post("/api/admin/finance", guarded2((s) => can2(s, "finance"), async (re
     compte_destination: destination,
     categorie: type === "depense" ? parseCategorie(body.categorie) : null,
     description: parseDescription(body.description),
-    montant: parseMontant(body.montant),
+    montant: parseMontant2(body.montant),
     date_entree: body.date_entree,
     admin_id: session.id,
     admin_nom: session.nom
@@ -8234,10 +9017,10 @@ function parseMontants(value, label) {
   });
   return Object.fromEntries(entries);
 }
-router9.get("/api/admin/finance/clotures", guarded2((s) => can2(s, "finance", "cloture_caisse"), async (_req, res) => {
+router10.get("/api/admin/finance/clotures", guarded2((s) => can2(s, "finance", "cloture_caisse"), async (_req, res) => {
   res.json(await getClotures());
 }));
-router9.post("/api/admin/finance/clotures", guarded2((s) => can2(s, "cloture_caisse"), async (req, res, session) => {
+router10.post("/api/admin/finance/clotures", guarded2((s) => can2(s, "cloture_caisse"), async (req, res, session) => {
   const compte = parseMontants(req.body?.compte, "Montant compt\xE9");
   const attendu = parseMontants(req.body?.attendu, "Montant attendu");
   if (CLOTURE_MODES.some((m) => compte[m] < 0)) throw new CreanceError("Un montant compt\xE9 ne peut pas \xEAtre n\xE9gatif.");
@@ -8247,34 +9030,34 @@ router9.post("/api/admin/finance/clotures", guarded2((s) => can2(s, "cloture_cai
   emitAdminEvent("finance");
   res.status(201).json({ ok: true, id });
 }));
-router9.patch("/api/admin/finance/:id", guarded2(isAdmin, async (req, res) => {
+router10.patch("/api/admin/finance/:id", guarded2(isAdmin, async (req, res) => {
   const body = req.body ?? {};
   await updateFinanceEntry(Number(req.params.id), {
     ...body.mode_paiement !== void 0 && { mode_paiement: parseMode(body.mode_paiement) },
     ...body.categorie !== void 0 && { categorie: parseCategorie(body.categorie) },
     ...body.description !== void 0 && { description: parseDescription(body.description) },
-    ...body.montant !== void 0 && { montant: parseMontant(body.montant) }
+    ...body.montant !== void 0 && { montant: parseMontant2(body.montant) }
   });
   emitAdminEvent("finance");
   res.json({ ok: true });
 }));
-router9.delete("/api/admin/finance/:id", guarded2(isAdmin, async (req, res) => {
+router10.delete("/api/admin/finance/:id", guarded2(isAdmin, async (req, res) => {
   await deleteFinanceEntry(Number(req.params.id));
   emitAdminEvent("finance");
   res.json({ ok: true });
 }));
-router9.delete("/api/admin/finance", guarded2((s) => s.role === "super_admin", async (_req, res) => {
+router10.delete("/api/admin/finance", guarded2((s) => s.role === "super_admin", async (_req, res) => {
   await db.execute("TRUNCATE TABLE finance_entries");
   emitAdminEvent("finance");
   res.json({ ok: true });
 }));
-var finance_default = router9;
+var finance_default = router10;
 
 // routes/admin/clients.ts
-var import_express11 = __toESM(require("express"));
+var import_express12 = __toESM(require("express"));
 init_admin_db();
-var router10 = import_express11.default.Router();
-router10.get("/api/admin/clients", async (req, res) => {
+var router11 = import_express12.default.Router();
+router11.get("/api/admin/clients", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const page = Math.max(1, Number(req.query.page) ?? 1);
@@ -8304,7 +9087,7 @@ router10.get("/api/admin/clients", async (req, res) => {
     res.status(500).json({ error: msg });
   }
 });
-router10.post("/api/admin/clients", async (req, res) => {
+router11.post("/api/admin/clients", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!req.body.telephone?.trim()) {
@@ -8313,7 +9096,7 @@ router10.post("/api/admin/clients", async (req, res) => {
   const id = await upsertClient(req.body);
   res.json({ success: true, id });
 });
-router10.get("/api/admin/clients/:id", async (req, res) => {
+router11.get("/api/admin/clients/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const client = await getClientById(Number(req.params.id));
@@ -8324,7 +9107,7 @@ router10.get("/api/admin/clients/:id", async (req, res) => {
   ]);
   res.json({ success: true, data: { client, orders, stats: clientStats } });
 });
-router10.put("/api/admin/clients/:id", async (req, res) => {
+router11.put("/api/admin/clients/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const client = await getClientById(Number(req.params.id));
@@ -8332,17 +9115,17 @@ router10.put("/api/admin/clients/:id", async (req, res) => {
   await upsertClient({ ...req.body, telephone: client.telephone });
   res.json({ success: true });
 });
-router10.delete("/api/admin/clients/:id", async (req, res) => {
+router11.delete("/api/admin/clients/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (session.role !== "super_admin") return res.status(403).json({ error: "Droits insuffisants." });
   await deleteClient(Number(req.params.id));
   res.json({ success: true });
 });
-var clients_default = router10;
+var clients_default = router11;
 
 // routes/admin/orders.ts
-var import_express12 = __toESM(require("express"));
+var import_express13 = __toESM(require("express"));
 init_db();
 init_admin_db();
 var _paymentColReady = false;
@@ -8357,8 +9140,8 @@ async function ensurePaymentColumn() {
   }
   _paymentColReady = true;
 }
-var router11 = import_express12.default.Router();
-router11.get("/api/admin/orders", async (req, res) => {
+var router12 = import_express13.default.Router();
+router12.get("/api/admin/orders", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const page = Math.max(1, Number(req.query.page ?? 1));
@@ -8367,7 +9150,7 @@ router11.get("/api/admin/orders", async (req, res) => {
   const [orders, total] = await Promise.all([listOrders(limit, offset), countOrders()]);
   res.json({ success: true, data: orders, total, page, limit });
 });
-router11.post("/api/admin/orders", async (req, res) => {
+router12.post("/api/admin/orders", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const { nom, telephone, adresse, zone_livraison, delivery_fee, note, items } = req.body;
@@ -8391,7 +9174,7 @@ router11.post("/api/admin/orders", async (req, res) => {
   });
   res.json({ success: true, id });
 });
-router11.get("/api/admin/orders/clients-search", async (req, res) => {
+router12.get("/api/admin/orders/clients-search", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const q = (req.query.q ?? "").trim();
@@ -8411,14 +9194,14 @@ router11.get("/api/admin/orders/clients-search", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router11.get("/api/admin/orders/:id", async (req, res) => {
+router12.get("/api/admin/orders/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const order = await getOrderById(Number(req.params.id));
   if (!order) return res.status(404).json({ error: "Commande introuvable." });
   res.json({ success: true, data: order });
 });
-router11.patch("/api/admin/orders/:id", async (req, res) => {
+router12.patch("/api/admin/orders/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const id = Number(req.params.id);
@@ -8532,7 +9315,7 @@ router11.patch("/api/admin/orders/:id", async (req, res) => {
   }
   return res.status(400).json({ error: "Action non reconnue." });
 });
-router11.delete("/api/admin/orders/:id", async (req, res) => {
+router12.delete("/api/admin/orders/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!["super_admin", "admin"].includes(session.role)) {
@@ -8548,10 +9331,10 @@ router11.delete("/api/admin/orders/:id", async (req, res) => {
     res.status(500).json({ error: "Suppression impossible, rien n'a \xE9t\xE9 modifi\xE9." });
   }
 });
-var orders_default = router11;
+var orders_default = router12;
 
 // routes/admin/upload.ts
-var import_express13 = __toESM(require("express"));
+var import_express14 = __toESM(require("express"));
 var import_cloudinary = require("cloudinary");
 import_cloudinary.v2.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -8567,7 +9350,7 @@ function detectMimeFromBuffer(buf) {
   if (buf.length >= 12 && buf[0] === 82 && buf[1] === 73 && buf[2] === 70 && buf[3] === 70 && buf[8] === 87 && buf[9] === 69 && buf[10] === 66 && buf[11] === 80) return "image/webp";
   return null;
 }
-var router12 = import_express13.default.Router();
+var router13 = import_express14.default.Router();
 async function uploadToCloudinary(buffer, _clientType) {
   if (buffer.length > MAX_SIZE) throw new Error("Fichier trop volumineux (max 10 Mo)");
   const realMime = detectMimeFromBuffer(buffer);
@@ -8583,7 +9366,7 @@ async function uploadToCloudinary(buffer, _clientType) {
     stream.end(buffer);
   });
 }
-router12.post("/api/admin/upload", async (req, res) => {
+router13.post("/api/admin/upload", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const { files: rawFiles, file: rawFile } = req.body;
@@ -8607,19 +9390,19 @@ router12.post("/api/admin/upload", async (req, res) => {
     errors: results.filter((r) => r.error).map((r) => r.error)
   });
 });
-var upload_default = router12;
+var upload_default = router13;
 
 // routes/admin/settings.ts
-var import_express14 = __toESM(require("express"));
+var import_express15 = __toESM(require("express"));
 init_admin_db();
-var router13 = import_express14.default.Router();
-router13.get("/api/admin/settings", async (req, res) => {
+var router14 = import_express15.default.Router();
+router14.get("/api/admin/settings", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!isAdminRole(session)) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
   res.json(await getClientSettings());
 });
-router13.post("/api/admin/settings", async (req, res) => {
+router14.post("/api/admin/settings", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!isAdminRole(session)) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
@@ -8627,19 +9410,19 @@ router13.post("/api/admin/settings", async (req, res) => {
   await setSettings(String(waToken ?? "").trim() ? { ...entries, wa_access_token: String(waToken).trim() } : entries);
   res.json({ ok: true });
 });
-var settings_default = router13;
+var settings_default = router14;
 
 // routes/admin/fournisseurs.ts
-var import_express15 = __toESM(require("express"));
+var import_express16 = __toESM(require("express"));
 init_admin_db();
-var router14 = import_express15.default.Router();
-router14.get("/api/admin/fournisseurs", async (req, res) => {
+var router15 = import_express16.default.Router();
+router15.get("/api/admin/fournisseurs", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const fournisseurs = await listFournisseurs();
   res.json({ fournisseurs });
 });
-router14.post("/api/admin/fournisseurs", async (req, res) => {
+router15.post("/api/admin/fournisseurs", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   try {
@@ -8651,7 +9434,7 @@ router14.post("/api/admin/fournisseurs", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
   }
 });
-router14.patch("/api/admin/fournisseurs/:id", async (req, res) => {
+router15.patch("/api/admin/fournisseurs/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   try {
@@ -8661,13 +9444,13 @@ router14.patch("/api/admin/fournisseurs/:id", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router14.delete("/api/admin/fournisseurs/:id", async (req, res) => {
+router15.delete("/api/admin/fournisseurs/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   await deleteFournisseur(Number(req.params.id));
   res.json({ ok: true });
 });
-router14.get("/api/admin/achats", async (req, res) => {
+router15.get("/api/admin/achats", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const page = Math.max(1, Number(req.query.page) || 1);
@@ -8676,7 +9459,7 @@ router14.get("/api/admin/achats", async (req, res) => {
   const [achats, total, stats] = await Promise.all([listAchats(limit, offset), countAchats(), getAchatStats()]);
   res.json({ achats, total, stats, page, limit });
 });
-router14.post("/api/admin/achats", async (req, res) => {
+router15.post("/api/admin/achats", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   try {
@@ -8690,14 +9473,14 @@ router14.post("/api/admin/achats", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
   }
 });
-router14.get("/api/admin/achats/:id", async (req, res) => {
+router15.get("/api/admin/achats/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const achat = await getAchatById(Number(req.params.id));
   if (!achat) return res.status(404).json({ error: "Achat introuvable." });
   res.json({ achat });
 });
-router14.patch("/api/admin/achats/:id", async (req, res) => {
+router15.patch("/api/admin/achats/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   try {
@@ -8712,7 +9495,7 @@ router14.patch("/api/admin/achats/:id", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router14.delete("/api/admin/achats/:id", async (req, res) => {
+router15.delete("/api/admin/achats/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   try {
@@ -8722,19 +9505,19 @@ router14.delete("/api/admin/achats/:id", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-var fournisseurs_default = router14;
+var fournisseurs_default = router15;
 
 // routes/admin/categories.ts
-var import_express16 = __toESM(require("express"));
+var import_express17 = __toESM(require("express"));
 init_admin_db();
-var router15 = import_express16.default.Router();
-router15.get("/api/admin/categories", async (req, res) => {
+var router16 = import_express17.default.Router();
+router16.get("/api/admin/categories", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const categories = await listAdminCategories();
   res.json({ success: true, data: categories });
 });
-router15.post("/api/admin/categories", async (req, res) => {
+router16.post("/api/admin/categories", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!["super_admin", "admin"].includes(session.role)) return res.status(403).json({ error: "Droits insuffisants." });
@@ -8743,25 +9526,25 @@ router15.post("/api/admin/categories", async (req, res) => {
   const id = await createCategory(nom.trim(), description.trim());
   res.json({ success: true, id });
 });
-router15.patch("/api/admin/categories/:id", async (req, res) => {
+router16.patch("/api/admin/categories/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   await updateCategory(Number(req.params.id), req.body);
   res.json({ success: true });
 });
-router15.delete("/api/admin/categories/:id", async (req, res) => {
+router16.delete("/api/admin/categories/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   await deleteCategory(Number(req.params.id));
   res.json({ success: true });
 });
-router15.get("/api/admin/marques", async (req, res) => {
+router16.get("/api/admin/marques", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const marques = await listAdminMarques();
   res.json({ success: true, data: marques });
 });
-router15.post("/api/admin/marques", async (req, res) => {
+router16.post("/api/admin/marques", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const { nom, description = "" } = req.body;
@@ -8769,25 +9552,25 @@ router15.post("/api/admin/marques", async (req, res) => {
   const id = await createMarque({ nom: nom.trim(), description: description.trim() });
   res.json({ success: true, id });
 });
-router15.patch("/api/admin/marques/:id", async (req, res) => {
+router16.patch("/api/admin/marques/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   await updateMarque(Number(req.params.id), req.body);
   res.json({ success: true });
 });
-router15.delete("/api/admin/marques/:id", async (req, res) => {
+router16.delete("/api/admin/marques/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   await deleteMarque(Number(req.params.id));
   res.json({ success: true });
 });
-var categories_default = router15;
+var categories_default = router16;
 
 // routes/admin/boutique-clients.ts
-var import_express17 = __toESM(require("express"));
+var import_express18 = __toESM(require("express"));
 init_admin_db();
-var router16 = import_express17.default.Router();
-router16.get("/api/admin/boutique-clients", async (req, res) => {
+var router17 = import_express18.default.Router();
+router17.get("/api/admin/boutique-clients", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const page = Math.max(1, Number(req.query.page ?? 1));
@@ -8818,7 +9601,7 @@ router16.get("/api/admin/boutique-clients", async (req, res) => {
     res.status(500).json({ error: msg });
   }
 });
-router16.get("/api/admin/boutique-clients/:id", async (req, res) => {
+router17.get("/api/admin/boutique-clients/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   try {
@@ -8830,7 +9613,7 @@ router16.get("/api/admin/boutique-clients/:id", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router16.post("/api/admin/boutique-clients", async (req, res) => {
+router17.post("/api/admin/boutique-clients", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!req.body.nom?.trim()) return res.status(400).json({ error: "Nom requis." });
@@ -8839,7 +9622,7 @@ router16.post("/api/admin/boutique-clients", async (req, res) => {
   const id = await createBoutiqueClient(req.body);
   res.json({ success: true, id });
 });
-router16.patch("/api/admin/boutique-clients/:id", async (req, res) => {
+router17.patch("/api/admin/boutique-clients/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (req.body.telephone?.trim()) {
@@ -8852,19 +9635,19 @@ router16.patch("/api/admin/boutique-clients/:id", async (req, res) => {
   await updateBoutiqueClient(Number(req.params.id), req.body);
   res.json({ success: true });
 });
-router16.delete("/api/admin/boutique-clients/:id", async (req, res) => {
+router17.delete("/api/admin/boutique-clients/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   await deleteBoutiqueClient(Number(req.params.id));
   res.json({ success: true });
 });
-var boutique_clients_default = router16;
+var boutique_clients_default = router17;
 
 // routes/admin/newsletter.ts
-var import_express18 = __toESM(require("express"));
+var import_express19 = __toESM(require("express"));
 init_admin_db();
-var router17 = import_express18.default.Router();
-router17.get("/api/admin/newsletter", async (req, res) => {
+var router18 = import_express19.default.Router();
+router18.get("/api/admin/newsletter", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   try {
@@ -8874,7 +9657,7 @@ router17.get("/api/admin/newsletter", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router17.delete("/api/admin/newsletter", async (req, res) => {
+router18.delete("/api/admin/newsletter", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   try {
@@ -8886,13 +9669,13 @@ router17.delete("/api/admin/newsletter", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-var newsletter_default = router17;
+var newsletter_default = router18;
 
 // routes/admin/schema.ts
-var import_express19 = __toESM(require("express"));
+var import_express20 = __toESM(require("express"));
 init_db();
-var router18 = import_express19.default.Router();
-router18.get("/api/admin/schema/columns", async (req, res) => {
+var router19 = import_express20.default.Router();
+router19.get("/api/admin/schema/columns", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const table2 = req.query.table || "produits";
@@ -8909,7 +9692,7 @@ router18.get("/api/admin/schema/columns", async (req, res) => {
     hasImagesJson: names.has("images_json")
   });
 });
-router18.post("/api/admin/schema/migrate", async (req, res) => {
+router19.post("/api/admin/schema/migrate", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!["super_admin", "admin"].includes(session.role)) {
@@ -8941,11 +9724,11 @@ router18.post("/api/admin/schema/migrate", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-var schema_default = router18;
+var schema_default = router19;
 
 // routes/admin/events.ts
-var import_express20 = __toESM(require("express"));
-var router19 = import_express20.default.Router();
+var import_express21 = __toESM(require("express"));
+var router20 = import_express21.default.Router();
 function sseSetup(res) {
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -8955,7 +9738,7 @@ function sseSetup(res) {
 }
 var HEARTBEAT_MS = 75e3;
 var AUTO_CLOSE_MS = 5 * 6e4;
-router19.get("/api/admin/sse", async (req, res) => {
+router20.get("/api/admin/sse", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).end("Non autoris\xE9");
   sseSetup(res);
@@ -9002,15 +9785,15 @@ router19.get("/api/admin/sse", async (req, res) => {
     res.end();
   });
 });
-router19.get("/api/admin/events", async (req, res) => res.redirect(307, "/api/admin/sse"));
-router19.get("/api/admin/orders/sse", async (req, res) => res.redirect(307, "/api/admin/sse"));
-var events_default = router19;
+router20.get("/api/admin/events", async (req, res) => res.redirect(307, "/api/admin/sse"));
+router20.get("/api/admin/orders/sse", async (req, res) => res.redirect(307, "/api/admin/sse"));
+var events_default = router20;
 
 // routes/admin/users.ts
-var import_express21 = __toESM(require("express"));
+var import_express22 = __toESM(require("express"));
 var import_bcryptjs2 = __toESM(require("bcryptjs"));
 init_admin_db();
-var router20 = import_express21.default.Router();
+var router21 = import_express22.default.Router();
 async function requireSuperAdmin(req, res) {
   const session = await getSession(req);
   if (!session) {
@@ -9031,13 +9814,13 @@ async function requireSuperAdmin(req, res) {
   }
   return session;
 }
-router20.get("/api/admin/users", async (req, res) => {
+router21.get("/api/admin/users", async (req, res) => {
   const session = await requireSuperAdmin(req, res);
   if (!session) return;
   const users = await listAdminUsers();
   res.json({ users });
 });
-router20.post("/api/admin/users", async (req, res) => {
+router21.post("/api/admin/users", async (req, res) => {
   const session = await requireSuperAdmin(req, res);
   if (!session) return;
   try {
@@ -9063,7 +9846,7 @@ router20.post("/api/admin/users", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router20.patch("/api/admin/users/:id", async (req, res) => {
+router21.patch("/api/admin/users/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const targetId = Number(req.params.id);
@@ -9093,7 +9876,7 @@ router20.patch("/api/admin/users/:id", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router20.delete("/api/admin/users/:id", async (req, res) => {
+router21.delete("/api/admin/users/:id", async (req, res) => {
   const session = await requireSuperAdmin(req, res);
   if (!session) return;
   const targetId = Number(req.params.id);
@@ -9105,7 +9888,7 @@ router20.delete("/api/admin/users/:id", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router20.get("/api/admin/users/:id/permissions", async (req, res) => {
+router21.get("/api/admin/users/:id/permissions", async (req, res) => {
   const session = await requireSuperAdmin(req, res);
   if (!session) return;
   const { listAdminUsers: list } = await Promise.resolve().then(() => (init_admin_db(), admin_db_exports));
@@ -9121,7 +9904,7 @@ router20.get("/api/admin/users/:id/permissions", async (req, res) => {
   }
   res.json({ permissions: perms });
 });
-router20.put("/api/admin/users/:id/permissions", async (req, res) => {
+router21.put("/api/admin/users/:id/permissions", async (req, res) => {
   const session = await requireSuperAdmin(req, res);
   if (!session) return;
   try {
@@ -9134,13 +9917,13 @@ router20.put("/api/admin/users/:id/permissions", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router20.get("/api/admin/team", async (req, res) => {
+router21.get("/api/admin/team", async (req, res) => {
   const session = await requireSuperAdmin(req, res);
   if (!session) return;
   const [utilisateurs, permissions] = await Promise.all([listUtilisateurs(), listPermissions()]);
   res.json({ utilisateurs, permissions });
 });
-router20.post("/api/admin/team", async (req, res) => {
+router21.post("/api/admin/team", async (req, res) => {
   const session = await requireSuperAdmin(req, res);
   if (!session) return;
   try {
@@ -9154,7 +9937,7 @@ router20.post("/api/admin/team", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router20.patch("/api/admin/team/:id", async (req, res) => {
+router21.patch("/api/admin/team/:id", async (req, res) => {
   const session = await requireSuperAdmin(req, res);
   if (!session) return;
   try {
@@ -9174,7 +9957,7 @@ router20.patch("/api/admin/team/:id", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router20.delete("/api/admin/team/:id", async (req, res) => {
+router21.delete("/api/admin/team/:id", async (req, res) => {
   const session = await requireSuperAdmin(req, res);
   if (!session) return;
   try {
@@ -9184,7 +9967,7 @@ router20.delete("/api/admin/team/:id", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router20.get("/api/admin/team/:id/permissions", async (req, res) => {
+router21.get("/api/admin/team/:id/permissions", async (req, res) => {
   const session = await requireSuperAdmin(req, res);
   if (!session) return;
   const user = await getUtilisateurById(Number(req.params.id));
@@ -9198,7 +9981,7 @@ router20.get("/api/admin/team/:id/permissions", async (req, res) => {
   }
   res.json({ permissions: perms });
 });
-router20.put("/api/admin/team/:id/permissions", async (req, res) => {
+router21.put("/api/admin/team/:id/permissions", async (req, res) => {
   const session = await requireSuperAdmin(req, res);
   if (!session) return;
   try {
@@ -9211,13 +9994,13 @@ router20.put("/api/admin/team/:id/permissions", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-var users_default = router20;
+var users_default = router21;
 
 // routes/admin/reviews.ts
-var import_express22 = __toESM(require("express"));
+var import_express23 = __toESM(require("express"));
 init_admin_db();
-var router21 = import_express22.default.Router();
-router21.post("/api/admin/reviews", async (req, res) => {
+var router22 = import_express23.default.Router();
+router22.post("/api/admin/reviews", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9" });
   const { id, approved, _delete } = req.body;
@@ -9233,13 +10016,13 @@ router21.post("/api/admin/reviews", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-var reviews_default = router21;
+var reviews_default = router22;
 
 // routes/admin/payment-plans.ts
-var import_express23 = __toESM(require("express"));
+var import_express24 = __toESM(require("express"));
 init_admin_db();
 init_db();
-var router22 = import_express23.default.Router();
+var router23 = import_express24.default.Router();
 var _paymentTablesReady = false;
 async function ensurePaymentTables() {
   if (_paymentTablesReady) return;
@@ -9278,7 +10061,7 @@ async function ensurePaymentTables() {
   }
   _paymentTablesReady = true;
 }
-router22.get("/api/admin/payment-plans", async (req, res) => {
+router23.get("/api/admin/payment-plans", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9" });
   try {
@@ -9289,7 +10072,7 @@ router22.get("/api/admin/payment-plans", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router22.get("/api/admin/payment-plans/order/:orderId", async (req, res) => {
+router23.get("/api/admin/payment-plans/order/:orderId", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9" });
   try {
@@ -9301,7 +10084,7 @@ router22.get("/api/admin/payment-plans/order/:orderId", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router22.patch("/api/admin/payment-tranches/:id", async (req, res) => {
+router23.patch("/api/admin/payment-tranches/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9" });
   try {
@@ -9316,7 +10099,7 @@ router22.patch("/api/admin/payment-tranches/:id", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router22.delete("/api/admin/payment-plans/:id", async (req, res) => {
+router23.delete("/api/admin/payment-plans/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9" });
   try {
@@ -9326,13 +10109,13 @@ router22.delete("/api/admin/payment-plans/:id", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-var payment_plans_default = router22;
+var payment_plans_default = router23;
 
 // routes/admin/verifications.ts
-var import_express24 = __toESM(require("express"));
+var import_express25 = __toESM(require("express"));
 init_db();
-var router23 = import_express24.default.Router();
-router23.get("/api/admin/verifications", async (req, res) => {
+var router24 = import_express25.default.Router();
+router24.get("/api/admin/verifications", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9" });
   try {
@@ -9351,7 +10134,7 @@ router23.get("/api/admin/verifications", async (req, res) => {
     return res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router23.patch("/api/admin/verifications/:id", async (req, res) => {
+router24.patch("/api/admin/verifications/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9" });
   try {
@@ -9381,12 +10164,12 @@ router23.patch("/api/admin/verifications/:id", async (req, res) => {
     return res.status(500).json({ error: "Erreur serveur." });
   }
 });
-var verifications_default = router23;
+var verifications_default = router24;
 
 // routes/admin/commerciaux.ts
-var import_express25 = __toESM(require("express"));
+var import_express26 = __toESM(require("express"));
 init_db();
-var router24 = import_express25.default.Router();
+var router25 = import_express26.default.Router();
 var pool = db;
 async function ensureCommerciauxTables() {
   await pool.execute(`
@@ -9423,7 +10206,7 @@ async function ensureCommerciauxTables() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
 }
-router24.get("/api/admin/commerciaux", async (req, res) => {
+router25.get("/api/admin/commerciaux", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   try {
@@ -9445,7 +10228,7 @@ router24.get("/api/admin/commerciaux", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur" });
   }
 });
-router24.get("/api/admin/commerciaux/stats", async (req, res) => {
+router25.get("/api/admin/commerciaux/stats", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   try {
@@ -9464,7 +10247,7 @@ router24.get("/api/admin/commerciaux/stats", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur" });
   }
 });
-router24.post("/api/admin/commerciaux", async (req, res) => {
+router25.post("/api/admin/commerciaux", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const { nom, email, telephone, taux_commission } = req.body;
@@ -9479,7 +10262,7 @@ router24.post("/api/admin/commerciaux", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur" });
   }
 });
-router24.patch("/api/admin/commerciaux/:id", async (req, res) => {
+router25.patch("/api/admin/commerciaux/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const { nom, email, telephone, taux_commission, actif } = req.body;
@@ -9493,7 +10276,7 @@ router24.patch("/api/admin/commerciaux/:id", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur" });
   }
 });
-router24.get("/api/admin/commerciaux/commissions", async (req, res) => {
+router25.get("/api/admin/commerciaux/commissions", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   try {
@@ -9508,7 +10291,7 @@ router24.get("/api/admin/commerciaux/commissions", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur" });
   }
 });
-router24.patch("/api/admin/commerciaux/commissions/:id", async (req, res) => {
+router25.patch("/api/admin/commerciaux/commissions/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   try {
@@ -9521,7 +10304,7 @@ router24.patch("/api/admin/commerciaux/commissions/:id", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur" });
   }
 });
-router24.get("/api/admin/commerciaux/:id/produits", async (req, res) => {
+router25.get("/api/admin/commerciaux/:id/produits", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   try {
@@ -9537,7 +10320,7 @@ router24.get("/api/admin/commerciaux/:id/produits", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur" });
   }
 });
-router24.put("/api/admin/commerciaux/:id/produits", async (req, res) => {
+router25.put("/api/admin/commerciaux/:id/produits", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const { produit_ids } = req.body;
@@ -9552,13 +10335,13 @@ router24.put("/api/admin/commerciaux/:id/produits", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur" });
   }
 });
-var commerciaux_default = router24;
+var commerciaux_default = router25;
 
 // routes/livreur.ts
-var import_express26 = __toESM(require("express"));
+var import_express27 = __toESM(require("express"));
 init_admin_db();
 init_db();
-var router25 = import_express26.default.Router();
+var router26 = import_express27.default.Router();
 async function requireLivreur(req, res) {
   const session = await getSession(req);
   if (!session) {
@@ -9585,7 +10368,7 @@ async function requireLivreur(req, res) {
   res.status(403).json({ error: "Acc\xE8s r\xE9serv\xE9 aux livreurs." });
   return null;
 }
-router25.get("/api/livreur/profile", async (req, res) => {
+router26.get("/api/livreur/profile", async (req, res) => {
   const ctx = await requireLivreur(req, res);
   if (!ctx) return;
   try {
@@ -9602,7 +10385,7 @@ router25.get("/api/livreur/profile", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router25.get("/api/livreur/stats", async (req, res) => {
+router26.get("/api/livreur/stats", async (req, res) => {
   const ctx = await requireLivreur(req, res);
   if (!ctx) return;
   const pool2 = db;
@@ -9641,7 +10424,7 @@ router25.get("/api/livreur/stats", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router25.get("/api/livreur/orders/available", async (req, res) => {
+router26.get("/api/livreur/orders/available", async (req, res) => {
   const ctx = await requireLivreur(req, res);
   if (!ctx) return;
   const pool2 = db;
@@ -9672,7 +10455,7 @@ router25.get("/api/livreur/orders/available", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router25.get("/api/livreur/orders/mine", async (req, res) => {
+router26.get("/api/livreur/orders/mine", async (req, res) => {
   const ctx = await requireLivreur(req, res);
   if (!ctx) return;
   const pool2 = db;
@@ -9705,7 +10488,7 @@ router25.get("/api/livreur/orders/mine", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router25.get("/api/livreur/orders/history", async (req, res) => {
+router26.get("/api/livreur/orders/history", async (req, res) => {
   const ctx = await requireLivreur(req, res);
   if (!ctx) return;
   const pool2 = db;
@@ -9739,7 +10522,7 @@ router25.get("/api/livreur/orders/history", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router25.patch("/api/livreur/orders/:id/accept", async (req, res) => {
+router26.patch("/api/livreur/orders/:id/accept", async (req, res) => {
   const ctx = await requireLivreur(req, res);
   if (!ctx) return;
   const pool2 = db;
@@ -9786,7 +10569,7 @@ router25.patch("/api/livreur/orders/:id/accept", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router25.patch("/api/livreur/orders/:id/deliver", async (req, res) => {
+router26.patch("/api/livreur/orders/:id/deliver", async (req, res) => {
   const ctx = await requireLivreur(req, res);
   if (!ctx) return;
   const pool2 = db;
@@ -9833,7 +10616,7 @@ router25.patch("/api/livreur/orders/:id/deliver", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router25.patch("/api/livreur/orders/:id/fail", async (req, res) => {
+router26.patch("/api/livreur/orders/:id/fail", async (req, res) => {
   const ctx = await requireLivreur(req, res);
   if (!ctx) return;
   const pool2 = db;
@@ -9880,13 +10663,13 @@ router25.patch("/api/livreur/orders/:id/fail", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-var livreur_default = router25;
+var livreur_default = router26;
 
 // routes/public.ts
-var import_express27 = __toESM(require("express"));
+var import_express28 = __toESM(require("express"));
 init_db();
 init_admin_db();
-var router26 = import_express27.default.Router();
+var router27 = import_express28.default.Router();
 function seededShuffle(arr, seed) {
   const result = [...arr];
   let s = seed | 0;
@@ -9976,7 +10759,7 @@ async function loadBestsellerProducts(limit) {
   _bsCache = { data: products, ts: Date.now() };
   return products;
 }
-router26.get("/api/health", async (_req, res) => {
+router27.get("/api/health", async (_req, res) => {
   let dbStatus = "untested";
   let tables = [];
   try {
@@ -9990,7 +10773,7 @@ router26.get("/api/health", async (_req, res) => {
   }
   res.json({ status: "ok", db_status: dbStatus, tables });
 });
-router26.get("/api/products", async (req, res) => {
+router27.get("/api/products", async (req, res) => {
   try {
     const idsParam = req.query.ids;
     if (idsParam) {
@@ -10050,7 +10833,7 @@ router26.get("/api/products", async (req, res) => {
     res.status(500).json({ success: false, error: "Erreur serveur." });
   }
 });
-router26.get("/api/categories", async (_req, res) => {
+router27.get("/api/categories", async (_req, res) => {
   try {
     const categories = await getCategories();
     res.json({ success: true, data: categories });
@@ -10058,7 +10841,7 @@ router26.get("/api/categories", async (_req, res) => {
     res.status(500).json({ success: false, error: "Erreur serveur." });
   }
 });
-router26.post("/api/newsletter", async (req, res) => {
+router27.post("/api/newsletter", async (req, res) => {
   try {
     const { email } = req.body;
     if (!email?.trim()) return res.status(400).json({ error: "Email requis." });
@@ -10069,7 +10852,7 @@ router26.post("/api/newsletter", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router26.get("/api/reviews/ratings", async (req, res) => {
+router27.get("/api/reviews/ratings", async (req, res) => {
   try {
     const idsParam = req.query.ids;
     if (!idsParam) return res.json({ ratings: {} });
@@ -10099,7 +10882,7 @@ router26.get("/api/reviews/ratings", async (req, res) => {
     res.json({ ratings: {} });
   }
 });
-router26.get("/api/reviews", async (req, res) => {
+router27.get("/api/reviews", async (req, res) => {
   try {
     const produit_id = req.query.produit_id ? Number(req.query.produit_id) : void 0;
     const reviews = await listReviews({ produit_id });
@@ -10109,7 +10892,7 @@ router26.get("/api/reviews", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router26.post("/api/reviews", async (req, res) => {
+router27.post("/api/reviews", async (req, res) => {
   try {
     const { produit_id, nom, note, commentaire } = req.body;
     if (!produit_id || !nom || !note) return res.status(400).json({ error: "Champs requis." });
@@ -10120,7 +10903,7 @@ router26.post("/api/reviews", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router26.get("/api/settings/public", async (_req, res) => {
+router27.get("/api/settings/public", async (_req, res) => {
   try {
     const settings = await getSettings();
     res.json({ settings });
@@ -10128,7 +10911,7 @@ router26.get("/api/settings/public", async (_req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router26.get("/api/products/bestsellers", async (req, res) => {
+router27.get("/api/products/bestsellers", async (req, res) => {
   try {
     const limit = Math.min(20, Math.max(1, Number(req.query.limit ?? 8)));
     const products = await loadBestsellerProducts(limit);
@@ -10137,7 +10920,7 @@ router26.get("/api/products/bestsellers", async (req, res) => {
     res.status(500).json({ success: false, error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router26.get("/api/orders/track", async (req, res) => {
+router27.get("/api/orders/track", async (req, res) => {
   try {
     const q = (req.query.q ?? "").trim();
     if (!q || q.length < 3) {
@@ -10214,7 +10997,7 @@ router26.get("/api/orders/track", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
   }
 });
-router26.get("/api/public/coupons/validate", async (req, res) => {
+router27.get("/api/public/coupons/validate", async (req, res) => {
   try {
     const code = String(req.query.code ?? "").trim().toUpperCase();
     const total = Number(req.query.total ?? 0);
@@ -10235,7 +11018,7 @@ router26.get("/api/public/coupons/validate", async (req, res) => {
     res.status(500).json({ valid: false, error: "Erreur serveur." });
   }
 });
-router26.get("/api/public/delivery-zones", async (_req, res) => {
+router27.get("/api/public/delivery-zones", async (_req, res) => {
   try {
     const zones = await getDeliveryZones(true);
     res.json(zones);
@@ -10243,10 +11026,10 @@ router26.get("/api/public/delivery-zones", async (_req, res) => {
     res.json([]);
   }
 });
-var public_default = router26;
+var public_default = router27;
 
 // routes/account.ts
-var import_express28 = __toESM(require("express"));
+var import_express29 = __toESM(require("express"));
 var import_bcryptjs3 = __toESM(require("bcryptjs"));
 init_db();
 init_admin_db();
@@ -10288,7 +11071,7 @@ function clearClientCookie(res) {
 }
 
 // routes/account.ts
-var router27 = import_express28.default.Router();
+var router28 = import_express29.default.Router();
 var tableReady = false;
 async function ensureTable2() {
   if (tableReady) return;
@@ -10328,7 +11111,7 @@ function toPayload(row) {
     photo_url: row.photo_url ?? null
   };
 }
-router27.post("/api/account/register", async (req, res) => {
+router28.post("/api/account/register", async (req, res) => {
   try {
     await ensureTable2();
     const { nom, identifier, password } = req.body;
@@ -10364,7 +11147,7 @@ router27.post("/api/account/register", async (req, res) => {
     return res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router27.post("/api/account/login", async (req, res) => {
+router28.post("/api/account/login", async (req, res) => {
   try {
     await ensureTable2();
     const { identifier, password } = req.body;
@@ -10388,7 +11171,7 @@ router27.post("/api/account/login", async (req, res) => {
     return res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router27.get("/api/account/me", async (req, res) => {
+router28.get("/api/account/me", async (req, res) => {
   try {
     await ensureTable2();
     const session = await getClientSession(req);
@@ -10405,11 +11188,11 @@ router27.get("/api/account/me", async (req, res) => {
     return res.json({ user: null });
   }
 });
-router27.post("/api/account/logout", (_req, res) => {
+router28.post("/api/account/logout", (_req, res) => {
   clearClientCookie(res);
   return res.json({ ok: true });
 });
-router27.get("/api/account/google", (_req, res) => {
+router28.get("/api/account/google", (_req, res) => {
   const clientId = process.env.GOOGLE_CLIENT_ID;
   const redirectUri = process.env.GOOGLE_REDIRECT_URI;
   if (!clientId || !redirectUri) {
@@ -10425,7 +11208,7 @@ router27.get("/api/account/google", (_req, res) => {
   });
   return res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params}`);
 });
-router27.get("/api/account/google/callback", async (req, res) => {
+router28.get("/api/account/google/callback", async (req, res) => {
   const siteUrl = process.env.FRONTEND_URL || process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3003";
   try {
     await ensureTable2();
@@ -10499,7 +11282,7 @@ router27.get("/api/account/google/callback", async (req, res) => {
     return res.redirect(`${siteUrl2}/?auth_error=server`);
   }
 });
-router27.get("/api/account/orders", async (req, res) => {
+router28.get("/api/account/orders", async (req, res) => {
   try {
     const session = await getClientSession(req);
     if (!session) return res.status(401).json({ error: "Non connect\xE9." });
@@ -10532,7 +11315,7 @@ router27.get("/api/account/orders", async (req, res) => {
     return res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router27.get("/api/account/orders/:ref", async (req, res) => {
+router28.get("/api/account/orders/:ref", async (req, res) => {
   try {
     const session = await getClientSession(req);
     if (!session) return res.status(401).json({ error: "Non connect\xE9." });
@@ -10590,7 +11373,7 @@ async function ensureVerifTable() {
   }
   verifTableReady = true;
 }
-router27.get("/api/account/verification", async (req, res) => {
+router28.get("/api/account/verification", async (req, res) => {
   try {
     const session = await getClientSession(req);
     if (!session) return res.status(401).json({ error: "Non connect\xE9." });
@@ -10607,7 +11390,7 @@ router27.get("/api/account/verification", async (req, res) => {
     return res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router27.post("/api/account/verification", async (req, res) => {
+router28.post("/api/account/verification", async (req, res) => {
   try {
     const session = await getClientSession(req);
     if (!session) return res.status(401).json({ error: "Non connect\xE9." });
@@ -10671,7 +11454,7 @@ async function ensureAddressTable() {
   `);
   addressTableReady = true;
 }
-router27.get("/api/account/addresses", async (req, res) => {
+router28.get("/api/account/addresses", async (req, res) => {
   try {
     const session = await getClientSession(req);
     if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -10687,7 +11470,7 @@ router27.get("/api/account/addresses", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router27.post("/api/account/addresses", async (req, res) => {
+router28.post("/api/account/addresses", async (req, res) => {
   try {
     const session = await getClientSession(req);
     if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -10714,7 +11497,7 @@ router27.post("/api/account/addresses", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router27.delete("/api/account/addresses/:id", async (req, res) => {
+router28.delete("/api/account/addresses/:id", async (req, res) => {
   try {
     const session = await getClientSession(req);
     if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -10729,10 +11512,10 @@ router27.delete("/api/account/addresses/:id", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-var account_default = router27;
+var account_default = router28;
 
 // routes/orders.ts
-var import_express29 = __toESM(require("express"));
+var import_express30 = __toESM(require("express"));
 init_admin_db();
 init_db();
 var import_cloudinary2 = require("cloudinary");
@@ -10763,7 +11546,7 @@ async function uploadScreenshotToCloudinary(base64Data) {
     stream.end(buffer);
   });
 }
-var router28 = import_express29.default.Router();
+var router29 = import_express30.default.Router();
 function normalizeTogoPhone(raw) {
   const digits = String(raw ?? "").replace(/\D/g, "");
   const local = digits.startsWith("228") ? digits.slice(3) : digits;
@@ -10902,7 +11685,7 @@ async function validateOrderPricing(items, zone_livraison, delivery_fee_claimed,
     return { ok: true, subtotal: Number(total_claimed), fee: Number(delivery_fee_claimed), remise: Number(coupon_remise_claimed ?? 0) };
   }
 }
-router28.post("/api/orders", async (req, res) => {
+router29.post("/api/orders", async (req, res) => {
   try {
     await ensureOrderCols();
     await ensurePaymentTables();
@@ -11113,13 +11896,13 @@ router28.post("/api/orders", async (req, res) => {
     return res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
   }
 });
-var orders_default2 = router28;
+var orders_default2 = router29;
 
 // routes/mobile-money.ts
-var import_express30 = __toESM(require("express"));
+var import_express31 = __toESM(require("express"));
 init_db();
 init_admin_db();
-var router29 = import_express30.default.Router();
+var router30 = import_express31.default.Router();
 var FEDAPAY_BASE = "https://api.fedapay.com/v1";
 function fedapayHeaders() {
   return {
@@ -11131,7 +11914,7 @@ var OPERATOR_MODE = {
   flooz: "moov",
   yas: "moov"
 };
-router29.post("/api/orders/pay/mobile-money", async (req, res) => {
+router30.post("/api/orders/pay/mobile-money", async (req, res) => {
   try {
     const { orderId, orderRef, operator, phone, total, nom } = req.body;
     if (!orderId || !operator || !phone || !total) {
@@ -11208,7 +11991,7 @@ router29.post("/api/orders/pay/mobile-money", async (req, res) => {
     return res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router29.get("/api/orders/pay/status/:txId", async (req, res) => {
+router30.get("/api/orders/pay/status/:txId", async (req, res) => {
   try {
     const txId = Number(req.params.txId);
     const pool2 = db;
@@ -11223,7 +12006,7 @@ router29.get("/api/orders/pay/status/:txId", async (req, res) => {
     return res.status(500).json({ error: "Erreur statut." });
   }
 });
-router29.post("/api/webhooks/fedapay", async (req, res) => {
+router30.post("/api/webhooks/fedapay", async (req, res) => {
   try {
     const event = req.body;
     if (event.name !== "transaction.approved") {
@@ -11256,15 +12039,15 @@ router29.post("/api/webhooks/fedapay", async (req, res) => {
     return res.status(500).json({ error: "Erreur webhook." });
   }
 });
-var mobile_money_default = router29;
+var mobile_money_default = router30;
 
 // index.ts
 init_admin_db();
 
 // routes/admin/security-logs.ts
-var import_express31 = __toESM(require("express"));
-var router30 = import_express31.default.Router();
-router30.get("/api/admin/security-logs", async (req, res) => {
+var import_express32 = __toESM(require("express"));
+var router31 = import_express32.default.Router();
+router31.get("/api/admin/security-logs", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!["super_admin", "admin"].includes(session.role)) {
@@ -11274,12 +12057,12 @@ router30.get("/api/admin/security-logs", async (req, res) => {
   const logs = await getSecurityLogs(limit);
   res.json({ logs });
 });
-var security_logs_default = router30;
+var security_logs_default = router31;
 
 // routes/admin/rapports.ts
-var import_express32 = __toESM(require("express"));
+var import_express33 = __toESM(require("express"));
 init_db();
-var router31 = import_express32.default.Router();
+var router32 = import_express33.default.Router();
 function periodClause(col, periode) {
   switch (periode) {
     case "aujourd_hui":
@@ -11296,7 +12079,7 @@ function periodClause(col, periode) {
       return "1=1";
   }
 }
-router31.get("/api/admin/rapports", async (req, res) => {
+router32.get("/api/admin/rapports", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const type = req.query.type || "ventes";
@@ -11625,16 +12408,16 @@ router31.get("/api/admin/rapports", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur" });
   }
 });
-var rapports_default = router31;
+var rapports_default = router32;
 
 // routes/admin/tendances.ts
-var import_express33 = __toESM(require("express"));
+var import_express34 = __toESM(require("express"));
 init_db();
-var router32 = import_express33.default.Router();
+var router33 = import_express34.default.Router();
 var MOIS_LABELS = ["Jan", "F\xE9v", "Mar", "Avr", "Mai", "Jun", "Jul", "Ao\xFB", "Sep", "Oct", "Nov", "D\xE9c"];
 var SITE_JOIN = `LEFT JOIN orders _so ON _so.id = f.order_id AND _so.status = 'delivered'`;
 var SITE_COND = `(f.source IS NULL OR f.source != 'site_order' OR _so.id IS NOT NULL)`;
-router32.get("/api/admin/tendances", async (req, res) => {
+router33.get("/api/admin/tendances", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const periode = req.query.periode || "mensuelle";
@@ -11643,9 +12426,9 @@ router32.get("/api/admin/tendances", async (req, res) => {
   try {
     const [[statsRow]] = await db.execute(
       `SELECT
-         COUNT(*) AS nb_ventes,
+         COUNT(IF(f.retour_de IS NULL, 1, NULL)) AS nb_ventes,
          COALESCE(SUM(f.total), 0) AS ca,
-         COALESCE(AVG(f.total), 0) AS panier_moyen,
+         COALESCE(SUM(f.total) / NULLIF(COUNT(IF(f.retour_de IS NULL, 1, NULL)), 0), 0) AS panier_moyen,
          COALESCE(SUM(CASE WHEN f.statut_paiement = 'paye_total' THEN f.total ELSE COALESCE(f.montant_acompte, 0) END), 0) AS montant_paye_total
        FROM factures f
        ${SITE_JOIN}
@@ -11664,9 +12447,9 @@ router32.get("/api/admin/tendances", async (req, res) => {
       const [rows] = await db.execute(
         `SELECT
            MONTH(f.created_at) AS mois,
-           COUNT(*) AS nb_ventes,
+           COUNT(IF(f.retour_de IS NULL, 1, NULL)) AS nb_ventes,
            COALESCE(SUM(f.total), 0) AS ca,
-           COALESCE(AVG(f.total), 0) AS panier_moyen,
+           COALESCE(SUM(f.total) / NULLIF(COUNT(IF(f.retour_de IS NULL, 1, NULL)), 0), 0) AS panier_moyen,
            COALESCE(SUM(CASE WHEN f.statut_paiement = 'paye_total' THEN f.total ELSE COALESCE(f.montant_acompte, 0) END), 0) AS montant_paye
          FROM factures f
          ${SITE_JOIN}
@@ -11681,9 +12464,9 @@ router32.get("/api/admin/tendances", async (req, res) => {
       const [rows] = await db.execute(
         `SELECT
            QUARTER(f.created_at) AS mois,
-           COUNT(*) AS nb_ventes,
+           COUNT(IF(f.retour_de IS NULL, 1, NULL)) AS nb_ventes,
            COALESCE(SUM(f.total), 0) AS ca,
-           COALESCE(AVG(f.total), 0) AS panier_moyen,
+           COALESCE(SUM(f.total) / NULLIF(COUNT(IF(f.retour_de IS NULL, 1, NULL)), 0), 0) AS panier_moyen,
            COALESCE(SUM(CASE WHEN f.statut_paiement = 'paye_total' THEN f.total ELSE COALESCE(f.montant_acompte, 0) END), 0) AS montant_paye
          FROM factures f
          ${SITE_JOIN}
@@ -11698,9 +12481,9 @@ router32.get("/api/admin/tendances", async (req, res) => {
       const [rows] = await db.execute(
         `SELECT
            YEAR(f.created_at) AS mois,
-           COUNT(*) AS nb_ventes,
+           COUNT(IF(f.retour_de IS NULL, 1, NULL)) AS nb_ventes,
            COALESCE(SUM(f.total), 0) AS ca,
-           COALESCE(AVG(f.total), 0) AS panier_moyen,
+           COALESCE(SUM(f.total) / NULLIF(COUNT(IF(f.retour_de IS NULL, 1, NULL)), 0), 0) AS panier_moyen,
            COALESCE(SUM(CASE WHEN f.statut_paiement = 'paye_total' THEN f.total ELSE COALESCE(f.montant_acompte, 0) END), 0) AS montant_paye
          FROM factures f
          ${SITE_JOIN}
@@ -11768,7 +12551,7 @@ router32.get("/api/admin/tendances", async (req, res) => {
     const [methRows] = await db.execute(
       `SELECT
          COALESCE(f.mode_paiement, 'especes') AS methode,
-         COUNT(*) AS nb_ventes,
+         COUNT(IF(f.retour_de IS NULL, 1, NULL)) AS nb_ventes,
          COALESCE(SUM(CASE WHEN f.statut_paiement = 'paye_total' THEN f.total ELSE COALESCE(f.montant_acompte, 0) END), 0) AS montant
        FROM factures f
        ${SITE_JOIN}
@@ -11784,7 +12567,8 @@ router32.get("/api/admin/tendances", async (req, res) => {
       moov_money: "Moov Money",
       tmoney: "TMoney",
       virement_bancaire: "Virement bancaire",
-      mix_by_yas: "Mix by Yas"
+      mix_by_yas: "Mix by Yas",
+      mixte: "Mixte"
     };
     const methodesPaiement = methRows.map((r) => ({
       methode: METH_LABELS[String(r.methode)] ?? String(r.methode),
@@ -11823,12 +12607,12 @@ router32.get("/api/admin/tendances", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur" });
   }
 });
-var tendances_default = router32;
+var tendances_default = router33;
 
 // routes/admin/performance-produits.ts
-var import_express34 = __toESM(require("express"));
+var import_express35 = __toESM(require("express"));
 init_db();
-var router33 = import_express34.default.Router();
+var router34 = import_express35.default.Router();
 async function ensurePrixAchat() {
   try {
     await db.execute(`ALTER TABLE products ADD COLUMN prix_achat DECIMAL(12,2) NULL DEFAULT NULL`);
@@ -11836,7 +12620,7 @@ async function ensurePrixAchat() {
   }
 }
 ensurePrixAchat().catch(console.error);
-router33.get("/api/admin/performance-produits", async (req, res) => {
+router34.get("/api/admin/performance-produits", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   const dateDebut = req.query.date_debut || new Date((/* @__PURE__ */ new Date()).getFullYear(), (/* @__PURE__ */ new Date()).getMonth(), 1).toISOString().slice(0, 10);
@@ -11857,7 +12641,7 @@ router33.get("/api/admin/performance-produits", async (req, res) => {
            (SELECT p.prix_achat FROM products p WHERE p.reference = jt.ref LIMIT 1) AS prix_achat,
            SUM(jt.qty)           AS quantite,
            SUM(jt.total)         AS ca,
-           COUNT(DISTINCT f.id)  AS nb_ventes
+           COUNT(DISTINCT IF(f.retour_de IS NULL, f.id, NULL)) AS nb_ventes
          FROM factures f,
          JSON_TABLE(
            f.items, '$[*]'
@@ -11949,13 +12733,13 @@ router33.get("/api/admin/performance-produits", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur" });
   }
 });
-var performance_produits_default = router33;
+var performance_produits_default = router34;
 
 // routes/admin/whatsapp-inbox.ts
-var import_express35 = __toESM(require("express"));
+var import_express36 = __toESM(require("express"));
 init_db();
 init_admin_db();
-var router34 = import_express35.default.Router();
+var router35 = import_express36.default.Router();
 var WA_GRAPH = "https://graph.facebook.com/v18.0";
 async function ensureWaMessagesCols() {
   const alters = [
@@ -11971,7 +12755,7 @@ async function ensureWaMessagesCols() {
     }
   }
 }
-router34.get("/api/admin/whatsapp/webhook", async (req, res) => {
+router35.get("/api/admin/whatsapp/webhook", async (req, res) => {
   const mode = req.query["hub.mode"];
   const token = req.query["hub.verify_token"];
   const challenge = req.query["hub.challenge"];
@@ -11982,7 +12766,7 @@ router34.get("/api/admin/whatsapp/webhook", async (req, res) => {
   }
   return res.status(403).end();
 });
-router34.post("/api/admin/whatsapp/webhook", async (req, res) => {
+router35.post("/api/admin/whatsapp/webhook", async (req, res) => {
   res.sendStatus(200);
   try {
     const value = req.body?.entry?.[0]?.changes?.[0]?.value;
@@ -12027,7 +12811,7 @@ router34.post("/api/admin/whatsapp/webhook", async (req, res) => {
     console.error("[webhook/whatsapp/inbound]", err);
   }
 });
-router34.get("/api/admin/whatsapp/threads", async (req, res) => {
+router35.get("/api/admin/whatsapp/threads", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9" });
   if (!sessionCan(session, "boutique", "whatsapp")) return res.status(403).json({ error: "Acc\xE8s refus\xE9" });
@@ -12062,7 +12846,7 @@ router34.get("/api/admin/whatsapp/threads", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur" });
   }
 });
-router34.get("/api/admin/whatsapp/threads/:phone", async (req, res) => {
+router35.get("/api/admin/whatsapp/threads/:phone", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9" });
   if (!sessionCan(session, "boutique", "whatsapp")) return res.status(403).json({ error: "Acc\xE8s refus\xE9" });
@@ -12087,7 +12871,7 @@ router34.get("/api/admin/whatsapp/threads/:phone", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur" });
   }
 });
-router34.get("/api/admin/whatsapp/media/:mediaId", async (req, res) => {
+router35.get("/api/admin/whatsapp/media/:mediaId", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).end();
   if (!sessionCan(session, "boutique", "whatsapp")) return res.status(403).end();
@@ -12114,7 +12898,7 @@ router34.get("/api/admin/whatsapp/media/:mediaId", async (req, res) => {
     res.status(500).end();
   }
 });
-router34.post("/api/admin/whatsapp/threads/:phone/send", async (req, res) => {
+router35.post("/api/admin/whatsapp/threads/:phone/send", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9" });
   if (!sessionCan(session, "boutique", "whatsapp")) return res.status(403).json({ error: "Acc\xE8s refus\xE9" });
@@ -12132,7 +12916,7 @@ router34.post("/api/admin/whatsapp/threads/:phone/send", async (req, res) => {
   emitAdminEvent("message", { type_action: "sent", to: phone });
   res.json({ ok: true });
 });
-router34.post("/api/admin/whatsapp/threads/:phone/send-image", async (req, res) => {
+router35.post("/api/admin/whatsapp/threads/:phone/send-image", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9" });
   if (!sessionCan(session, "boutique", "whatsapp")) return res.status(403).json({ error: "Acc\xE8s refus\xE9" });
@@ -12157,7 +12941,7 @@ router34.post("/api/admin/whatsapp/threads/:phone/send-image", async (req, res) 
   });
   res.json({ ok: true });
 });
-router34.post("/api/admin/whatsapp/threads/:phone/send-audio", async (req, res) => {
+router35.post("/api/admin/whatsapp/threads/:phone/send-audio", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9" });
   if (!sessionCan(session, "boutique", "whatsapp")) return res.status(403).json({ error: "Acc\xE8s refus\xE9" });
@@ -12181,7 +12965,7 @@ router34.post("/api/admin/whatsapp/threads/:phone/send-audio", async (req, res) 
   });
   res.json({ ok: true });
 });
-router34.delete("/api/admin/whatsapp/threads/:phone", async (req, res) => {
+router35.delete("/api/admin/whatsapp/threads/:phone", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9" });
   if (!sessionCan(session, "boutique", "whatsapp")) return res.status(403).json({ error: "Acc\xE8s refus\xE9" });
@@ -12194,13 +12978,13 @@ router34.delete("/api/admin/whatsapp/threads/:phone", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur" });
   }
 });
-var whatsapp_inbox_default = router34;
+var whatsapp_inbox_default = router35;
 
 // routes/whatsapp-webhook.ts
-var import_express36 = __toESM(require("express"));
+var import_express37 = __toESM(require("express"));
 init_db();
 init_admin_db();
-var router35 = import_express36.default.Router();
+var router36 = import_express37.default.Router();
 var FALLBACK_VERIFY_TOKEN = process.env.WA_VERIFY_TOKEN ?? "togolese_webhook";
 async function ensureWaMessagesTable() {
   try {
@@ -12223,7 +13007,7 @@ async function ensureWaMessagesTable() {
     console.error("[ensureWaMessagesTable]", err);
   }
 }
-router35.get("/api/webhooks/whatsapp", async (req, res) => {
+router36.get("/api/webhooks/whatsapp", async (req, res) => {
   const mode = req.query["hub.mode"];
   const token = req.query["hub.verify_token"];
   const challenge = req.query["hub.challenge"];
@@ -12233,7 +13017,7 @@ router35.get("/api/webhooks/whatsapp", async (req, res) => {
   }
   return res.status(403).end();
 });
-router35.post("/api/webhooks/whatsapp", async (req, res) => {
+router36.post("/api/webhooks/whatsapp", async (req, res) => {
   res.sendStatus(200);
   try {
     const value = req.body?.entry?.[0]?.changes?.[0]?.value;
@@ -12271,13 +13055,13 @@ router35.post("/api/webhooks/whatsapp", async (req, res) => {
     console.error("[webhook/whatsapp]", err);
   }
 });
-var whatsapp_webhook_default = router35;
+var whatsapp_webhook_default = router36;
 
 // routes/analytics.ts
-var import_express37 = __toESM(require("express"));
+var import_express38 = __toESM(require("express"));
 init_db();
 var import_http = __toESM(require("http"));
-var router36 = import_express37.default.Router();
+var router37 = import_express38.default.Router();
 async function ensurePageViewsTable() {
   await db.execute(`
     CREATE TABLE IF NOT EXISTS page_views (
@@ -12357,7 +13141,7 @@ function getClientIp(req) {
   }
   return req.socket?.remoteAddress ?? "";
 }
-router36.post("/api/analytics/hit", async (req, res) => {
+router37.post("/api/analytics/hit", async (req, res) => {
   try {
     const { page, referrer, device, session_id, visitor_id } = req.body;
     if (!page || !session_id) return res.status(400).json({ ok: false });
@@ -12391,7 +13175,7 @@ router36.post("/api/analytics/hit", async (req, res) => {
   }
 });
 var JOURS = ["", "Dim", "Lun", "Mar", "Mer", "Jeu", "Ven", "Sam"];
-router36.get("/api/admin/analytics", async (req, res) => {
+router37.get("/api/admin/analytics", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   try {
@@ -12578,13 +13362,13 @@ router36.get("/api/admin/analytics", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur" });
   }
 });
-var analytics_default = router36;
+var analytics_default = router37;
 
 // routes/referrals.ts
-var import_express38 = __toESM(require("express"));
+var import_express39 = __toESM(require("express"));
 init_db();
 init_admin_db();
-var router37 = import_express38.default.Router();
+var router38 = import_express39.default.Router();
 async function ensureReferralsTable() {
   await db.execute(`
     CREATE TABLE IF NOT EXISTS referrals (
@@ -12622,7 +13406,7 @@ async function uniqueCode(nom) {
   }
   return generateCode2(nom) + Date.now().toString(36).slice(-3).toUpperCase();
 }
-router37.post("/api/referrals", async (req, res) => {
+router38.post("/api/referrals", async (req, res) => {
   try {
     const { nom, telephone } = req.body;
     if (!nom?.trim() || !telephone?.trim()) {
@@ -12653,7 +13437,7 @@ router37.post("/api/referrals", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router37.get("/api/referrals", async (req, res) => {
+router38.get("/api/referrals", async (req, res) => {
   try {
     const code = String(req.query.code ?? "").trim().toUpperCase();
     if (!code) return res.status(400).json({ error: "Code manquant." });
@@ -12668,7 +13452,7 @@ router37.get("/api/referrals", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router37.get("/api/referrals/validate", async (req, res) => {
+router38.get("/api/referrals/validate", async (req, res) => {
   try {
     const code = String(req.query.code ?? "").trim().toUpperCase();
     if (!code) return res.status(400).json({ valid: false });
@@ -12683,7 +13467,7 @@ router37.get("/api/referrals/validate", async (req, res) => {
     res.status(500).json({ valid: false });
   }
 });
-router37.get("/api/admin/referrals/settings", async (req, res) => {
+router38.get("/api/admin/referrals/settings", async (req, res) => {
   try {
     const session = await getSession(req);
     if (!session) return res.status(401).json({ error: "Non authentifi\xE9." });
@@ -12700,7 +13484,7 @@ router37.get("/api/admin/referrals/settings", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router37.post("/api/admin/referrals/settings", async (req, res) => {
+router38.post("/api/admin/referrals/settings", async (req, res) => {
   try {
     const session = await getSession(req);
     if (!session) return res.status(401).json({ error: "Non authentifi\xE9." });
@@ -12719,7 +13503,7 @@ router37.post("/api/admin/referrals/settings", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router37.delete("/api/admin/referrals/:id", async (req, res) => {
+router38.delete("/api/admin/referrals/:id", async (req, res) => {
   try {
     const session = await getSession(req);
     if (!session) return res.status(401).json({ error: "Non authentifi\xE9." });
@@ -12735,7 +13519,7 @@ router37.delete("/api/admin/referrals/:id", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-router37.post("/api/admin/referrals", async (req, res) => {
+router38.post("/api/admin/referrals", async (req, res) => {
   try {
     const session = await getSession(req);
     if (!session) return res.status(401).json({ error: "Non authentifi\xE9." });
@@ -12766,13 +13550,13 @@ router37.post("/api/admin/referrals", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
-var referrals_default = router37;
+var referrals_default = router38;
 
 // routes/admin/delivery-zones.ts
-var import_express39 = __toESM(require("express"));
+var import_express40 = __toESM(require("express"));
 init_admin_db();
 init_db();
-var router38 = import_express39.default.Router();
+var router39 = import_express40.default.Router();
 async function ensureDeliveryZonesTable() {
   await db.execute(`
     CREATE TABLE IF NOT EXISTS delivery_zones (
@@ -12791,7 +13575,7 @@ async function ensureDeliveryZonesTable() {
   }
 }
 ensureDeliveryZonesTable().catch(console.error);
-router38.get("/api/admin/delivery-zones", async (req, res) => {
+router39.get("/api/admin/delivery-zones", async (req, res) => {
   try {
     const session = await getSession(req);
     if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -12801,7 +13585,7 @@ router38.get("/api/admin/delivery-zones", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
   }
 });
-router38.post("/api/admin/delivery-zones", async (req, res) => {
+router39.post("/api/admin/delivery-zones", async (req, res) => {
   try {
     const session = await getSession(req);
     if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -12829,7 +13613,7 @@ router38.post("/api/admin/delivery-zones", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
   }
 });
-router38.delete("/api/admin/delivery-zones/:id", async (req, res) => {
+router39.delete("/api/admin/delivery-zones/:id", async (req, res) => {
   try {
     const session = await getSession(req);
     if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -12842,13 +13626,13 @@ router38.delete("/api/admin/delivery-zones/:id", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
   }
 });
-var delivery_zones_default = router38;
+var delivery_zones_default = router39;
 
 // routes/admin/coupons.ts
-var import_express40 = __toESM(require("express"));
+var import_express41 = __toESM(require("express"));
 init_admin_db();
 init_db();
-var router39 = import_express40.default.Router();
+var router40 = import_express41.default.Router();
 async function ensureCouponsTable2() {
   await db.execute(`
     CREATE TABLE IF NOT EXISTS coupons (
@@ -12879,7 +13663,7 @@ async function ensureCouponsTable2() {
   }
 }
 ensureCouponsTable2().catch(console.error);
-router39.get("/api/admin/coupons", async (req, res) => {
+router40.get("/api/admin/coupons", async (req, res) => {
   try {
     const session = await getSession(req);
     if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -12889,7 +13673,7 @@ router39.get("/api/admin/coupons", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
   }
 });
-router39.post("/api/admin/coupons", async (req, res) => {
+router40.post("/api/admin/coupons", async (req, res) => {
   try {
     const session = await getSession(req);
     if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -12920,11 +13704,11 @@ router39.post("/api/admin/coupons", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
   }
 });
-var coupons_default = router39;
+var coupons_default = router40;
 
 // routes/admin/social.ts
-var import_express41 = __toESM(require("express"));
-var router40 = import_express41.default.Router();
+var import_express42 = __toESM(require("express"));
+var router41 = import_express42.default.Router();
 var N8N_WEBHOOK = "https://n8n.togolese.fr/webhook/facebook-publisher";
 var AD_ACCOUNT_ID = "act_976291178146381";
 var PAGE_ID = "1110500725482756";
@@ -12995,7 +13779,7 @@ async function boostPost(postId, budgetPerDay, days) {
   }, token);
   return ad.id;
 }
-router40.post("/api/admin/social/publish", async (req, res) => {
+router41.post("/api/admin/social/publish", async (req, res) => {
   try {
     const session = await getSession(req);
     if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -13034,19 +13818,19 @@ router40.post("/api/admin/social/publish", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
   }
 });
-var social_default = router40;
+var social_default = router41;
 
 // routes/admin/whatsapp-campagne.ts
-var import_express42 = __toESM(require("express"));
+var import_express43 = __toESM(require("express"));
 init_db();
-var router41 = import_express42.default.Router();
+var router42 = import_express43.default.Router();
 function formatTgPhone(num) {
   const digits = num.replace(/[\s+\-()]/g, "");
   if (digits.startsWith("228")) return digits;
   if (digits.startsWith("0")) return `228${digits.slice(1)}`;
   return `228${digits}`;
 }
-router41.get("/api/admin/whatsapp-campagne/test-credentials", async (req, res) => {
+router42.get("/api/admin/whatsapp-campagne/test-credentials", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!isAdminRole(session)) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
@@ -13060,7 +13844,7 @@ router41.get("/api/admin/whatsapp-campagne/test-credentials", async (req, res) =
   const data = await r.json();
   res.json({ status: r.status, phoneId, data });
 });
-router41.get("/api/admin/whatsapp-campagne/preview", async (req, res) => {
+router42.get("/api/admin/whatsapp-campagne/preview", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!sessionCan(session, "boutique", "whatsapp-campagne")) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
@@ -13087,7 +13871,7 @@ router41.get("/api/admin/whatsapp-campagne/preview", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router41.post("/api/admin/whatsapp-campagne/send", async (req, res) => {
+router42.post("/api/admin/whatsapp-campagne/send", async (req, res) => {
   console.log("[campagne] POST /send received, body:", JSON.stringify(req.body).slice(0, 200));
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -13144,10 +13928,10 @@ router41.post("/api/admin/whatsapp-campagne/send", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-var whatsapp_campagne_default = router41;
+var whatsapp_campagne_default = router42;
 
 // routes/admin/livreur-inscriptions.ts
-var import_express43 = __toESM(require("express"));
+var import_express44 = __toESM(require("express"));
 var import_bcryptjs4 = __toESM(require("bcryptjs"));
 var import_cloudinary3 = require("cloudinary");
 init_admin_db();
@@ -13157,7 +13941,7 @@ import_cloudinary3.v2.config({
   api_key: process.env.CLOUDINARY_API_KEY,
   api_secret: process.env.CLOUDINARY_API_SECRET
 });
-var router42 = import_express43.default.Router();
+var router43 = import_express44.default.Router();
 async function requireAdmin(req, res) {
   const session = await getSession(req);
   if (!session) {
@@ -13182,7 +13966,7 @@ async function uploadBase64ToCloudinary(base64) {
     );
   });
 }
-router42.post("/api/livreur/inscription", async (req, res) => {
+router43.post("/api/livreur/inscription", async (req, res) => {
   try {
     await ensureLivreurInscriptionsTable();
     const { nom, telephone, numero_plaque, password, carte_identite } = req.body;
@@ -13231,7 +14015,7 @@ router42.post("/api/livreur/inscription", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
   }
 });
-router42.get("/api/admin/livreur-inscriptions", async (req, res) => {
+router43.get("/api/admin/livreur-inscriptions", async (req, res) => {
   const session = await requireAdmin(req, res);
   if (!session) return;
   try {
@@ -13242,7 +14026,7 @@ router42.get("/api/admin/livreur-inscriptions", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
   }
 });
-router42.post("/api/admin/livreur-inscriptions/:id/approve", async (req, res) => {
+router43.post("/api/admin/livreur-inscriptions/:id/approve", async (req, res) => {
   const session = await requireAdmin(req, res);
   if (!session) return;
   try {
@@ -13269,7 +14053,7 @@ router42.post("/api/admin/livreur-inscriptions/:id/approve", async (req, res) =>
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
   }
 });
-router42.post("/api/admin/livreur-inscriptions/:id/reject", async (req, res) => {
+router43.post("/api/admin/livreur-inscriptions/:id/reject", async (req, res) => {
   const session = await requireAdmin(req, res);
   if (!session) return;
   try {
@@ -13286,13 +14070,13 @@ router42.post("/api/admin/livreur-inscriptions/:id/reject", async (req, res) => 
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
   }
 });
-var livreur_inscriptions_default = router42;
+var livreur_inscriptions_default = router43;
 
 // routes/admin/entrepots.ts
-var import_express44 = __toESM(require("express"));
+var import_express45 = __toESM(require("express"));
 init_admin_db();
-var router43 = import_express44.default.Router();
-router43.get("/api/admin/entrepots", async (req, res) => {
+var router44 = import_express45.default.Router();
+router44.get("/api/admin/entrepots", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!["super_admin", "admin"].includes(session.role) && !hasPageAccess(session.role, session.permissions, "magasin", "entrepots")) {
@@ -13305,7 +14089,7 @@ router43.get("/api/admin/entrepots", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router43.post("/api/admin/entrepots", async (req, res) => {
+router44.post("/api/admin/entrepots", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!["super_admin", "admin"].includes(session.role) && !hasPageAccess(session.role, session.permissions, "magasin", "entrepots")) {
@@ -13320,7 +14104,7 @@ router43.post("/api/admin/entrepots", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router43.delete("/api/admin/entrepots/:id", async (req, res) => {
+router44.delete("/api/admin/entrepots/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!["super_admin", "admin"].includes(session.role) && !hasPageAccess(session.role, session.permissions, "magasin", "entrepots")) {
@@ -13333,13 +14117,13 @@ router43.delete("/api/admin/entrepots/:id", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-var entrepots_default = router43;
+var entrepots_default = router44;
 
 // routes/admin/tombola.ts
-var import_express45 = __toESM(require("express"));
+var import_express46 = __toESM(require("express"));
 init_admin_db();
-var router44 = import_express45.default.Router();
-router44.get("/api/admin/tombola", async (req, res) => {
+var router45 = import_express46.default.Router();
+router45.get("/api/admin/tombola", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non authentifi\xE9" });
   try {
@@ -13349,7 +14133,7 @@ router44.get("/api/admin/tombola", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur" });
   }
 });
-router44.post("/api/admin/tombola", async (req, res) => {
+router45.post("/api/admin/tombola", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non authentifi\xE9" });
   const { id, nom, min_montant, min_participants, prize_description, statut } = req.body;
@@ -13377,7 +14161,7 @@ router44.post("/api/admin/tombola", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur" });
   }
 });
-router44.get("/api/admin/tombola/:id/participants", async (req, res) => {
+router45.get("/api/admin/tombola/:id/participants", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non authentifi\xE9" });
   try {
@@ -13392,7 +14176,7 @@ router44.get("/api/admin/tombola/:id/participants", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur" });
   }
 });
-router44.post("/api/admin/tombola/:id/spin", async (req, res) => {
+router45.post("/api/admin/tombola/:id/spin", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non authentifi\xE9" });
   const { winner_facture_id } = req.body;
@@ -13408,7 +14192,7 @@ router44.post("/api/admin/tombola/:id/spin", async (req, res) => {
     res.status(500).json({ error: e instanceof Error ? e.message : "Erreur serveur" });
   }
 });
-router44.post("/api/admin/tombola/:id/notify", async (req, res) => {
+router45.post("/api/admin/tombola/:id/notify", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non authentifi\xE9" });
   try {
@@ -13427,7 +14211,7 @@ router44.post("/api/admin/tombola/:id/notify", async (req, res) => {
     res.status(500).json({ error: e instanceof Error ? e.message : "Erreur envoi WhatsApp" });
   }
 });
-router44.delete("/api/admin/tombola/:id", async (req, res) => {
+router45.delete("/api/admin/tombola/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non authentifi\xE9" });
   try {
@@ -13437,16 +14221,16 @@ router44.delete("/api/admin/tombola/:id", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur" });
   }
 });
-var tombola_default = router44;
+var tombola_default = router45;
 
 // routes/admin/backup.ts
-var import_express46 = __toESM(require("express"));
+var import_express47 = __toESM(require("express"));
 var import_child_process = require("child_process");
 var import_zlib = require("zlib");
 var import_fs = require("fs");
 var import_path = require("path");
 var import_promise2 = __toESM(require("mysql2/promise"));
-var router45 = import_express46.default.Router();
+var router46 = import_express47.default.Router();
 var BACKUP_DIR = "/tmp/togolese-backups";
 var MAX_BACKUPS = 7;
 function ensureDir() {
@@ -13626,7 +14410,7 @@ async function runBackup() {
   const { size } = (0, import_fs.statSync)(filepath);
   return { filename, filepath, size };
 }
-router45.post("/api/admin/backup", async (req, res) => {
+router46.post("/api/admin/backup", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!["super_admin", "admin"].includes(session.role)) {
@@ -13648,7 +14432,7 @@ router45.post("/api/admin/backup", async (req, res) => {
     res.status(500).json({ error: "\xC9chec de la sauvegarde : " + err.message });
   }
 });
-router45.get("/api/admin/backups", async (req, res) => {
+router46.get("/api/admin/backups", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!["super_admin", "admin"].includes(session.role)) {
@@ -13660,7 +14444,7 @@ router45.get("/api/admin/backups", async (req, res) => {
     lastNightly: lastNightlyRun ? lastNightlyRun.toISOString() : null
   });
 });
-router45.get("/api/admin/backups/:filename", async (req, res) => {
+router46.get("/api/admin/backups/:filename", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!["super_admin", "admin"].includes(session.role)) {
@@ -13701,7 +14485,7 @@ function startNightlyScheduler() {
   }, 60 * 60 * 1e3);
 }
 startNightlyScheduler();
-var backup_default = router45;
+var backup_default = router46;
 
 // lib/review-notifier.ts
 init_db();
@@ -13803,7 +14587,7 @@ async function getPrevisions() {
               SUM(IF(type = 'sortie', quantite, -quantite)) AS unites,
               SUM(IF(type = 'sortie', 1, -1))               AS ventes
        FROM boutique_mouvements
-       WHERE (type = 'sortie' OR (type = 'entree' AND motif = 'Annulation vente'))
+       WHERE (type = 'sortie' OR (type = 'entree' AND motif IN ('Annulation vente', 'Retour client')))
          AND created_at >= NOW() - INTERVAL ? DAY
        GROUP BY produit_id
      ) s ON s.produit_id = p.id
@@ -13852,7 +14636,7 @@ async function getAnomalies() {
        JOIN factures b ON b.id > a.id AND b.client_nom <=> a.client_nom AND b.client_tel <=> a.client_tel
                       AND b.total = a.total AND b.items = a.items
                       AND b.created_at <= a.created_at + INTERVAL 10 MINUTE
-       WHERE a.created_at >= NOW() - INTERVAL ? DAY AND a.statut <> 'annule' AND b.statut <> 'annule'
+       WHERE a.created_at >= NOW() - INTERVAL ? DAY AND a.statut <> 'annule' AND b.statut <> 'annule' AND a.retour_de IS NULL
        ORDER BY b.id DESC`,
       [PERIOD_DAYS]
     ),
@@ -13898,17 +14682,17 @@ async function getAnomalies() {
 var VENTE_SQL = `f.statut <> 'annule' AND (COALESCE(f.source, '') <> 'site_order' OR EXISTS (
   SELECT 1 FROM orders o WHERE o.id = f.order_id AND o.status = 'delivered'))
   AND f.created_at >= NOW() - INTERVAL ${PERIOD_DAYS * 2} DAY`;
-var RECENT_SQL = `f.created_at >= NOW() - INTERVAL ${PERIOD_DAYS} DAY`;
+var RECENT_SQL2 = `f.created_at >= NOW() - INTERVAL ${PERIOD_DAYS} DAY`;
 async function getVentes() {
   const [[totaux], [produits]] = await Promise.all([
     db.query(
-      `SELECT ${RECENT_SQL} AS recent, COUNT(*) AS nombre, COALESCE(SUM(f.total), 0) AS ca
+      `SELECT ${RECENT_SQL2} AS recent, COUNT(IF(f.retour_de IS NULL, 1, NULL)) AS nombre, COALESCE(SUM(f.total), 0) AS ca
        FROM factures f WHERE ${VENTE_SQL} GROUP BY recent`
     ),
     db.query(
       `SELECT COALESCE(MAX(p.nom), MAX(j.nom)) AS nom, -- the product, not one of its variants
-              SUM(IF(${RECENT_SQL}, j.total, 0)) AS maintenant,
-              SUM(IF(${RECENT_SQL}, 0, j.total)) AS avant
+              SUM(IF(${RECENT_SQL2}, j.total, 0)) AS maintenant,
+              SUM(IF(${RECENT_SQL2}, 0, j.total)) AS avant
        FROM factures f, JSON_TABLE(f.items, '$[*]' COLUMNS (
          nom        VARCHAR(255)  PATH '$.nom',
          produit_id INT           PATH '$.produit_id',
@@ -14077,7 +14861,7 @@ async function startDailySummary() {
 (0, import_dotenv.config)({ path: (0, import_path2.resolve)(process.cwd(), ".env") });
 (0, import_dotenv.config)({ path: (0, import_path2.resolve)(__dirname, "../.env.local") });
 (0, import_dotenv.config)({ path: (0, import_path2.resolve)(__dirname, "../.env") });
-var app = (0, import_express47.default)();
+var app = (0, import_express48.default)();
 var PORT = Number(process.env.PORT) || 4e3;
 function splitEnvList(value) {
   return value?.split(",").map((v) => v.trim()).filter(Boolean) ?? [];
@@ -14158,8 +14942,8 @@ var reviewsLimiter = (0, import_express_rate_limit.rateLimit)({
   message: { error: "Trop d'avis soumis. R\xE9essayez dans 10 minutes." }
 });
 app.use("/api/reviews", reviewsLimiter);
-app.use(import_express47.default.json({ limit: "15mb" }));
-app.use(import_express47.default.urlencoded({ extended: true, limit: "15mb" }));
+app.use(import_express48.default.json({ limit: "15mb" }));
+app.use(import_express48.default.urlencoded({ extended: true, limit: "15mb" }));
 app.use((0, import_cookie_parser.default)());
 app.use(admin_policy_default);
 app.use(auth_default);
@@ -14168,6 +14952,7 @@ app.use(variants_default);
 app.use(stock_default);
 app.use(stock_boutique_default);
 app.use(ventes_default);
+app.use(ventes_outils_default);
 app.use(creances_default);
 app.use(livraisons_default);
 app.use(finance_default);

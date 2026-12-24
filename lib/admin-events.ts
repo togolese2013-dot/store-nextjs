@@ -17,7 +17,8 @@ export type AdminEventType =
   | "commande"
   | "produit"
   | "finance"
-  | "livraison";
+  | "livraison"
+  | "remise";
 
 export function emitAdminEvent(type: AdminEventType) {
   adminEmitter.emit("admin", { type, ts: Date.now() });

@@ -27,6 +27,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
 
   return (
     <AdminShell
+      id={session.id}
       nom={session.nom}
       role={role}
       poste={session.poste ?? null}

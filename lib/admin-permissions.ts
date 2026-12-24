@@ -54,6 +54,8 @@ export const ADMIN_MODULES: Record<ModuleKey, ModuleDef> = {
       { id: "create_vente",          label: "Créer une vente" },
       { id: "edit_vente",            label: "Modifier une vente" },
       { id: "add_paiement",          label: "Enregistrer un paiement" },
+      { id: "retour_vente",          label: "Faire un retour ou un échange" },
+      { id: "objectifs",             label: "Mes objectifs" },
       { id: "stock_ajustement",      label: "Ajuster le stock boutique" },
     ],
   },

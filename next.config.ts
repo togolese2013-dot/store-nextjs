@@ -10,7 +10,7 @@ const securityHeaders = [
   // Control referrer information sent with requests
   { key: "Referrer-Policy",        value: "strict-origin-when-cross-origin" },
   // Restrict browser features
-  { key: "Permissions-Policy",     value: "camera=(), microphone=(), geolocation=(self), payment=()" },
+  { key: "Permissions-Policy",     value: "camera=(self), microphone=(), geolocation=(self), payment=()" },
   // Force HTTPS for 1 year (only effective in production with valid SSL)
   { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
   // Basic XSS protection for older browsers

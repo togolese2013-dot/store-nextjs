@@ -15,7 +15,7 @@ import VentesTable from "@/components/admin/VentesTable";
 import VentesStats, { type VentesStatsData } from "@/components/admin/VentesStats";
 import VentesFilterBar, { fromAddress, hasFilters, toParams } from "@/components/admin/VentesFilterBar";
 import type { VentesFilters } from "@/components/admin/VentesFilterBar";
-import { VENTE_FLASH_KEY } from "@/components/admin/NouvelleVente";
+import RetourVente from "@/components/admin/RetourVente";
 
 /* ─── Types ─── */
 
@@ -30,6 +30,7 @@ interface Props {
   canDelete?:        boolean;
   /** Confirming a delivery also records the payment */
   canDeliver?:       boolean;
+  canReturn?:        boolean;
 }
 
 /* ─── Constants ─── */
@@ -79,7 +80,7 @@ function offsetFromAddress(): number {
 export default function VentesManager({
   initialFactures, initialLivraisons,
   initialStats, totalFactures, totalLivraisons,
-  canCreate = true, canEdit = true, canDelete = true, canDeliver = true,
+  canCreate = true, canEdit = true, canDelete = true, canDeliver = true, canReturn = false,
 }: Props) {
 
   /* ── State principal ── */
@@ -105,18 +106,11 @@ export default function VentesManager({
   const [confirming, setConfirming] = useState<Omit<ConfirmationProps, "onClose"> | null>(null);
   const [cancelState, setCancelState] = useState<CancelState | null>(null);
   const [printFacture, setPrintFacture] = useState<Facture | null>(null);
+  const [returning,    setReturning]    = useState<Facture | null>(null);
 
   const router = useRouter();
 
   function showFlash(msg: string) { setFlash(msg); setTimeout(() => setFlash(""), 3500); }
-
-  // Left by the "Nouvelle vente" page
-  useEffect(() => {
-    const message = sessionStorage.getItem(VENTE_FLASH_KEY);
-    if (!message) return;
-    sessionStorage.removeItem(VENTE_FLASH_KEY);
-    showFlash(message);
-  }, []);
 
   /* ── Fetch tableau ── */
   /** Resolves to false when the list could not be loaded. */
@@ -335,6 +329,8 @@ export default function VentesManager({
               canEdit={canEdit}
               canDelete={canDelete}
               canDeliver={canDeliver}
+              canReturn={canReturn}
+              onReturn={setReturning}
               onView={handleView}
               onEdit={handleEdit}
               onPrint={handlePrint}
@@ -396,8 +392,8 @@ export default function VentesManager({
                   </button>
                 </div>
               )}
-              {/* Mode paiement */}
-              <div>
+              {/* Mode paiement: a sale paid in several ways keeps the detail of each one */}
+              {editState.facture.mode_paiement !== "mixte" && <div>
                 <p className="mb-2 text-sm font-semibold text-slate-700">Mode de paiement</p>
                 <div className="grid grid-cols-2 gap-2">
                   {MODES_PAIEMENT.map(m => (
@@ -409,7 +405,7 @@ export default function VentesManager({
                     </button>
                   ))}
                 </div>
-              </div>
+              </div>}
               {editState.error && (
                 <div className="flex items-center gap-2 px-3 py-2.5 bg-red-100 rounded-[10px] text-red-800 text-sm">
                   <AlertTriangle className="w-4 h-4 shrink-0" /> {editState.error}
@@ -440,6 +436,11 @@ export default function VentesManager({
       {/* ════════════════════════════════════
           MODAL ANNULER VENTE
       ════════════════════════════════════ */}
+      {returning && (
+        <RetourVente facture={returning} canExchange={canCreate} onClose={() => setReturning(null)}
+          onDone={() => { setReturning(null); showFlash("Retour enregistré ✓"); fetchTab(filters, offset); }} />
+      )}
+
       {cancelState && (
         <Fenetre title="Annuler cette vente ?" subtitle={`${cancelState.facture.client_nom} · ${cancelState.facture.reference}`} busy={cancelState.saving} onClose={() => setCancelState(null)}>
             <div className="space-y-4 text-sm">

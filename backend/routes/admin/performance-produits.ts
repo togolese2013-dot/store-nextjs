@@ -43,7 +43,7 @@ router.get("/api/admin/performance-produits", async (req, res) => {
            (SELECT p.prix_achat FROM products p WHERE p.reference = jt.ref LIMIT 1) AS prix_achat,
            SUM(jt.qty)           AS quantite,
            SUM(jt.total)         AS ca,
-           COUNT(DISTINCT f.id)  AS nb_ventes
+           COUNT(DISTINCT IF(f.retour_de IS NULL, f.id, NULL)) AS nb_ventes
          FROM factures f,
          JSON_TABLE(
            f.items, '$[*]'

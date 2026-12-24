@@ -2,9 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, Banknote, Check, ChevronLeft, Loader2, MapPin, Phone, Printer, User, X } from "lucide-react";
+import { AlertTriangle, Banknote, Check, ChevronLeft, Loader2, MapPin, MessageCircle, Phone, Printer, Undo2, User, X } from "lucide-react";
 import type { Facture, FactureItem } from "@/lib/admin-db";
+import { lienRecu, recuOf } from "@/lib/recu";
 import { formatPrice } from "@/lib/utils";
+import RetourVente from "@/components/admin/RetourVente";
 import BoutiqueDocPrint from "@/components/admin/BoutiqueDocPrint";
 import type { PrintItem } from "@/components/admin/BoutiqueDocPrint";
 import { AMBER, GREEN, GREY, MODES, RED, Tag } from "@/components/admin/VentesTable";
@@ -45,14 +47,15 @@ interface PaymentModal {
   error:   string;
 }
 
-export default function FactureDetailPage({ facture: initial, canAddPaiement = true, openPayment = false }: {
-  facture: Facture; canAddPaiement?: boolean; openPayment?: boolean;
+export default function FactureDetailPage({ facture: initial, canAddPaiement = true, canReturn = false, canCreate = false, openPayment = false }: {
+  facture: Facture; canAddPaiement?: boolean; canReturn?: boolean; canCreate?: boolean; openPayment?: boolean;
 }) {
   const facture   = initial;
   const paiements = initial.paiements ?? [];
   const [payModal,  setPayModal]  = useState<PaymentModal | null>(null);
   const sendingRef = useRef(false); // set at once, unlike `saving`: a payment must never be sent twice
   const [showPrint, setShowPrint] = useState(false);
+  const [returning, setReturning] = useState(false);
 
   /* ── Parse items ── */
   const parsedItems: FactureItem[] = (() => {
@@ -81,7 +84,11 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
 
   /* ── Display ── */
   const cancelled = facture.statut === "annule";
+  const isRetour  = facture.source === "retour";
+  const retours   = facture.retours ?? [];
   const canPay    = resteAPayer > 0 && !cancelled && canAddPaiement;
+  const showReturn = canReturn && !cancelled && !isRetour && !isSiteOrder && facture.statut !== "brouillon";
+  const receipt   = cancelled || isRetour || isSiteOrder ? null : lienRecu({ ...recuOf(facture), paye: montantPaye });
   const due       = resteAPayer > 0 && facture.date_echeance ? new Date(facture.date_echeance) : null;
   const late      = due !== null && due.setHours(23, 59, 59) < Date.now();
   const sousTotal = Number(facture.sous_total > 0 ? facture.sous_total : facture.total);
@@ -94,7 +101,7 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
     ? [{ id: 0, created_at: facture.created_at, mode: modeLabel(facture.mode_paiement), vendeur: "Site web", montant: baseAmount }]
     : paiements.map(p => ({ ...p, mode: modeLabel(p.mode_paiement), montant: Number(p.montant) }));
 
-  const tags = (
+  const tags = isRetour ? <Tag label="Retour" color={GREY} /> : (
     <>
       {cancelled ? <Tag label="Annulé" color={RED} />
         : facture.statut === "brouillon" ? <Tag label="Brouillon" color={GREY} />
@@ -177,7 +184,7 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
         </Link>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2.5">
-            <h1 title={facture.reference} className="min-w-0 break-words text-lg sm:text-xl font-bold text-slate-900 leading-tight">Vente {reference}</h1>
+            <h1 title={facture.reference} className="min-w-0 break-words text-lg sm:text-xl font-bold text-slate-900 leading-tight">{isRetour ? "Retour" : "Vente"} {reference}</h1>
             <span className="max-sm:hidden flex gap-1.5">{tags}</span>
           </div>
           <p className="text-[13px] sm:text-sm text-slate-600 leading-snug">
@@ -187,9 +194,11 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
             {facture.vendeur && <> · <span className="max-sm:hidden">Vendeur : </span>{facture.vendeur}</>}
           </p>
         </div>
-        <button type="button" onClick={() => setShowPrint(true)} aria-label="Imprimer la facture" className={`${BUTTON} shrink-0 max-sm:w-11 max-sm:px-0`}>
-          <Printer className="w-4 h-4" /> <span className="max-sm:hidden">Imprimer</span>
-        </button>
+        {!isRetour && (
+          <button type="button" onClick={() => setShowPrint(true)} aria-label="Imprimer la facture" className={`${BUTTON} shrink-0 max-sm:w-11 max-sm:px-0`}>
+            <Printer className="w-4 h-4" /> <span className="max-sm:hidden">Imprimer</span>
+          </button>
+        )}
       </div>
       <div className="sm:hidden mt-3 flex gap-1.5">{tags}</div>
 
@@ -210,7 +219,8 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
                       <li key={i} className="py-3 flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <p className="font-semibold text-slate-900 break-words leading-snug">{item.nom}</p>
-                          <p className="mt-0.5 text-[13px] text-slate-600">{item.qty} × {formatPrice(item.prix)}</p>
+                          <p className="mt-0.5 text-[13px] text-slate-600">{Math.abs(item.qty)} × {formatPrice(item.prix)}</p>
+                          {item.etat && <Tag label={item.etat === "abime" ? "Abîmé" : "Remis en stock"} color={item.etat === "abime" ? RED : GREEN} />}
                           {item.entrepot_nom && <Tag label={`Ext. ${item.entrepot_nom}`} color={AMBER} />}
                         </div>
                         <span className="shrink-0 font-semibold text-slate-900 tabular-nums">{formatPrice(item.total)}</span>
@@ -232,10 +242,11 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
                         <td className="px-5 py-3.5">
                           <p className="font-semibold text-slate-900 break-words leading-snug">{item.nom}</p>
                           <p className="mt-0.5 text-[13px] text-slate-600">{item.reference}</p>
+                          {item.etat && <Tag label={item.etat === "abime" ? "Abîmé" : "Remis en stock"} color={item.etat === "abime" ? RED : GREEN} />}
                           {item.entrepot_nom && <Tag label={`Ext. ${item.entrepot_nom}`} color={AMBER} />}
                         </td>
                         <td className="px-5 py-3.5 text-right text-slate-600 tabular-nums whitespace-nowrap">{formatPrice(item.prix)}</td>
-                        <td className="px-5 py-3.5 text-right text-slate-900 tabular-nums">{item.qty}</td>
+                        <td className="px-5 py-3.5 text-right text-slate-900 tabular-nums">{Math.abs(item.qty)}</td>
                         <td className="px-5 py-3.5 text-right font-semibold text-slate-900 tabular-nums whitespace-nowrap">{formatPrice(item.total)}</td>
                       </tr>
                     ))}
@@ -257,9 +268,27 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
             </div>
           </section>
 
+          {/* Articles given back */}
+          {retours.length > 0 && (
+            <section className={`${CARD} order-4 p-5`}>
+              <h2 className="font-bold text-slate-900">Retours</h2>
+              <ul className="mt-1 -mb-3 divide-y divide-slate-100 text-sm">
+                {retours.map(r => (
+                  <li key={r.id} className="py-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <Link href={`/admin/ventes/${r.id}`} className="font-semibold text-slate-900 hover:underline">{r.reference.replace(/-\d{4}$/, "")}</Link>
+                      <p className="mt-0.5 text-[13px] text-slate-600">{formatDay(r.created_at)}, {formatTime(r.created_at)}</p>
+                    </div>
+                    <span className="shrink-0 font-semibold text-slate-900 tabular-nums">− {formatPrice(Math.abs(r.total))}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           {/* Payments received */}
           <section className={`${CARD} order-4 p-5`}>
-            <h2 className="font-bold text-slate-900">Paiements reçus</h2>
+            <h2 className="font-bold text-slate-900">{isRetour ? "Argent rendu" : "Paiements reçus"}</h2>
             {historique.length > 0 ? (
               <ul className="mt-1 -mb-3 divide-y divide-slate-100 text-sm">
                 {historique.map(p => (
@@ -268,13 +297,13 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
                       <p className="font-semibold text-slate-900">{formatDay(p.created_at)}, {formatTime(p.created_at)}</p>
                       <p className="mt-0.5 text-[13px] text-slate-600">{[p.mode, p.vendeur].filter(Boolean).join(" · ")}</p>
                     </div>
-                    <span className="shrink-0 font-semibold text-emerald-700 tabular-nums">+ {formatPrice(p.montant)}</span>
+                    <span className={`shrink-0 font-semibold tabular-nums ${p.montant < 0 ? "text-slate-900" : "text-emerald-700"}`}>{p.montant < 0 ? "−" : "+"} {formatPrice(Math.abs(p.montant))}</span>
                   </li>
                 ))}
               </ul>
             ) : (
               <p className="mt-2 text-sm text-slate-600">
-                {montantPaye > 0 ? "Le détail des paiements n'a pas été enregistré." : "Aucun paiement enregistré."}
+                {isRetour ? "Rien n'a été rendu : la valeur a été retirée de la dette du client." : montantPaye > 0 ? "Le détail des paiements n'a pas été enregistré." : "Aucun paiement enregistré."}
               </p>
             )}
           </section>
@@ -290,7 +319,15 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
         <div className="max-lg:contents lg:grid lg:gap-3 min-w-0">
 
           {/* Payment state */}
-          {cancelled ? (
+          {isRetour ? (
+            <section aria-label="Retour" className="order-1 rounded-[12px] p-5 bg-emerald-800 text-white text-sm">
+              <p className="text-emerald-100">Valeur des articles rendus</p>
+              <p className={`mt-0.5 ${amountSize(Math.abs(baseAmount))}`}>{formatPrice(Math.abs(baseAmount))}</p>
+              {facture.origine && (
+                <Link href={`/admin/ventes/${facture.origine.id}`} className="mt-2 inline-block font-semibold underline underline-offset-2">Vente d&apos;origine : {facture.origine.reference.replace(/-\d{4}$/, "")}</Link>
+              )}
+            </section>
+          ) : cancelled ? (
             <section aria-label="Paiement" className="order-1 rounded-[12px] p-5 bg-red-100 text-red-800 text-sm">
               <p className="font-semibold">Vente annulée</p>
               <p className={`mt-0.5 line-through ${amountSize(baseAmount)}`}>{formatPrice(baseAmount)}</p>
@@ -326,6 +363,13 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
               <p className={`mt-0.5 ${amountSize(baseAmount)}`}>{formatPrice(baseAmount)}</p>
               {facture.mode_paiement && <p className="mt-2 text-emerald-100">{modeLabel(facture.mode_paiement)}</p>}
             </section>
+          )}
+
+          {(receipt || showReturn) && (
+            <div className="order-2 lg:order-none grid gap-2">
+              {receipt && <a href={receipt} target="_blank" rel="noopener noreferrer" className={BUTTON}><MessageCircle className="w-4 h-4" /> Envoyer le reçu</a>}
+              {showReturn && <button type="button" onClick={() => setReturning(true)} className={BUTTON}><Undo2 className="w-4 h-4" /> Retour ou échange</button>}
+            </div>
           )}
 
           {/* Client */}
@@ -427,6 +471,8 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
           </form>
         </div>
       )}
+
+      {returning && <RetourVente facture={facture} canExchange={canCreate} onDone={() => window.location.reload()} onClose={() => setReturning(false)} />}
 
       {/* ══ Facture A5 print overlay ══ */}
       {showPrint && (() => {

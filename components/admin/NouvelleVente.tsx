@@ -1,59 +1,39 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
+import Image from "next/image";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { AlertTriangle, Check, ChevronLeft, Loader2, MapPin, Minus, Plus, Search, Truck, UserCheck, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronLeft, Loader2, MapPin, PauseCircle, ScanLine, Truck, UserCheck } from "lucide-react";
 import type { BoutiqueStockItem } from "@/lib/admin-db";
 import { formatPrice } from "@/lib/utils";
-import EcheancePicker, { dateInDays } from "@/components/admin/EcheancePicker";
-import { AMBER, MODES, Tag } from "@/components/admin/VentesTable";
+import {
+  actualiser, ajouterArticle, articleKey, calculer, FORM_VIDE, hasFullPhone, trouverProduit, type Brouillon, type VenteArticle, type VenteForm,
+} from "@/lib/vente-brouillon";
+import { garderVente, lireVentes, posterVente, retirerVente, suivreEnvois } from "@/lib/ventes-hors-ligne";
+import { depassePlafond } from "@/lib/ventes-regles";
+import ArticlesVente from "@/components/admin/ArticlesVente";
+import { dateInDays } from "@/components/admin/EcheancePicker";
+import { Flash } from "@/components/admin/Fenetre";
+import RechercheProduit, { useStockBoutique } from "@/components/admin/RechercheProduit";
+import type { ScanResult } from "@/components/admin/ScanProduits";
+import { CARD, INPUT, LABEL, SECONDARY } from "@/components/admin/ui";
+import { useAdminSSE } from "@/components/admin/useAdminSSE";
+import VenteEnregistree, { type VenteFaite } from "@/components/admin/VenteEnregistree";
+import VentePaiement from "@/components/admin/VentePaiement";
+import VenteRemise, { accordValable, type DemandeEnCours } from "@/components/admin/VenteRemise";
+import VentesEnAttente, { type VenteEnAttente } from "@/components/admin/VentesEnAttente";
 
-interface VenteItem {
-  produit_id:    number;
-  nom:           string;
-  reference:     string;
-  prix_unitaire: number;
-  stock_dispo:   number;
-  qty:           number;
-  item_key:      string;
-  variant_id?:   number;
-  variant_nom?:  string;
-}
+// The camera reader is only loaded by those who scan
+const ScanProduits = dynamic(() => import("@/components/admin/ScanProduits"), { ssr: false });
 
 interface Client { id: number; nom: string; telephone: string | null }
 interface Dette  { montant: number; factures: number; jours_retard: number; depuis: string | null }
 
-/** Message shown by the sales list after a sale is saved. */
-export const VENTE_FLASH_KEY = "vente-flash";
-
-const MODES_PAIEMENT = ["especes", "mix_by_yas", "moov_money", "virement_bancaire"];
-const STATUTS_PAIEMENT = [
-  { value: "paye_total", label: "Payé" },
-  { value: "acompte",    label: "Acompte" },
-  { value: "non_paye",   label: "Non payé" },
-];
-
-const CARD  = "min-w-0 bg-white rounded-[12px] shadow-sm";
-// 16px text: iPhones zoom in on smaller fields
-const FIELD = "w-full px-3.5 rounded-[10px] bg-slate-200/70 text-base text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-600";
-const LABEL = "block mb-1.5 text-sm font-semibold text-slate-700";
-const ICON  = "shrink-0 inline-flex items-center justify-center rounded-[10px] text-slate-600 hover:bg-slate-200/70 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 disabled:opacity-30";
+const FAVORIS_MAX = 6;
+// 16px text on phones: iPhones zoom in on smaller fields
+const FIELD = INPUT.replace("h-11 ", "");
 const MENU  = "absolute left-0 right-0 top-full mt-1 z-10 max-h-72 overflow-y-auto bg-white rounded-[12px] shadow-xl ring-1 ring-slate-200";
-
-/** Sale confirmations and reminders need a full 8-digit number. */
-const hasFullPhone = (tel: string | null) => (tel ?? "").replace(/\D/g, "").length >= 8;
-const normalize = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-const itemKey   = (p: BoutiqueStockItem) => `${p.produit_id}_v${p.variant_id ?? 0}`;
-
-function Choice({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button type="button" aria-pressed={active} onClick={onClick}
-      className={`min-h-11 px-2 inline-flex items-center justify-center gap-1.5 rounded-[10px] text-sm font-semibold leading-tight transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${active ? "bg-emerald-100 text-emerald-800" : "bg-slate-200/70 text-slate-700 hover:bg-slate-200"}`}>
-      {children}
-    </button>
-  );
-}
 
 function MapPreview({ url }: { url: string }) {
   const match = url.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
@@ -71,91 +51,146 @@ function MapPreview({ url }: { url: string }) {
   );
 }
 
-const EMPTY = {
-  clientNom: "", clientTel: "",
-  avecLivraison: false, adresseLivraison: "", contactLivraison: "", lienLocalisation: "",
-  modePaiement: "especes", statutPaiement: "paye_total", montantAcompte: "", dateEcheance: "",
-  remise: "", note: "",
-};
+interface Props {
+  /** Account of the seller, "staff_3": tells whose sales are kept on this device */
+  vendeur:     string;
+  admin:       boolean;
+  /** Proforma to turn into a sale */
+  proforma?:   { reference: string; brouillon: Brouillon; avis: string[] } | null;
+  /** Key of a sale made offline, to correct */
+  horsLigne?:  string | null;
+}
 
-export default function NouvelleVente() {
-  const router = useRouter();
-  const [form,   setForm]   = useState(EMPTY);
-  const [items,  setItems]  = useState<VenteItem[]>([]);
-  const [saving, setSaving] = useState(false);
-  const [error,  setError]  = useState("");
+export default function NouvelleVente({ vendeur, admin, proforma = null, horsLigne = null }: Props) {
+  const [form,    setForm]    = useState<VenteForm>(FORM_VIDE);
+  const [items,   setItems]   = useState<VenteArticle[]>([]);
+  const [devisId, setDevisId] = useState<number | null>(null);
+  const [attenteId, setAttenteId] = useState<number | null>(null); // held sale being resumed
+  const [demande, setDemande] = useState<DemandeEnCours | null>(null);
+  const [avis,    setAvis]    = useState<string[]>([]);
+  const [saving,  setSaving]  = useState(false);
+  const [error,   setError]   = useState("");
+  const [flash,   setFlash]   = useState("");
+  const [done,    setDone]    = useState<VenteFaite | null>(null);
+  const [scanning, setScanning] = useState(false);
   const submittingRef = useRef(false); // set at once, unlike `saving`: a sale must never be saved twice
+  const cle = useRef("");              // same key until the sale is saved: the server saves it once
 
-  function update(patch: Partial<typeof EMPTY>) {
+  const update = useCallback((patch: Partial<VenteForm>) => {
     setForm(f => ({ ...f, ...patch }));
+    setError("");
+  }, []);
+
+  function changeItems(next: VenteArticle[]) { setItems(next); setError(""); }
+
+  /* ── Products of the shop ── */
+  const { stock, setStock, state: stockState, load: loadStock } = useStockBoutique();
+  const [favorisIds, setFavorisIds] = useState<string[]>([]);
+  useEffect(() => {
+    fetch("/api/admin/ventes/favoris")
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => setFavorisIds((data?.items ?? []).map((f: { produit_id: number; variant_id: number | null }) => articleKey({ produit_id: f.produit_id, variant_id: f.variant_id ?? undefined }))))
+      .catch(() => { /* shortcuts only */ });
+  }, []);
+  const favoris = useMemo(
+    () => favorisIds.flatMap(id => stock.find(p => articleKey(p) === id && p.quantite > 0) ?? []).slice(0, FAVORIS_MAX), [favorisIds, stock]
+  );
+
+  function addProduct(p: BoutiqueStockItem) {
+    setItems(prev => ajouterArticle(prev, p));
     setError("");
   }
 
-  // Not in the initial state: the page may be rendered on another day than the sale
-  useEffect(() => { setForm(f => ({ ...f, dateEcheance: dateInDays(15) })); }, []);
-
-  /* ── Products of the shop ── */
-  const [stock,        setStock]        = useState<BoutiqueStockItem[]>([]);
-  const [stockState,   setStockState]   = useState<"loading" | "ready" | "failed">("loading");
-  const [search,       setSearch]       = useState("");
-  const [showProducts, setShowProducts] = useState(false);
-  const searchRef = useRef<HTMLDivElement>(null);
-
-  async function loadStock() {
-    setStockState("loading");
-    try {
-      const res = await fetch("/api/admin/stock-boutique?limit=500&filter=disponible");
-      if (!res.ok) throw new Error();
-      setStock((await res.json()).items ?? []);
-      setStockState("ready");
-    } catch {
-      setStockState("failed");
-    }
+  function scanned(code: string): ScanResult {
+    const p = trouverProduit(stock, code);
+    if (!p) return { ok: false, titre: "Produit introuvable", detail: "Étiquette inconnue ou produit épuisé." };
+    const inCart = items.find(i => articleKey(i) === articleKey(p))?.qty ?? 0;
+    if (inCart >= p.quantite) return { ok: false, titre: p.nom, detail: `Tout le stock est déjà dans la vente (${p.quantite}).` };
+    addProduct(p);
+    return { ok: true, titre: `${p.nom} ajouté`, detail: `${formatPrice(p.prix_unitaire)}${p.externe ? "" : `, ${p.quantite} en stock`}` };
   }
-  useEffect(() => { loadStock(); }, []);
 
-  useEffect(() => {
-    function closeOutside(e: MouseEvent) {
-      if (!searchRef.current?.contains(e.target as Node)) setShowProducts(false);
-    }
-    document.addEventListener("mousedown", closeOutside);
-    return () => document.removeEventListener("mousedown", closeOutside);
+  /* ── Start, or resume a sale ── */
+  const [phoneMissing, setPhoneMissing] = useState(false); // saved client without a usable number
+
+  const reset = useCallback(() => {
+    cle.current = crypto.randomUUID();
+    submittingRef.current = false;
+    // The due date is not in FORM_VIDE: the page may be rendered on another day than the sale
+    setForm({ ...FORM_VIDE, dateEcheance: dateInDays(15) });
+    setItems([]); setDevisId(null); setAttenteId(null); setDemande(null); setAvis([]);
+    setPhoneMissing(false); setSaving(false); setError(""); setDone(null);
   }, []);
+  useEffect(reset, [reset]);
+  // The internet is back while the end screen is still open: the sale now has its number and its receipt
+  useEffect(() => suivreEnvois(sent => {
+    if (sent.cle === cle.current) setDone(d => (d && d.id === null ? { ...d, id: sent.id, reference: sent.reference } : d));
+  }), []);
 
-  const query    = normalize(search.trim());
-  const products = query ? stock.filter(p => normalize(p.nom).includes(query) || normalize(p.reference).includes(query)) : stock;
-
-  function addProduct(p: BoutiqueStockItem) {
-    const key = itemKey(p);
-    setItems(prev => {
-      if (prev.some(i => i.item_key === key)) {
-        return prev.map(i => i.item_key === key ? { ...i, qty: Math.min(p.quantite, i.qty + 1) } : i);
-      }
-      return [...prev, {
-        produit_id: p.produit_id, nom: p.nom, reference: p.reference, prix_unitaire: p.prix_unitaire,
-        stock_dispo: p.quantite, qty: 1, item_key: key, variant_id: p.variant_id, variant_nom: p.variant_nom,
-      }];
-    });
-    setSearch(""); setShowProducts(false); setError("");
+  function reprendre(b: Brouillon, avisDebut: string[] = []) {
+    reset();
+    const next = { ...FORM_VIDE, ...b.form };
+    const { items: fresh, avis: changes } = actualiser(b, stock);
+    setForm({ ...next, dateEcheance: next.dateEcheance || dateInDays(15) });
+    setItems(fresh); setDevisId(b.devis_id); setAvis([...avisDebut, ...changes]);
+    setPhoneMissing(!next.nouveauClient && next.clientNom !== "" && !hasFullPhone(next.clientTel));
   }
 
-  function setQty(key: string, qty: number) {
-    if (Number.isNaN(qty)) return;
-    setItems(prev => prev.map(i => i.item_key === key ? { ...i, qty: Math.max(1, Math.min(i.stock_dispo, qty)) } : i));
+  // Proforma or refused sale named in the address, once the stock is known
+  const started = useRef(false);
+  useEffect(() => {
+    if (stockState !== "ready" || started.current) return;
+    started.current = true;
+    if (proforma) reprendre(proforma.brouillon, proforma.avis);
+    const gardee = horsLigne && lireVentes().find(v => v.payload.cle === horsLigne && v.vendeur === vendeur);
+    if (gardee) {
+      reprendre(gardee.brouillon, gardee.erreur ? [`Vente refusée : ${gardee.erreur}`] : []);
+      cle.current = gardee.payload.cle; // saved under the same key, it leaves the list of this device
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stockState]);
+
+  /* ── Held sales ── */
+  const [attente,     setAttente]     = useState<VenteEnAttente[]>([]);
+  const [showAttente, setShowAttente] = useState(false);
+  const loadAttente = useCallback(() => {
+    fetch("/api/admin/ventes/attente")
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => { if (data) setAttente(data.items); })
+      .catch(() => { /* the count is informative */ });
+  }, []);
+  useEffect(loadAttente, [loadAttente]);
+  const { subscribe } = useAdminSSE();
+  useEffect(() => subscribe(e => { if (e.type === "vente") loadAttente(); }), [subscribe, loadAttente]);
+
+  async function mettreEnAttente() {
+    if (items.length === 0) { setError("Ajoutez au moins un article avant de mettre en attente."); return; }
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setSaving(true); setError("");
+    const res = await fetch("/api/admin/ventes/attente", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: attenteId, client_nom: form.clientNom, articles: vente.articles, total: vente.total, contenu: { form, items, devis_id: devisId } }),
+    }).catch(() => null);
+    submittingRef.current = false;
+    setSaving(false);
+    if (!res?.ok) {
+      setError(res ? (await res.json().catch(() => ({}))).error ?? "Erreur serveur." : "Pas de connexion : la vente n'a pas été mise en attente.");
+      return;
+    }
+    reset(); loadAttente();
+    setFlash("Vente mise en attente ✓"); setTimeout(() => setFlash(""), 3500);
   }
 
   /* ── Client ── */
   const [suggestions,     setSuggestions]     = useState<Client[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
-  const [isNewClient,     setIsNewClient]     = useState(false);
-  const [phoneMissing,    setPhoneMissing]    = useState(false); // saved client without a usable number
   const lastClientSearch = useRef(0);
 
   async function handleClientName(nom: string) {
     const current = ++lastClientSearch.current;
-    update({ clientNom: nom, clientTel: "" });
+    update({ clientNom: nom, clientTel: "", nouveauClient: nom.trim().length >= 2 });
     setPhoneMissing(false);
-    setIsNewClient(nom.trim().length >= 2);
     let list: Client[] = [];
     if (nom.trim().length >= 2) {
       try {
@@ -170,9 +205,8 @@ export default function NouvelleVente() {
 
   function selectClient(c: Client) {
     lastClientSearch.current++;
-    update({ clientNom: c.nom, clientTel: c.telephone ?? "" });
+    update({ clientNom: c.nom, clientTel: c.telephone ?? "", nouveauClient: false });
     setPhoneMissing(!hasFullPhone(c.telephone));
-    setIsNewClient(false);
     setSuggestions([]);
     setShowSuggestions(false);
   }
@@ -193,23 +227,47 @@ export default function NouvelleVente() {
   }, [form.clientTel]);
 
   /* ── Totals ── */
-  const articles  = items.reduce((s, i) => s + i.qty, 0);
-  const sousTotal = items.reduce((s, i) => s + i.prix_unitaire * i.qty, 0);
-  const remise    = Math.max(0, Number(form.remise) || 0);
-  const total     = Math.max(0, sousTotal - remise);
-  const hasDeposit = form.statutPaiement === "acompte";
-  const acompte   = hasDeposit ? Number(form.montantAcompte) || 0 : 0;
-  const isCredit  = form.statutPaiement !== "paye_total";
-  const reste     = Math.max(0, total - acompte);
+  const vente = calculer({ form, items });
+  const { total, remise, articles } = vente;
+  const remiseTropForte = !admin && depassePlafond(vente.reduction, vente.catalogue);
+  const accord = accordValable(demande, vente.reduction, vente.catalogue) ? demande : null;
 
   function findError(): string {
     if (items.length === 0) return "Ajoutez au moins un article.";
-    if (remise > sousTotal) return "La remise dépasse le sous-total.";
+    if (remise > vente.sousTotal) return "La remise dépasse le sous-total.";
     if (!form.clientNom.trim()) return "Le nom du client est requis.";
     if (!hasFullPhone(form.clientTel)) return "Le numéro WhatsApp du client est obligatoire (8 chiffres minimum).";
-    if (hasDeposit && acompte <= 0) return "Saisissez le montant de l'acompte.";
-    if (hasDeposit && acompte >= total) return "L'acompte doit être inférieur au total. Sinon, choisissez « Payé ».";
-    if (isCredit && !form.dateEcheance) return "Choisissez une date d'échéance.";
+    if (form.statutPaiement !== "non_paye" && total > 0 && (form.paiements.length > 1 || form.statutPaiement === "acompte")
+        && form.paiements.some(p => !(Number(p.montant) > 0))) {
+      return form.paiements.length > 1 ? "Saisissez le montant de chaque moyen de paiement." : "Saisissez le montant de l'acompte.";
+    }
+    if (form.statutPaiement === "acompte" && vente.paye >= total) return "L'acompte doit être inférieur au total. Sinon, choisissez « Payé ».";
+    if (form.statutPaiement === "paye_total" && Math.abs(vente.reste) > 0.01) {
+      return vente.reste > 0 ? `Il reste ${formatPrice(vente.reste)} à répartir.` : `Les paiements dépassent le total de ${formatPrice(-vente.reste)}.`;
+    }
+    if (vente.credit && !form.dateEcheance) return "Choisissez une date d'échéance.";
+    if (remiseTropForte && !accord) return "La remise dépasse le plafond : demandez l'accord d'un responsable.";
+    return "";
+  }
+
+  function finish(id: number | null, reference: string) {
+    if (id !== null) retirerVente(cle.current); // a sale made offline, corrected here
+    const lignes = items.map(i => ({ nom: i.nom, reference: i.reference, qty: i.qty, prix: i.prix, total: i.prix * i.qty }));
+    setDone({
+      id, reference, date: new Date().toISOString(), client_nom: form.clientNom.trim(), client_tel: form.clientTel, adresse: form.avecLivraison ? form.adresseLivraison : "",
+      items: lignes, articles: lignes, sousTotal: vente.sousTotal, remise, total, paye: vente.paye, paiements: vente.paiements,
+      date_echeance: vente.credit ? form.dateEcheance : null,
+    });
+    setSaving(false);
+    window.scrollTo({ top: 0 });
+  }
+
+  /** Why this sale cannot wait for the internet, or "" when it can. */
+  function refusHorsLigne(): string {
+    if (vente.credit)    return "Une vente à crédit a besoin d'internet.";
+    if (remiseTropForte) return "Une remise au-dessus du plafond a besoin d'internet.";
+    if (devisId)         return "Un proforma ne peut être vendu qu'avec internet.";
+    if (attenteId)       return "Une vente reprise d'une mise en attente a besoin d'internet.";
     return "";
   }
 
@@ -223,48 +281,66 @@ export default function NouvelleVente() {
     setSaving(true);
     const livraison = form.avecLivraison;
     const payload = {
-      client_nom:        form.clientNom,
+      cle:               cle.current,
+      client_nom:        form.clientNom.trim(),
       client_tel:        form.clientTel,
       avec_livraison:    livraison,
       adresse_livraison: (livraison && form.adresseLivraison) || undefined,
       contact_livraison: (livraison && form.contactLivraison) || undefined,
       lien_localisation: (livraison && form.lienLocalisation) || undefined,
-      mode_paiement:     form.modePaiement,
-      statut_paiement:   form.statutPaiement,
-      montant_acompte:   hasDeposit ? acompte : undefined,
-      date_echeance:     isCredit ? form.dateEcheance : undefined,
-      sous_total:        sousTotal,
-      remise:            remise > 0 ? remise : undefined,
+      paiements:         vente.paiements,
+      mode_paiement:     form.paiements[0].mode,
+      date_echeance:     vente.credit ? form.dateEcheance : undefined,
+      remise,
       total,
       note:              form.note || undefined,
-      items: items.map(i => ({
-        produit_id: i.produit_id,
-        nom:        i.nom,
-        reference:  i.reference,
-        qty:        i.qty,
-        prix:       i.prix_unitaire,
-        total:      i.prix_unitaire * i.qty,
-        ...(i.variant_id ? { variant_id: i.variant_id } : {}),
-      })),
+      demande_id:        remiseTropForte ? accord?.id : undefined,
+      devis_id:          devisId ?? undefined,
+      attente_id:        attenteId ?? undefined,
+      items: items.map(i => ({ produit_id: i.produit_id, variant_id: i.variant_id, qty: i.qty, prix: i.prix })),
     };
+
     let failure = "";
-    try {
-      const res = await fetch("/api/admin/ventes/factures", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
-      });
-      if (!res.ok) failure = (await res.json().catch(() => ({}))).error ?? "Erreur serveur.";
-    } catch {
-      // The answer was lost, not necessarily the sale
-      failure = "Connexion perdue. Vérifiez dans Ventes si elle est enregistrée avant de recommencer.";
-    }
-    if (failure) {
-      submittingRef.current = false;
-      setSaving(false);
-      setError(failure);
+    const res = await posterVente(payload);
+    if (res?.ok) {
+      const saved = await res.json().catch(() => ({}));
+      finish(saved.id ?? null, saved.reference ?? "");
       return;
     }
-    try { sessionStorage.setItem(VENTE_FLASH_KEY, "Vente enregistrée ✓"); } catch { /* message only */ }
-    router.push("/admin/ventes");
+    if (res) {
+      failure = (await res.json().catch(() => ({}))).error ?? "Erreur serveur.";
+      if (res.status === 409) {
+        // Stock or prices have changed meanwhile: show today's
+        const fresh = await loadStock();
+        if (fresh) {
+          const updated = actualiser({ form, items, devis_id: devisId }, fresh);
+          setItems(updated.items); setAvis(updated.avis);
+        }
+      }
+    } else {
+      failure = refusHorsLigne();
+      // The answer was lost, not necessarily the sale: the key prevents a second one
+      if (failure) failure = `Pas de connexion. ${failure} Réessayez : la vente ne sera pas enregistrée deux fois.`;
+      else {
+        try {
+          garderVente({ vendeur, payload: { ...payload, note: form.note }, brouillon: { form, items, devis_id: null }, date: new Date().toISOString(), erreur: null });
+          const vendus = new Map(items.map(i => [articleKey(i), i.qty]));
+          setStock(stock.map(p => (p.externe ? p : { ...p, quantite: p.quantite - (vendus.get(articleKey(p)) ?? 0) })));
+          finish(null, "À confirmer");
+          return;
+        } catch {
+          failure = "Pas de connexion, et cet appareil ne peut pas garder la vente. Notez-la sur papier.";
+        }
+      }
+    }
+    submittingRef.current = false;
+    setSaving(false);
+    setError(failure);
+  }
+
+  function nextSale() {
+    reset();
+    loadStock(); loadAttente();
   }
 
   const errorMessage = error && (
@@ -273,102 +349,88 @@ export default function NouvelleVente() {
     </p>
   );
   const saveLabel = <>{saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />} Enregistrer la vente</>;
+  const blocked   = saving || (remiseTropForte && !accord);
+
+  if (done) return <VenteEnregistree vente={done} onNext={nextSale} />;
 
   return (
     <div className="max-w-6xl max-lg:pb-36">
+      <Flash message={flash} />
 
       {/* data-page-header hides the menu row of AdminShell, as on the sales page */}
-      <div data-page-header className="flex items-center gap-3">
-        <Link href="/admin/ventes" aria-label="Retour aux ventes" title="Retour aux ventes"
-          className="w-11 h-11 shrink-0 inline-flex items-center justify-center rounded-[10px] bg-slate-200/70 text-slate-700 hover:bg-slate-200 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600">
+      <div data-page-header className="flex flex-wrap items-center gap-3">
+        <Link href="/admin/ventes" aria-label="Retour aux ventes" title="Retour aux ventes" className={`${SECONDARY} w-11 !px-0 shrink-0`}>
           <ChevronLeft className="w-5 h-5" />
         </Link>
-        <h1 className="text-xl font-bold text-slate-900">Nouvelle vente</h1>
+        <div className="flex-1 min-w-0">
+          <h1 className="text-xl font-bold text-slate-900 leading-tight">Nouvelle vente</h1>
+          {proforma && devisId && <p className="text-[13px] text-slate-600">Depuis le proforma {proforma.reference}</p>}
+        </div>
+        <div className="flex gap-2 max-sm:w-full">
+          <button type="button" onClick={() => { loadAttente(); setShowAttente(true); }} className={`${SECONDARY} shrink-0 whitespace-nowrap`}>En attente ({attente.length})</button>
+          <button type="button" onClick={mettreEnAttente} disabled={saving} className={`${SECONDARY} whitespace-nowrap max-sm:flex-1`}><PauseCircle className="w-4 h-4" /> Mettre en attente</button>
+        </div>
       </div>
 
       <div className="mt-3 sm:mt-5 grid gap-2.5 lg:gap-3 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_360px] items-start">
 
         {/* ── Products sold ── */}
-        <section className={`${CARD} p-4 sm:p-5`}>
+        <section className={`${CARD} min-w-0 p-4 sm:p-5`}>
           <h2 className="max-sm:sr-only mb-3 font-bold text-slate-900">Articles</h2>
-          <div ref={searchRef} className="relative" onKeyDown={e => { if (e.key === "Escape") setShowProducts(false); }}>
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
-            <input type="text" aria-label="Ajouter un produit" autoComplete="off"
-              placeholder={stockState === "loading" ? "Chargement du stock…" : "Ajouter un produit"}
-              value={search} disabled={stockState !== "ready"}
-              onChange={e => { setSearch(e.target.value); setShowProducts(true); }}
-              onFocus={() => setShowProducts(true)} onClick={() => setShowProducts(true)}
-              className={`${FIELD} h-11 pl-10 disabled:opacity-60`} />
-            {stockState === "loading" && <Loader2 className="absolute right-3.5 top-3.5 w-4 h-4 animate-spin text-slate-500" />}
-            {showProducts && stockState === "ready" && (
-              <div className={`${MENU} p-1.5`}>
-                {products.length === 0 && <p className="px-3 py-3 text-sm text-slate-600">Aucun produit en stock ne correspond.</p>}
-                {products.map(p => (
-                  <button key={itemKey(p)} type="button" disabled={p.quantite === 0} onClick={() => addProduct(p)}
-                    className="w-full px-3 py-2.5 flex items-start justify-between gap-3 rounded-[10px] text-left text-sm hover:bg-slate-100 focus:outline-none focus-visible:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
-                    <span className="min-w-0">
-                      <span className="block font-semibold text-slate-900 break-words leading-snug">{p.nom}</span>
-                      <span className="block mt-0.5 text-[13px] text-slate-600 break-words">{[p.variant_nom, p.reference].filter(Boolean).join(" · ")}</span>
-                      {p.entrepot_nom && <Tag label={`Ext. ${p.entrepot_nom}`} color={AMBER} />}
+          <div className="flex gap-2">
+            <div className="flex-1 min-w-0"><RechercheProduit stock={stock} state={stockState} onRetry={loadStock} onChoose={addProduct} /></div>
+            <button type="button" onClick={() => setScanning(true)} disabled={stock.length === 0} aria-label="Scanner" title="Scanner une étiquette" className={`${SECONDARY} shrink-0 max-sm:w-11 max-sm:!px-0`}>
+              <ScanLine className="w-4 h-4" /> <span className="max-sm:hidden">Scanner</span>
+            </button>
+          </div>
+
+          {favoris.length > 0 && (
+            <div className="mt-4">
+              <p className={LABEL}>Favoris</p>
+              <div className="grid grid-cols-3 sm:grid-cols-4 2xl:grid-cols-6 gap-2">
+                {favoris.map(p => (
+                  <button key={articleKey(p)} type="button" onClick={() => addProduct(p)} title={p.nom}
+                    className="min-w-0 p-2 rounded-[10px] ring-1 ring-slate-200 text-left hover:bg-emerald-50 active:bg-emerald-100 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600">
+                    <span className="relative block aspect-[4/3] rounded-[8px] overflow-hidden bg-slate-100">
+                      {p.image_url && <Image src={p.image_url} alt="" fill sizes="140px" className="object-contain" />}
                     </span>
-                    <span className="shrink-0 text-right">
-                      <span className="block font-semibold text-slate-900 tabular-nums">{formatPrice(p.prix_unitaire)}</span>
-                      <span className={`block mt-0.5 text-[13px] ${p.quantite === 0 ? "text-red-700" : p.quantite <= 3 ? "text-amber-800" : "text-slate-600"}`}>
-                        {p.quantite === 0 ? "Épuisé" : p.externe ? "Disponible" : `${p.quantite} en stock`}
-                      </span>
-                    </span>
+                    <span className="mt-1.5 block text-[13px] font-semibold text-slate-900 leading-snug line-clamp-2 break-words">{p.nom}</span>
+                    <span className="block text-[13px] text-slate-600 tabular-nums">{formatPrice(p.prix_unitaire)}</span>
                   </button>
                 ))}
               </div>
-            )}
-          </div>
-          {stockState === "failed" && (
-            <p role="alert" className="mt-3 flex items-center justify-between gap-3 px-3 py-2 bg-red-100 rounded-[10px] text-red-800 text-sm">
-              Le stock n&apos;a pas pu être chargé.
-              <button type="button" onClick={loadStock} className="py-1 font-semibold underline">Réessayer</button>
-            </p>
+            </div>
           )}
 
-          {items.length === 0 ? (
-            <p className="py-8 text-center text-sm text-slate-600">Aucun article pour l&apos;instant.</p>
-          ) : (
-            <ul className="divide-y divide-slate-100 text-sm">
-              {items.map(item => (
-                <li key={item.item_key} className="py-3.5 grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_auto_7.5rem_auto] items-center gap-x-3 gap-y-2">
-                  <div className="min-w-0">
-                    <p className="font-semibold text-slate-900 break-words leading-snug">{item.nom}</p>
-                    {item.variant_nom && <p className="text-[13px] text-slate-600">{item.variant_nom}</p>}
-                    <p className="mt-0.5 text-[13px] text-slate-600 tabular-nums">{formatPrice(item.prix_unitaire)}</p>
-                  </div>
-                  <div className="max-sm:order-3 justify-self-start flex items-center rounded-[10px] bg-slate-200/70">
-                    <button type="button" aria-label={`Un de moins, ${item.nom}`} disabled={item.qty <= 1} onClick={() => setQty(item.item_key, item.qty - 1)} className={`${ICON} w-10 h-10`}><Minus className="w-3.5 h-3.5" /></button>
-                    <input type="number" inputMode="numeric" aria-label={`Quantité, ${item.nom}`} min={1} max={item.stock_dispo} value={item.qty}
-                      onFocus={e => e.target.select()}
-                      onChange={e => setQty(item.item_key, parseInt(e.target.value, 10))}
-                      className="w-10 h-10 bg-transparent text-center text-base font-semibold text-slate-900 tabular-nums rounded-[8px] focus:outline-none focus:ring-2 focus:ring-emerald-600 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none" />
-                    <button type="button" aria-label={`Un de plus, ${item.nom}`} disabled={item.qty >= item.stock_dispo} onClick={() => setQty(item.item_key, item.qty + 1)} className={`${ICON} w-10 h-10`}><Plus className="w-3.5 h-3.5" /></button>
-                  </div>
-                  <p className="max-sm:order-2 text-right font-semibold text-slate-900 tabular-nums whitespace-nowrap">{formatPrice(item.prix_unitaire * item.qty)}</p>
-                  <button type="button" aria-label={`Retirer ${item.nom}`} title="Retirer" onClick={() => setItems(prev => prev.filter(i => i.item_key !== item.item_key))}
-                    className={`${ICON} max-sm:order-4 justify-self-end w-10 h-10 -mr-2.5`}><X className="w-4 h-4" /></button>
-                </li>
-              ))}
+          {avis.length > 0 && (
+            <ul role="status" className="mt-4 px-3 py-2.5 rounded-[10px] bg-amber-100 text-amber-800 text-sm space-y-1">
+              {avis.map((a, i) => <li key={i}>{a}</li>)}
             </ul>
           )}
+
+          {items.length === 0
+            ? <p className="py-8 text-center text-sm text-slate-600">Aucun article pour l&apos;instant.</p>
+            : <div className="mt-1"><ArticlesVente items={items} onChange={changeItems} /></div>}
 
           <div className="pt-4 border-t border-slate-200">
             <div className="sm:ml-auto sm:max-w-[300px] space-y-2.5 text-sm">
               <p className="flex justify-between gap-3">
                 <span className="text-slate-600">Sous-total</span>
-                <span className="font-semibold text-slate-900 tabular-nums">{formatPrice(sousTotal)}</span>
+                <span className="font-semibold text-slate-900 tabular-nums">{formatPrice(vente.sousTotal)}</span>
               </p>
               <label className="flex items-center justify-between gap-3">
                 <span className="text-slate-600">Remise (FCFA)</span>
-                <input type="number" inputMode="numeric" min={0} max={sousTotal} placeholder="0" value={form.remise}
+                <input type="number" inputMode="numeric" min={0} max={vente.sousTotal} placeholder="0" value={form.remise}
                   onChange={e => update({ remise: e.target.value })}
                   className={`${FIELD} !w-32 h-10 text-right font-semibold tabular-nums`} />
               </label>
             </div>
+            {remiseTropForte && items.length > 0 && (
+              <div className="mt-3">
+                <VenteRemise client={form.clientNom} reduction={vente.reduction} catalogue={vente.catalogue} motif={form.motifRemise} demande={demande}
+                  onMotif={motifRemise => update({ motifRemise })} onDemande={setDemande} />
+              </div>
+            )}
           </div>
         </section>
 
@@ -376,21 +438,21 @@ export default function NouvelleVente() {
 
           {/* ── Total, on computers (at the bottom of the screen on phones) ── */}
           <section aria-label="Total" className="max-lg:hidden rounded-[12px] p-5 bg-emerald-800 text-white text-sm">
-            <p className="text-emerald-100">{isCredit ? "Total de la vente" : "Total à encaisser"}</p>
+            <p className="text-emerald-100">{vente.credit ? "Total de la vente" : "Total à encaisser"}</p>
             <p className={`mt-0.5 font-bold leading-tight tabular-nums ${total >= 1e6 ? "text-2xl" : "text-[32px]"}`}>{formatPrice(total)}</p>
             <p className="mt-1 text-emerald-100">
               {articles} article{articles > 1 ? "s" : ""}{remise > 0 && `, remise ${formatPrice(remise)}`}
             </p>
             <div className="mt-4 space-y-3">
               {errorMessage}
-              <button type="button" onClick={submit} disabled={saving}
+              <button type="button" onClick={submit} disabled={blocked}
                 className="w-full h-11 flex items-center justify-center gap-2 rounded-[10px] bg-white text-emerald-800 font-semibold hover:bg-emerald-50 disabled:opacity-60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-emerald-800">
                 {saveLabel}
               </button>
             </div>
           </section>
 
-          <section className={`${CARD} p-4 sm:p-5 space-y-4`}>
+          <section className={`${CARD} min-w-0 p-4 sm:p-5 space-y-4`}>
 
             {/* Client */}
             <div>
@@ -414,10 +476,10 @@ export default function NouvelleVente() {
                   </div>
                 )}
               </div>
-              {!isNewClient && !phoneMissing && form.clientTel && (
+              {!form.nouveauClient && !phoneMissing && form.clientTel && (
                 <p className="mt-1.5 flex items-center gap-1.5 text-[13px] text-emerald-700"><UserCheck className="w-3.5 h-3.5" /> Client enregistré, {form.clientTel}</p>
               )}
-              {(isNewClient || phoneMissing) && (
+              {(form.nouveauClient || phoneMissing) && (
                 <div className="mt-3">
                   <label htmlFor="vente-tel" className={LABEL}>Numéro WhatsApp</label>
                   <input id="vente-tel" type="tel" placeholder="90 00 00 00" value={form.clientTel}
@@ -441,46 +503,7 @@ export default function NouvelleVente() {
               )}
             </div>
 
-            {/* Payment */}
-            <div role="group" aria-labelledby="vente-mode">
-              <p id="vente-mode" className={LABEL}>Mode de paiement</p>
-              <div className="grid grid-cols-2 gap-2">
-                {MODES_PAIEMENT.map(mode => (
-                  <Choice key={mode} active={form.modePaiement === mode} onClick={() => update({ modePaiement: mode })}>
-                    {form.modePaiement === mode && <Check className="w-4 h-4 shrink-0" />}{MODES[mode]}
-                  </Choice>
-                ))}
-              </div>
-            </div>
-            <div role="group" aria-labelledby="vente-paiement">
-              <p id="vente-paiement" className={LABEL}>Paiement</p>
-              <div className="grid grid-cols-3 gap-2">
-                {STATUTS_PAIEMENT.map(s => (
-                  <Choice key={s.value} active={form.statutPaiement === s.value} onClick={() => update({ statutPaiement: s.value })}>{s.label}</Choice>
-                ))}
-              </div>
-            </div>
-
-            {/* Credit sale: deposit or unpaid */}
-            {isCredit && (
-              <div className="space-y-4">
-                {hasDeposit && (
-                  <div>
-                    <label htmlFor="vente-acompte" className={LABEL}>Acompte reçu (FCFA)</label>
-                    <input id="vente-acompte" type="number" inputMode="numeric" min={1} max={total} placeholder="0" value={form.montantAcompte}
-                      onChange={e => update({ montantAcompte: e.target.value })} className={`${FIELD} h-11 font-semibold tabular-nums`} />
-                  </div>
-                )}
-                <div role="group" aria-labelledby="vente-echeance">
-                  <p id="vente-echeance" className={LABEL}>Échéance du solde</p>
-                  <EcheancePicker value={form.dateEcheance} onChange={date => update({ dateEcheance: date })} />
-                </div>
-                <dl className="px-3 py-2.5 space-y-1.5 rounded-[10px] bg-amber-100 text-amber-800 text-sm tabular-nums [&>div]:flex [&>div]:justify-between [&>div]:gap-3 [&_dd]:font-semibold">
-                  <div><dt>Reste à payer</dt><dd>{formatPrice(reste)}</dd></div>
-                  {dette && <div><dt>Dette après cette vente</dt><dd>{formatPrice(dette.montant + reste)}</dd></div>}
-                </dl>
-              </div>
-            )}
+            <VentePaiement form={form} total={total} reste={vente.reste} dette={dette?.montant ?? 0} onChange={update} />
 
             {/* Delivery */}
             <div>
@@ -531,11 +554,18 @@ export default function NouvelleVente() {
         <p className="flex items-center justify-between text-sm text-slate-600">
           Total <span className="text-xl font-bold text-slate-900 tabular-nums">{formatPrice(total)}</span>
         </p>
-        <button type="button" onClick={submit} disabled={saving}
+        <button type="button" onClick={submit} disabled={blocked}
           className="w-full h-12 flex items-center justify-center gap-2 rounded-[10px] bg-emerald-800 text-white text-sm font-semibold hover:bg-emerald-900 disabled:opacity-60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2">
           {saveLabel}
         </button>
       </div>
+
+      {showAttente && (
+        <VentesEnAttente ventes={attente} onClose={() => setShowAttente(false)}
+          onChange={loadAttente}
+          onResume={v => { reprendre(v.contenu); setAttenteId(v.id); setShowAttente(false); }} />
+      )}
+      {scanning && <ScanProduits articles={articles} onCode={scanned} onClose={() => setScanning(false)} />}
     </div>
   );
 }

@@ -4,20 +4,23 @@ import { hasPageAccess } from "@/lib/admin-permissions";
 import { emitAdminEvent } from "../../lib/admin-events";
 import { sendBoutiqueVenteNotif } from "../../lib/whatsapp";
 import {
-  phoneKey, listFactures, listVendeurs, createVenteWithStock, getVentesStats,
+  phoneKey, listFactures, listVendeurs, getVentesStats,
   updateFacture, getFactureById,
-  listDevis, createDevis, updateDevisStatut, deleteDevis, listLivraisons,
+  listDevis, getDevis, createDevis, updateDevisStatut, deleteDevis, listLivraisons,
   getFinanceStats, getStockBoutiqueStats,
   backfillEntrepotBoutiqueFinance,
 } from "@/lib/admin-db";
-import { CreanceError, ensureCreancesSchema, parseEcheance } from "@/lib/creances";
+import { CreanceError, parseEcheance } from "@/lib/creances";
+import { creerVente } from "@/lib/vente-creation";
+import { creerRetour, previewRetour } from "@/lib/retours";
+import { isModeVente } from "@/lib/ventes-regles";
+import { actorOf, parseCle, parseId, parseLignes, parseLignesDevis, parseLignesRetour, parseMontant, parsePaiements, parseText } from "../../lib/ventes-input";
 import { annulerVente, encaisserCommande, previewAnnulation, supprimerVente } from "@/lib/ventes";
 import type { AdminPayload } from "../../lib/auth";
 import type { FactureFilters } from "@/lib/admin-db";
 
 const router = express.Router();
 
-const MODES_PAIEMENT = ["especes", "mix_by_yas", "moov_money", "virement_bancaire"];
 const DEVIS_STATUTS = ["brouillon", "envoye", "accepte", "refuse", "expire"] as const;
 
 function can(session: AdminPayload, permission: string): boolean {
@@ -115,45 +118,90 @@ router.post("/api/admin/ventes/factures", async (req, res) => {
     return res.status(403).json({ error: "Accès refusé." });
   }
   try {
-    const body = req.body;
-    if (!body.client_nom || !body.items?.length) {
-      return res.status(400).json({ error: "client_nom et items sont requis." });
-    }
-    // Credit sales need a due date, so that they can be followed up in "Créances"
-    const isCredit      = ["acompte", "non_paye"].includes(body.statut_paiement);
-    const date_echeance = isCredit ? parseEcheance(body.date_echeance) : null;
-    if (phoneKey(String(body.client_tel ?? "")).length < 8) {
+    const body       = req.body ?? {};
+    const client_nom = parseText(body.client_nom, 255);
+    const client_tel = parseText(body.client_tel, 50);
+    if (!client_nom) throw new CreanceError("Le nom du client est requis.");
+    if (phoneKey(client_tel ?? "").length < 8) {
       throw new CreanceError("Le numéro WhatsApp du client est obligatoire (8 chiffres minimum).");
     }
-    if (body.statut_paiement === "acompte") {
-      const acompte = Number(body.montant_acompte);
-      if (!(acompte > 0 && acompte < Number(body.total))) {
-        throw new CreanceError("L'acompte doit être supérieur à 0 et inférieur au total.");
-      }
-    }
-    await ensureCreancesSchema();
-    const { id, reference } = await createVenteWithStock({ ...body, date_echeance, admin_id: session.id });
-    emitAdminEvent("vente");
-    if (body.client_tel) {
-      const rawItems = typeof body.items === "string" ? JSON.parse(body.items) : body.items ?? [];
+    const total     = parseMontant(body.total, "Total");
+    const lignes    = parseLignes(body.items);
+    const paiements = parsePaiements(body, total);
+    const paye      = paiements.reduce((sum, p) => sum + p.montant, 0);
+    const vente     = await creerVente({
+      cle: parseCle(body.cle), client_nom, client_tel, lignes, paiements, total,
+      remise:        parseMontant(body.remise ?? 0, "Remise"),
+      mode:          isModeVente(body.mode_paiement) ? body.mode_paiement : null,
+      // Credit sales need a due date, so that they can be followed up in "Créances"
+      date_echeance: paye < total ? parseEcheance(body.date_echeance) : null,
+      note:          parseText(body.note, 2000),
+      livraison:     body.avec_livraison ? {
+        adresse: parseText(body.adresse_livraison, 500), contact: parseText(body.contact_livraison, 255), lien: parseText(body.lien_localisation, 500),
+      } : null,
+      demande_id:    parseId(body.demande_id),
+      devis_id:      parseId(body.devis_id),
+      attente_id:    parseId(body.attente_id),
+    }, actorOf(session));
+
+    // Already saved by an earlier attempt: nothing more to announce
+    if (vente.nouvelle) {
+      emitAdminEvent("vente");
+      emitAdminEvent("stock");
+      const saved = await getFactureById(vente.id);
+      const items = (typeof saved?.items === "string" ? JSON.parse(saved.items) : saved?.items ?? []) as { nom: string; qty: number; total: number }[];
       sendBoutiqueVenteNotif({
-        telephone:       body.client_tel,
-        nom:             body.client_nom,
-        reference,
-        total:           Number(body.total ?? 0),
-        montant_acompte: body.montant_acompte ? Number(body.montant_acompte) : null,
-        statut_paiement: body.statut_paiement ?? null,
-        items:           rawItems.map((i: { nom?: string; qty?: number; total?: number }) => ({
-          nom:   i.nom ?? "Produit",
-          qty:   i.qty ?? 1,
-          total: i.total ?? 0,
-        })),
+        telephone: client_tel!, nom: client_nom, reference: vente.reference, total,
+        montant_acompte: saved?.montant_acompte != null ? Number(saved.montant_acompte) : null,
+        statut_paiement: saved?.statut_paiement ?? null,
+        items: items.map(({ nom, qty, total }) => ({ nom, qty, total })),
       }).catch(console.error);
     }
-    res.json({ ok: true, id });
+    res.json({ ok: true, id: vente.id, reference: vente.reference });
   } catch (err) {
-    if (err instanceof CreanceError) return res.status(err.status).json({ error: err.message });
-    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
+    sendError(res, err);
+  }
+});
+
+// ── Retours et échanges ───────────────────────────────────────────────────
+router.get("/api/admin/ventes/factures/:id/retour", async (req, res) => {
+  try {
+    const session = await getSession(req);
+    if (!session) return res.status(401).json({ error: "Non autorisé." });
+    if (!can(session, "retour_vente")) return res.status(403).json({ error: "Accès refusé." });
+    res.json(await previewRetour(Number(req.params.id)));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+router.post("/api/admin/ventes/factures/:id/retour", async (req, res) => {
+  try {
+    const session = await getSession(req);
+    if (!session) return res.status(401).json({ error: "Non autorisé." });
+    const body = req.body ?? {};
+    if (!can(session, "retour_vente") || (body.echange && !can(session, "create_vente"))) {
+      return res.status(403).json({ error: "Accès refusé." });
+    }
+    if (!isModeVente(body.mode)) throw new CreanceError("Mode de paiement invalide.");
+    const retour = await creerRetour(Number(req.params.id), {
+      cle:     parseCle(body.cle),
+      lignes:  parseLignesRetour(body.lignes),
+      mode:    body.mode,
+      motif:   parseText(body.motif, 500),
+      echange: body.echange ? {
+        lignes:     parseLignes(body.echange.items),
+        remise:     parseMontant(body.echange.remise ?? 0, "Remise"),
+        total:      parseMontant(body.echange.total, "Total"),
+        demande_id: null,
+      } : null,
+    }, actorOf(session));
+    emitAdminEvent("vente");
+    emitAdminEvent("stock");
+    emitAdminEvent("finance");
+    res.json({ ok: true, id: retour.id, reference: retour.reference, echange_id: retour.nouvelle?.echange_id ?? null });
+  } catch (err) {
+    sendError(res, err);
   }
 });
 
@@ -200,6 +248,9 @@ router.patch("/api/admin/ventes/factures/:id", async (req, res) => {
 
     const facture = await getFactureById(id);
     if (!facture) return res.status(404).json({ error: "Vente introuvable." });
+    if (facture.source === "retour") {
+      return res.status(409).json({ error: "Un retour enregistré ne peut plus être modifié." });
+    }
     if (facture.statut === "annule") {
       return res.status(409).json({ error: "Cette vente est annulée : elle ne peut plus être modifiée." });
     }
@@ -210,7 +261,7 @@ router.patch("/api/admin/ventes/factures/:id", async (req, res) => {
       if (typeof reste_attendu !== "number" || !Number.isFinite(reste_attendu)) {
         return res.status(400).json({ error: "Rechargez la page avant d'enregistrer ce paiement." });
       }
-      if (!MODES_PAIEMENT.includes(mode_paiement)) return res.status(400).json({ error: "Mode de paiement invalide." });
+      if (!isModeVente(mode_paiement)) return res.status(400).json({ error: "Mode de paiement invalide." });
       await encaisserCommande(
         id, { montant: montant_paiement, mode: mode_paiement, resteAttendu: reste_attendu }, { id: session.id, nom: session.nom }
       );
@@ -224,6 +275,9 @@ router.patch("/api/admin/ventes/factures/:id", async (req, res) => {
     }
     if (statut !== undefined && !["brouillon", "valide"].includes(statut)) {
       return res.status(400).json({ error: "Statut invalide." });
+    }
+    if (mode_paiement !== undefined && mode_paiement !== facture.mode_paiement && !isModeVente(mode_paiement)) {
+      return res.status(400).json({ error: "Mode de paiement invalide." });
     }
     await updateFacture(id, { statut, mode_paiement });
     emitAdminEvent("vente");
@@ -265,19 +319,42 @@ router.get("/api/admin/ventes/devis", async (req, res) => {
   }
 });
 
+router.get("/api/admin/ventes/devis/:id", async (req, res) => {
+  try {
+    const session = await getSession(req);
+    if (!session) return res.status(401).json({ error: "Non autorisé." });
+    if (!canAny(session, "proforma", "create_vente")) return res.status(403).json({ error: "Accès refusé." });
+    const devis = await getDevis(Number(req.params.id));
+    if (!devis) return res.status(404).json({ error: "Proforma introuvable." });
+    res.json(devis);
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
 router.post("/api/admin/ventes/devis", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé." });
   if (!can(session, "proforma")) return res.status(403).json({ error: "Accès refusé." });
   try {
-    const body = req.body;
-    if (!body.client_nom || !body.items?.length) {
-      return res.status(400).json({ error: "client_nom et items sont requis." });
-    }
-    const id = await createDevis({ ...body, admin_id: session.id });
+    const body = req.body ?? {};
+    const client_nom = parseText(body.client_nom, 255);
+    if (!client_nom) throw new CreanceError("Le nom du client est requis.");
+    // Totals are worked out here, never taken from the browser
+    const items      = parseLignesDevis(body.items);
+    const sous_total = items.reduce((s, i) => s + i.total, 0);
+    const remise     = parseMontant(body.remise ?? 0, "Remise");
+    if (remise > sous_total) throw new CreanceError("La remise dépasse le total du proforma.");
+    const id = await createDevis({
+      client_nom, items, sous_total, remise, total: sous_total - remise,
+      client_tel:   parseText(body.client_tel, 50) ?? undefined,
+      valide_jusqu: body.valide_jusqu ? parseEcheance(body.valide_jusqu) : undefined,
+      note:         parseText(body.note, 2000) ?? undefined,
+      admin_id:     session.id,
+    });
     res.json({ ok: true, id });
   } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
+    sendError(res, err);
   }
 });
 

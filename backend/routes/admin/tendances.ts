@@ -23,9 +23,9 @@ router.get("/api/admin/tendances", async (req, res) => {
     // ── Stats globales ────────────────────────────────────────────────────────
     const [[statsRow]] = await pool.execute<mysql.RowDataPacket[]>(
       `SELECT
-         COUNT(*) AS nb_ventes,
+         COUNT(IF(f.retour_de IS NULL, 1, NULL)) AS nb_ventes,
          COALESCE(SUM(f.total), 0) AS ca,
-         COALESCE(AVG(f.total), 0) AS panier_moyen,
+         COALESCE(SUM(f.total) / NULLIF(COUNT(IF(f.retour_de IS NULL, 1, NULL)), 0), 0) AS panier_moyen,
          COALESCE(SUM(CASE WHEN f.statut_paiement = 'paye_total' THEN f.total ELSE COALESCE(f.montant_acompte, 0) END), 0) AS montant_paye_total
        FROM factures f
        ${SITE_JOIN}
@@ -46,9 +46,9 @@ router.get("/api/admin/tendances", async (req, res) => {
       const [rows] = await pool.execute<mysql.RowDataPacket[]>(
         `SELECT
            MONTH(f.created_at) AS mois,
-           COUNT(*) AS nb_ventes,
+           COUNT(IF(f.retour_de IS NULL, 1, NULL)) AS nb_ventes,
            COALESCE(SUM(f.total), 0) AS ca,
-           COALESCE(AVG(f.total), 0) AS panier_moyen,
+           COALESCE(SUM(f.total) / NULLIF(COUNT(IF(f.retour_de IS NULL, 1, NULL)), 0), 0) AS panier_moyen,
            COALESCE(SUM(CASE WHEN f.statut_paiement = 'paye_total' THEN f.total ELSE COALESCE(f.montant_acompte, 0) END), 0) AS montant_paye
          FROM factures f
          ${SITE_JOIN}
@@ -63,9 +63,9 @@ router.get("/api/admin/tendances", async (req, res) => {
       const [rows] = await pool.execute<mysql.RowDataPacket[]>(
         `SELECT
            QUARTER(f.created_at) AS mois,
-           COUNT(*) AS nb_ventes,
+           COUNT(IF(f.retour_de IS NULL, 1, NULL)) AS nb_ventes,
            COALESCE(SUM(f.total), 0) AS ca,
-           COALESCE(AVG(f.total), 0) AS panier_moyen,
+           COALESCE(SUM(f.total) / NULLIF(COUNT(IF(f.retour_de IS NULL, 1, NULL)), 0), 0) AS panier_moyen,
            COALESCE(SUM(CASE WHEN f.statut_paiement = 'paye_total' THEN f.total ELSE COALESCE(f.montant_acompte, 0) END), 0) AS montant_paye
          FROM factures f
          ${SITE_JOIN}
@@ -81,9 +81,9 @@ router.get("/api/admin/tendances", async (req, res) => {
       const [rows] = await pool.execute<mysql.RowDataPacket[]>(
         `SELECT
            YEAR(f.created_at) AS mois,
-           COUNT(*) AS nb_ventes,
+           COUNT(IF(f.retour_de IS NULL, 1, NULL)) AS nb_ventes,
            COALESCE(SUM(f.total), 0) AS ca,
-           COALESCE(AVG(f.total), 0) AS panier_moyen,
+           COALESCE(SUM(f.total) / NULLIF(COUNT(IF(f.retour_de IS NULL, 1, NULL)), 0), 0) AS panier_moyen,
            COALESCE(SUM(CASE WHEN f.statut_paiement = 'paye_total' THEN f.total ELSE COALESCE(f.montant_acompte, 0) END), 0) AS montant_paye
          FROM factures f
          ${SITE_JOIN}
@@ -157,7 +157,7 @@ router.get("/api/admin/tendances", async (req, res) => {
     const [methRows] = await pool.execute<mysql.RowDataPacket[]>(
       `SELECT
          COALESCE(f.mode_paiement, 'especes') AS methode,
-         COUNT(*) AS nb_ventes,
+         COUNT(IF(f.retour_de IS NULL, 1, NULL)) AS nb_ventes,
          COALESCE(SUM(CASE WHEN f.statut_paiement = 'paye_total' THEN f.total ELSE COALESCE(f.montant_acompte, 0) END), 0) AS montant
        FROM factures f
        ${SITE_JOIN}
@@ -174,6 +174,7 @@ router.get("/api/admin/tendances", async (req, res) => {
       tmoney:            "TMoney",
       virement_bancaire: "Virement bancaire",
       mix_by_yas:        "Mix by Yas",
+      mixte:             "Mixte",
     };
     const methodesPaiement = methRows.map(r => ({
       methode:     METH_LABELS[String(r.methode)] ?? String(r.methode),

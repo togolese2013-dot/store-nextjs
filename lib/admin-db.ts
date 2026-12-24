@@ -2337,6 +2337,7 @@ export interface FactureItem {
   produit_id?:  number;
   variant_id?:  number;
   entrepot_nom?: string;
+  etat?:        "revendable" | "abime"; // returns only
 }
 
 export interface FacturePaiement {
@@ -2373,6 +2374,9 @@ export interface Facture {
   source:            string | null;
   order_id:          number | null;
   order_status?:     string | null;
+  retour_de?:        number | null;   // returns only: the sale given back
+  retours?:          { id: number; reference: string; total: number; created_at: string }[];
+  origine?:          { id: number; reference: string } | null;
   coupon_remise?:    number;
   admin_id:          number | null;
   vendeur:           string | null;
@@ -2396,7 +2400,9 @@ const FACTURES_FROM_SQL = `
   LEFT JOIN admin_users au ON au.id = f.admin_id
   LEFT JOIN utilisateurs util ON util.id = f.admin_id`;
 
-const VENDEUR_SQL = "CASE WHEN f.source = 'site_order' AND f.admin_id IS NULL THEN 'Site web' ELSE COALESCE(au.nom, util.nom) END";
+// Team members and administrators may share an id: vendeur_compte tells them apart on newer sales
+const VENDEUR_SQL = `CASE WHEN f.source = 'site_order' AND f.admin_id IS NULL THEN 'Site web'
+  WHEN f.vendeur_compte = 'staff' THEN util.nom ELSE COALESCE(au.nom, util.nom) END`;
 
 const FACTURE_VISIBLE_SQL = "(f.source IS NULL OR f.source != 'site_order' OR _so.id IS NOT NULL)";
 
@@ -2466,36 +2472,32 @@ export async function listVendeurs(): Promise<{ id: number | "site"; nom: string
 }
 
 export async function ensureFacturePaiementsTable() {
-  return runOnce("facture_paiements", () => db.execute(`
+  return runOnce("facture_paiements", async () => {
+    await db.execute(`
     CREATE TABLE IF NOT EXISTS facture_paiements (
       id            INT AUTO_INCREMENT PRIMARY KEY,
       facture_id    INT NOT NULL,
       montant       DECIMAL(12,2) NOT NULL,
       mode_paiement VARCHAR(50) NULL,
       admin_id      INT NULL,
+      admin_nom     VARCHAR(150) NULL,
       created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       INDEX idx_fp_facture (facture_id)
     )
-  `).then(() => {}));
-}
-
-async function createFacturePaiement(data: {
-  facture_id:     number;
-  montant:        number;
-  mode_paiement?: string | null;
-  admin_id?:      number | null;
-}) {
-  await ensureFacturePaiementsTable();
-  await db.execute(
-    `INSERT INTO facture_paiements (facture_id, montant, mode_paiement, admin_id) VALUES (?,?,?,?)`,
-    [data.facture_id, data.montant, data.mode_paiement ?? null, data.admin_id ?? null]
-  );
+  `);
+    try {
+      // Admin and staff ids overlap: the name is kept, as in finance_entries
+      await db.execute("ALTER TABLE facture_paiements ADD COLUMN admin_nom VARCHAR(150) NULL");
+    } catch (err) {
+      if ((err as { code?: string }).code !== "ER_DUP_FIELDNAME") throw err;
+    }
+  });
 }
 
 export async function getFacturePaiements(facture_id: number): Promise<FacturePaiement[]> {
   await ensureFacturePaiementsTable();
   const [rows] = await db.execute<mysql.RowDataPacket[]>(
-    `SELECT fp.*, COALESCE(au.nom, util.nom) AS vendeur
+    `SELECT fp.*, COALESCE(fp.admin_nom, au.nom, util.nom) AS vendeur
      FROM facture_paiements fp
      LEFT JOIN admin_users au ON au.id = fp.admin_id
      LEFT JOIN utilisateurs util ON util.id = fp.admin_id
@@ -2508,7 +2510,7 @@ export async function getFacturePaiements(facture_id: number): Promise<FacturePa
 export async function getFactureById(id: number): Promise<Facture | null> {
   const [rows] = await db.execute<mysql.RowDataPacket[]>(
     `SELECT f.*, COALESCE(o.coupon_remise, 0) AS coupon_remise,
-            CASE WHEN f.source = 'site_order' AND f.admin_id IS NULL THEN 'Site web' ELSE COALESCE(au.nom, util.nom) END AS vendeur
+            ${VENDEUR_SQL} AS vendeur
      FROM factures f
      LEFT JOIN orders o ON o.id = f.order_id
      LEFT JOIN admin_users au ON au.id = f.admin_id
@@ -2519,6 +2521,12 @@ export async function getFactureById(id: number): Promise<Facture | null> {
   if (!rows[0]) return null;
   const facture = rows[0] as Facture;
   facture.paiements = await getFacturePaiements(id);
+  const [liens] = await db.execute<mysql.RowDataPacket[]>(
+    "SELECT id, reference, total, created_at, retour_de FROM factures WHERE retour_de = ? OR id = ? ORDER BY id", [id, facture.retour_de ?? 0]
+  );
+  facture.retours = liens.filter(l => l.retour_de === id).map(l => ({ id: l.id, reference: l.reference, total: Number(l.total), created_at: l.created_at }));
+  const origine   = liens.find(l => l.id === facture.retour_de);
+  facture.origine = origine ? { id: origine.id, reference: origine.reference } : null;
 
   // Enrich items with entrepot_nom
   try {
@@ -2563,7 +2571,7 @@ export async function getBoutiqueClientFactures(client: Pick<BoutiqueClient, "id
   return rows as Facture[];
 }
 
-function generateVenteRef(prefix: string): string {
+export function generateVenteRef(prefix: string): string {
   const now  = new Date();
   const date = now.toISOString().slice(2, 10).replace(/-/g, "");
   const seq  = String(Math.floor(1000 + Math.random() * 9000));
@@ -2588,195 +2596,6 @@ export async function createFacture(data: {
     await syncBoutiqueClient(data.client_nom, data.client_tel, data.client_email).catch(() => {});
   }
   return result.insertId;
-}
-
-export async function createVenteWithStock(data: {
-  client_nom:         string;
-  client_tel?:        string;
-  avec_livraison?:    boolean;
-  adresse_livraison?: string;
-  contact_livraison?: string;
-  lien_localisation?: string;
-  mode_paiement?:     string;
-  statut_paiement?:   string;
-  montant_acompte?:   number;
-  date_echeance?:     string | null;
-  sous_total:         number;
-  remise?:            number;
-  total:              number;
-  note?:              string;
-  admin_id?:          number;
-  items: Array<{ produit_id: number; variant_id?: number; nom: string; reference: string; qty: number; prix: number; total: number }>;
-}): Promise<{ id: number; reference: string }> {
-  const conn = await db.getConnection();
-  try {
-    await conn.beginTransaction();
-
-    // 1. Verify boutique stock for each item (skip external/entrepôt products)
-    for (const item of data.items) {
-      if (item.variant_id) {
-        // Variant product: check product_variants.stock_boutique
-        const [[vRow]] = await conn.execute<mysql.RowDataPacket[]>(
-          "SELECT stock_boutique FROM product_variants WHERE id = ? LIMIT 1", [item.variant_id]
-        );
-        const dispo = Number(vRow?.stock_boutique ?? 0);
-        if (dispo < item.qty) {
-          throw new Error(`Stock boutique insuffisant pour "${item.nom}" (dispo: ${dispo}, demandé: ${item.qty})`);
-        }
-      } else {
-        const [[prod]] = await conn.execute<mysql.RowDataPacket[]>(
-          "SELECT entrepot_id FROM produits WHERE id = ? LIMIT 1", [item.produit_id]
-        );
-        if (prod?.entrepot_id) continue; // external product — no boutique stock check
-        const [rows] = await conn.execute<mysql.RowDataPacket[]>(
-          "SELECT quantite FROM boutique_stock WHERE produit_id = ? LIMIT 1", [item.produit_id]
-        );
-        const dispo = Number(rows[0]?.quantite ?? 0);
-        if (dispo < item.qty) {
-          throw new Error(`Stock insuffisant pour "${item.nom}" (dispo: ${dispo}, demandé: ${item.qty})`);
-        }
-      }
-    }
-
-    // 2. Insert facture
-    const reference = generateVenteRef("VT");
-    data.client_nom = data.client_nom.trim().toUpperCase();
-    const [result] = await conn.execute<mysql.ResultSetHeader>(
-      `INSERT INTO factures
-         (reference, client_nom, client_tel, items,
-          sous_total, remise, total,
-          avec_livraison, adresse_livraison, contact_livraison, lien_localisation,
-          mode_paiement, statut_paiement, montant_acompte, date_echeance,
-          statut, note, admin_id)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [
-        reference, data.client_nom, data.client_tel ?? null,
-        JSON.stringify(data.items),
-        data.sous_total, data.remise ?? 0, data.total,
-        data.avec_livraison ? 1 : 0,
-        data.adresse_livraison ?? null, data.contact_livraison ?? null, data.lien_localisation ?? null,
-        data.mode_paiement ?? null, data.statut_paiement ?? null, data.montant_acompte ?? null,
-        data.date_echeance ?? null,
-        "valide", data.note ?? null, data.admin_id ?? null,
-      ]
-    );
-    const factureId = result.insertId;
-
-    // 3. Decrement boutique stock + log mouvements (skip external/entrepôt products)
-    for (const item of data.items) {
-      if (item.variant_id) {
-        // Variant product: decrement product_variants.stock_boutique
-        await conn.execute(
-          "UPDATE product_variants SET stock_boutique = GREATEST(0, stock_boutique - ?) WHERE id = ?",
-          [item.qty, item.variant_id]
-        );
-      } else {
-        const [[p]] = await conn.execute<mysql.RowDataPacket[]>(
-          "SELECT entrepot_id FROM produits WHERE id = ? LIMIT 1", [item.produit_id]
-        );
-        if (!p?.entrepot_id) {
-          // Regular product: decrement boutique_stock
-          await conn.execute(
-            "UPDATE boutique_stock SET quantite = GREATEST(0, quantite - ?), updated_at = NOW() WHERE produit_id = ?",
-            [item.qty, item.produit_id]
-          );
-          // Sync produits.stock_boutique (ignore if column missing)
-          try { await conn.execute(
-            `UPDATE produits p JOIN boutique_stock bs ON bs.produit_id = p.id
-             SET p.stock_boutique = bs.quantite WHERE p.id = ?`,
-            [item.produit_id]
-          ); } catch { /* ignore */ }
-        }
-      }
-      await conn.execute(
-        `INSERT INTO boutique_mouvements (produit_id, type, quantite, motif, ref_commande, admin_id)
-         VALUES (?,?,?,?,?,?)`,
-        [item.produit_id, "sortie", item.qty, "Vente", reference, data.admin_id ?? null]
-      );
-    }
-
-    // 4. If delivery, create livraison entry
-    if (data.avec_livraison) {
-      const livRef = generateVenteRef("LV");
-      await conn.execute(
-        `INSERT INTO livraisons_ventes
-           (reference, facture_id, client_nom, client_tel, adresse, contact_livraison, lien_localisation, statut)
-         VALUES (?,?,?,?,?,?,?,?)`,
-        [
-          livRef, factureId, data.client_nom, data.client_tel ?? null,
-          data.adresse_livraison ?? null, data.contact_livraison ?? null,
-          data.lien_localisation ?? null, "en_attente",
-        ]
-      );
-    }
-
-    await conn.commit();
-
-    // Sync client to boutique_clients after successful sale
-    if (data.client_nom?.trim() && data.client_tel?.trim()) {
-      await syncBoutiqueClient(data.client_nom, data.client_tel).catch(() => {});
-    }
-
-    // Insert payment history entry for initial payment
-    if (data.statut_paiement && data.statut_paiement !== "non_paye") {
-      const montantInitial = data.statut_paiement === "acompte"
-        ? (data.montant_acompte ?? 0)
-        : data.total;
-      if (montantInitial > 0) {
-        await createFacturePaiement({
-          facture_id:    factureId,
-          montant:       montantInitial,
-          mode_paiement: data.mode_paiement ?? null,
-          admin_id:      data.admin_id ?? null,
-        }).catch(() => {});
-      }
-    }
-
-    // Auto-create finance entry for paid/partial sales (skip if delivery pending — entry created on delivery confirmation)
-    if (!data.avec_livraison && data.statut_paiement && data.statut_paiement !== "non_paye") {
-      const brut = data.statut_paiement === "acompte"
-        ? (data.montant_acompte ?? 0)
-        : data.total;
-
-      // Deduct entrepôt cost so only the margin hits the cash register
-      let coutEntrepot = 0;
-      try {
-        const produitIds = data.items.map(i => i.produit_id);
-        const placeholders = produitIds.map(() => "?").join(",");
-        const [eRows] = await db.query<mysql.RowDataPacket[]>(
-          `SELECT id, prix_entrepot FROM produits WHERE id IN (${placeholders}) AND entrepot_id IS NOT NULL AND prix_entrepot IS NOT NULL`,
-          produitIds
-        );
-        const eMap = new Map<number, number>();
-        for (const r of eRows as mysql.RowDataPacket[]) eMap.set(Number(r.id), Number(r.prix_entrepot));
-        for (const item of data.items) {
-          const pe = eMap.get(item.produit_id);
-          if (pe != null) coutEntrepot += pe * item.qty;
-        }
-      } catch { /* non-fatal — proceed with full amount */ }
-
-      const montantFinance = Math.max(0, brut - coutEntrepot);
-      if (montantFinance > 0) {
-        await createFinanceEntry({
-          type:          "vente",
-          mode_paiement: data.mode_paiement ?? "especes",
-          categorie:     "Vente boutique",
-          description:   `Vente ${reference} – ${data.client_nom.trim()}${coutEntrepot > 0 ? ` (marge nette, coût entrepôt ${coutEntrepot} FCFA déduit)` : ""}`,
-          montant:       montantFinance,
-          date_entree:   new Date().toISOString().slice(0, 10),
-          facture_id:    factureId,
-        }).catch(err => console.error("[createVenteWithStock/createFinanceEntry]", err));
-      }
-    }
-
-    invalidateVentesStats();
-    return { id: factureId, reference };
-  } catch (err) {
-    await conn.rollback();
-    throw err;
-  } finally {
-    conn.release();
-  }
 }
 
 export async function updateFacture(id: number, data: {
@@ -2809,6 +2628,7 @@ export interface Devis {
   valide_jusqu: string | null;
   note:         string | null;
   admin_id:     number | null;
+  facture_id?:  number | null; // sale made from this proforma
   created_at:   string;
   updated_at:   string;
 }
@@ -2822,11 +2642,16 @@ export async function listDevis(opts: { limit?: number; offset?: number; search?
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
   const [rows] = await db.query<mysql.RowDataPacket[]>(
     `SELECT id, reference, client_nom, client_tel, client_email, items,
-            sous_total, remise, total, statut, valide_jusqu, note, admin_id, created_at, updated_at
+            sous_total, remise, total, statut, valide_jusqu, note, admin_id, facture_id, created_at, updated_at
      FROM devis ${where} ORDER BY created_at DESC LIMIT ${Number(limit)} OFFSET ${Number(offset)}`, params
   );
   const [cnt] = await db.query<mysql.RowDataPacket[]>(`SELECT COUNT(*) AS cnt FROM devis ${where}`, params);
   return { items: rows as Devis[], total: Number(cnt[0]?.cnt ?? 0) };
+}
+
+export async function getDevis(id: number): Promise<Devis | null> {
+  const [rows] = await db.execute<mysql.RowDataPacket[]>("SELECT * FROM devis WHERE id = ?", [id]);
+  return (rows[0] as Devis | undefined) ?? null;
 }
 
 export async function createDevis(data: {
@@ -3265,7 +3090,7 @@ export async function getVentesStats(): Promise<VentesStatsResult> {
   const SITE_COND = "(f.source IS NULL OR f.source != 'site_order' OR _so.id IS NOT NULL)";
   const [[f], [l], [ca], [fp], [tj], [cj], [pm]] = await Promise.all([
     db.execute<mysql.RowDataPacket[]>(
-      `SELECT COUNT(*) AS cnt FROM factures f ${SITE_JOIN} WHERE ${SITE_COND}`),
+      `SELECT COUNT(*) AS cnt FROM factures f ${SITE_JOIN} WHERE f.retour_de IS NULL AND ${SITE_COND}`),
     db.execute<mysql.RowDataPacket[]>("SELECT COUNT(*) AS cnt FROM livraisons_ventes"),
     db.execute<mysql.RowDataPacket[]>(
       `SELECT COALESCE(SUM(
@@ -3280,7 +3105,9 @@ export async function getVentesStats(): Promise<VentesStatsResult> {
     db.execute<mysql.RowDataPacket[]>(
       // The amount includes delivered website orders, but they are counted apart (next query)
       `SELECT COALESCE(SUM(e.montant), 0) AS montant,
-              COALESCE(SUM(e.montant > 0 AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.finance_entry_id = e.id)), 0) AS cnt
+              -- One sale may be paid in several ways: one line each in the cash register
+              COUNT(DISTINCT CASE WHEN e.montant > 0 AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.finance_entry_id = e.id)
+                                  THEN COALESCE(e.facture_id, -e.id) END) AS cnt
        FROM finance_entries e
        WHERE e.type = 'vente' AND DATE(e.date_entree) = CURDATE()`),
     db.execute<mysql.RowDataPacket[]>(
@@ -3292,7 +3119,7 @@ export async function getVentesStats(): Promise<VentesStatsResult> {
     // From the invoices, not the cash register, which only holds what was paid
     db.execute<mysql.RowDataPacket[]>(
       `SELECT AVG(f.total) AS panier FROM factures f ${SITE_JOIN}
-       WHERE f.created_at >= CURDATE() AND f.statut NOT IN ('annule','brouillon') AND ${SITE_COND}`),
+       WHERE f.created_at >= CURDATE() AND f.statut NOT IN ('annule','brouillon') AND f.retour_de IS NULL AND ${SITE_COND}`),
   ]);
 
   // Finance queries are optional — table may not exist yet on fresh DBs
@@ -3963,7 +3790,7 @@ export function isSamePhone(a: string | null | undefined, b: string | null | und
 }
 
 // Adds the buyer to boutique_clients unless a client already uses this phone number.
-async function syncBoutiqueClient(nom: string, telephone: string, email?: string | null): Promise<void> {
+export async function syncBoutiqueClient(nom: string, telephone: string, email?: string | null): Promise<void> {
   if (await findBoutiqueClientIdByPhone(telephone)) return;
   await db.execute(
     "INSERT INTO boutique_clients (nom, telephone, email, type_client) VALUES (?, ?, ?, 'particulier')",

@@ -7,7 +7,7 @@ import {
   DollarSign, FilePlus, FileText, FolderOpen, Gift, Globe, HandCoins, Image,
   LayoutGrid, Link2, LogOut, Mail, MapPin, Megaphone, MessageCircle, MoreVertical,
   Package, PackageSearch, Palette, PieChart, Settings, Share2, ShieldCheck, ShoppingCart,
-  Sparkles, Star, Store, Tag, Ticket, TrendingUp, Truck, UserCheck, Users,
+  Sparkles, Star, Store, Tag, Target, Ticket, TrendingUp, Truck, UserCheck, Users,
   Warehouse, X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -46,6 +46,7 @@ const MODULES: Record<ModuleKey, { label: string; icon: React.ElementType; group
         { label: "Ventes", href: "/admin/ventes", icon: TrendingUp },
         { label: "Proforma", href: "/admin/proforma", icon: FilePlus },
         { label: "Stock boutique", href: "/admin/stock-boutique", icon: Archive },
+        { label: "Objectifs", href: "/admin/objectifs", icon: Target },
         { label: "Commerciaux", href: "/admin/commerciaux", icon: UserCheck },
         // PAUSE LIVRAISON — { label: "Livraisons", href: "/admin/livraisons", icon: Truck },
       ] },
@@ -139,6 +140,7 @@ const ROUTE_TO_MODULE: [string, ModuleKey][] = [
   ["/admin/stock-boutique",        "boutique"],
   ["/admin/ventes",                "boutique"],
   ["/admin/creances",              "boutique"],
+  ["/admin/objectifs",             "boutique"],
   ["/admin/factures",              "boutique"],
   ["/admin/proforma",              "boutique"],
   ["/admin/finance",               "boutique"],

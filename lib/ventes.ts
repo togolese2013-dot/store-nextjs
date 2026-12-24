@@ -9,7 +9,9 @@ import { CreanceError, PAYE_SQL, ensureCreancesSchema, inTransaction, keepOlderD
 // Sale reversal and delivery settlement. Status, stock and cash register always
 // change in one transaction: either everything is saved, or nothing.
 
-type Actor = { id: number | null; nom: string };
+/** Team members and administrators live in two tables, so the same id may exist in both. */
+export type Compte = "admin" | "staff";
+export type Actor  = { id: number | null; nom: string; compte?: Compte };
 
 interface VenteItem {
   produit_id?: number;
@@ -37,13 +39,63 @@ export function ensureVentesSchema(): Promise<void> {
 async function createSchema(): Promise<void> {
   // Also adds finance_entries.facture_id (see financeEntrieCols)
   await ensureCreancesSchema();
-  for (const column of ["annulee_le DATETIME NULL", "annulee_par VARCHAR(150) NULL"]) {
+  for (const change of [
+    "factures ADD COLUMN annulee_le DATETIME NULL",
+    "factures ADD COLUMN annulee_par VARCHAR(150) NULL",
+    // Key made by the browser: a sale sent twice is saved once
+    "factures ADD COLUMN cle_unique VARCHAR(64) NULL",
+    "factures ADD UNIQUE INDEX uq_fac_cle (cle_unique)",
+    // Sale that a return (source = 'retour') gives back
+    "factures ADD COLUMN retour_de INT NULL",
+    "factures ADD INDEX idx_fac_retour (retour_de)",
+    "factures ADD COLUMN vendeur_compte VARCHAR(10) NULL",
+    "devis ADD COLUMN facture_id INT NULL",
+  ]) {
     try {
-      await db.execute(`ALTER TABLE factures ADD COLUMN ${column}`);
+      await db.execute(`ALTER TABLE ${change}`);
     } catch (err) {
-      if ((err as { code?: string }).code !== "ER_DUP_FIELDNAME") throw err;
+      if (!["ER_DUP_FIELDNAME", "ER_DUP_KEYNAME"].includes((err as { code?: string }).code ?? "")) throw err;
     }
   }
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS vente_remises (
+      id             INT AUTO_INCREMENT PRIMARY KEY,
+      vendeur_id     INT           NULL,
+      vendeur_compte VARCHAR(10)   NULL,
+      vendeur_nom    VARCHAR(150)  NOT NULL,
+      client_nom     VARCHAR(255)  NOT NULL,
+      sous_total     DECIMAL(15,2) NOT NULL,
+      remise         DECIMAL(15,2) NOT NULL,
+      motif          VARCHAR(500)  NOT NULL,
+      statut         ENUM('en_attente','acceptee','refusee','utilisee') NOT NULL DEFAULT 'en_attente',
+      decide_par     VARCHAR(150)  NULL,
+      decide_le      DATETIME      NULL,
+      facture_id     INT           NULL,
+      created_at     TIMESTAMP     DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_vr_statut (statut, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS ventes_attente (
+      id          INT AUTO_INCREMENT PRIMARY KEY,
+      vendeur_nom VARCHAR(150)  NOT NULL,
+      client_nom  VARCHAR(255)  NOT NULL,
+      articles    INT           NOT NULL,
+      total       DECIMAL(15,2) NOT NULL,
+      contenu     JSON          NOT NULL,
+      created_at  TIMESTAMP     DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS vendeur_objectifs (
+      vendeur_id INT           NOT NULL,
+      compte     VARCHAR(10)   NOT NULL,
+      mois       DATE          NOT NULL,
+      objectif   DECIMAL(15,2) NOT NULL DEFAULT 0,
+      taux       DECIMAL(5,2)  NOT NULL DEFAULT 0,
+      PRIMARY KEY (vendeur_id, compte, mois)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -55,12 +107,13 @@ function parseItems(raw: unknown): VenteItem[] {
   return Array.isArray(items) ? items : [];
 }
 
-async function readVente(conn: mysql.PoolConnection, id: number, lock: boolean): Promise<mysql.RowDataPacket> {
+export async function readVente(conn: mysql.PoolConnection, id: number, lock: boolean): Promise<mysql.RowDataPacket> {
   // Lock the row first, so that the paid amount read next includes any concurrent payment.
   if (lock) await conn.execute("SELECT id FROM factures WHERE id = ? FOR UPDATE", [id]);
   const [rows] = await conn.execute<mysql.RowDataPacket[]>(
     `SELECT f.id, f.reference, f.client_nom, f.items, f.sous_total, f.total, f.statut, f.statut_paiement, f.montant_acompte,
             f.mode_paiement, f.source, f.order_id, f.annulee_le, f.created_at,
+            f.client_tel, f.admin_id, f.vendeur_compte, f.avec_livraison,
             CASE WHEN f.statut_paiement IN ('paye', 'paye_total') THEN f.total ELSE ${PAYE_SQL} END AS paye,
             (SELECT COUNT(*) FROM facture_paiements x WHERE x.facture_id = f.id) AS nb_paiements
      FROM factures f WHERE f.id = ? ${lock ? "FOR UPDATE" : ""}`, [id]
@@ -69,7 +122,8 @@ async function readVente(conn: mysql.PoolConnection, id: number, lock: boolean):
   return rows[0];
 }
 
-function refuseSiteOrder(vente: mysql.RowDataPacket): void {
+export function refuseSiteOrder(vente: mysql.RowDataPacket): void {
+  if (vente.source === "retour") throw new CreanceError("Un retour enregistré ne peut plus être modifié.", 409);
   if (vente.source === "site_order") {
     throw new CreanceError("Cette vente vient d'une commande du site : gérez-la depuis Commandes.", 409);
   }
@@ -79,7 +133,7 @@ function refuseSiteOrder(vente: mysql.RowDataPacket): void {
  * Cash entries of a sale. Entries created before finance_entries.facture_id only carry the
  * sale in their description: match the exact number, so that #12 never catches #120.
  */
-async function listCashEntries(conn: mysql.PoolConnection, vente: mysql.RowDataPacket): Promise<CashEntry[]> {
+export async function listCashEntries(conn: mysql.PoolConnection, vente: mysql.RowDataPacket): Promise<CashEntry[]> {
   const reference = String(vente.reference);
   const [rows] = await conn.execute<mysql.RowDataPacket[]>(
     `SELECT id, facture_id, montant, mode_paiement, description
@@ -96,10 +150,20 @@ async function listCashEntries(conn: mysql.PoolConnection, vente: mysql.RowDataP
     .map(r => ({ id: Number(r.id), mode: (r.mode_paiement as string | null) ?? "especes", montant: Number(r.montant) }));
 }
 
-const sumCash = (entries: CashEntry[]) => entries.reduce((sum, e) => sum + e.montant, 0);
+/** The stock and the money of the returned part are already settled. */
+async function refuseIfReturned(conn: mysql.PoolConnection, id: number): Promise<void> {
+  const [rows] = await conn.execute<mysql.RowDataPacket[]>("SELECT id FROM factures WHERE retour_de = ? LIMIT 1", [id]);
+  if (rows.length > 0) {
+    throw new CreanceError("Cette vente a déjà un retour. Faites un autre retour pour les articles qui restent.", 409);
+  }
+}
+
+export const sumCash = (entries: CashEntry[]) => entries.reduce((sum, e) => sum + e.montant, 0);
+
+type VenteStock = mysql.RowDataPacket | { items: unknown; reference: string };
 
 /** Items whose stock was taken when the sale was made. External products have no shop stock. */
-async function listStockItems(conn: mysql.PoolConnection, vente: mysql.RowDataPacket) {
+async function listStockItems(conn: mysql.PoolConnection, vente: VenteStock) {
   const items = parseItems(vente.items).filter(i => i.produit_id && Number(i.qty) > 0);
   if (items.length === 0) return [];
   const [rows] = await conn.query<mysql.RowDataPacket[]>(
@@ -116,7 +180,10 @@ async function listStockItems(conn: mysql.PoolConnection, vente: mysql.RowDataPa
     }));
 }
 
-async function restoreStock(conn: mysql.PoolConnection, vente: mysql.RowDataPacket, actor: Actor): Promise<void> {
+/** `motif`: "Annulation vente" and "Retour client" are deducted from the units sold (see assistant.ts). */
+export async function restoreStock(
+  conn: mysql.PoolConnection, vente: VenteStock, actor: Actor, motif = "Annulation vente"
+): Promise<void> {
   for (const item of await listStockItems(conn, vente)) {
     if (item.variant_id) {
       await conn.execute(
@@ -134,8 +201,8 @@ async function restoreStock(conn: mysql.PoolConnection, vente: mysql.RowDataPack
     }
     await conn.execute(
       `INSERT INTO boutique_mouvements (produit_id, type, quantite, motif, ref_commande, admin_id)
-       VALUES (?, 'entree', ?, 'Annulation vente', ?, ?)`,
-      [item.produit_id, item.qty, vente.reference, actor.id]
+       VALUES (?, 'entree', ?, ?, ?, ?)`,
+      [item.produit_id, item.qty, motif, vente.reference, actor.id]
     );
   }
 }
@@ -149,6 +216,7 @@ export async function previewAnnulation(id: number): Promise<AnnulationPreview> 
   try {
     const vente = await readVente(conn, id, false);
     refuseSiteOrder(vente);
+    await refuseIfReturned(conn, id);
     const stock = await listStockItems(conn, vente);
     return {
       stock:  stock.map(({ nom, qty }) => ({ nom, qty })),
@@ -169,6 +237,7 @@ export async function annulerVente(id: number, actor: Actor): Promise<void> {
     const vente = await readVente(conn, id, true);
     refuseSiteOrder(vente);
     if (vente.statut === "annule") throw new CreanceError("Cette vente est déjà annulée.", 409);
+    await refuseIfReturned(conn, id);
 
     await restoreStock(conn, vente, actor);
 
@@ -205,6 +274,7 @@ export async function supprimerVente(id: number, actor: Actor): Promise<void> {
   await inTransaction(async conn => {
     const vente = await readVente(conn, id, true);
     refuseSiteOrder(vente);
+    await refuseIfReturned(conn, id);
     if (!vente.annulee_le) await restoreStock(conn, vente, actor);
 
     const entries = await listCashEntries(conn, vente);
@@ -269,7 +339,8 @@ export async function updateLivraison(
 async function settleDelivery(
   conn: mysql.PoolConnection, vente: mysql.RowDataPacket, actor: Actor, collectRest: boolean
 ): Promise<void> {
-  const mode  = (vente.mode_paiement as FinanceEntry["mode_paiement"]) ?? "especes";
+  // "mixte": several modes were used at the sale; the driver collects the rest in cash
+  const mode  = vente.mode_paiement === "mixte" ? "especes" : (vente.mode_paiement as FinanceEntry["mode_paiement"]) ?? "especes";
   const total = Number(vente.total);
   let   paye  = Number(vente.paye);
 
@@ -288,18 +359,36 @@ async function settleDelivery(
     );
   }
 
-  const montant = paye - sumCash(await listCashEntries(conn, vente));
+  const entries = await listCashEntries(conn, vente);
+  // A debt cleared by a return is not money received
+  const [[rendu]] = await conn.execute<mysql.RowDataPacket[]>(
+    "SELECT COALESCE(SUM(montant), 0) AS total FROM facture_paiements WHERE facture_id = ? AND mode_paiement = 'retour'", [vente.id]
+  );
+  const montant = paye - Number(rendu.total) - sumCash(entries);
   if (montant <= 0) return;
-  await createFinanceEntry({
-    type:          "vente",
-    mode_paiement: mode,
-    categorie:     "Vente boutique",
-    description:   `Vente ${vente.reference} – ${vente.client_nom} (livraison)`,
-    montant,
-    date_entree:   today(),
-    admin_nom:     actor.nom,
-    facture_id:    Number(vente.id),
-  }, conn);
+  const parts = vente.mode_paiement === "mixte" ? await missingByMode(conn, Number(vente.id), entries) : [{ mode, montant }];
+  for (const part of parts) {
+    await createFinanceEntry({
+      type:          "vente",
+      mode_paiement: part.mode ?? "especes",
+      categorie:     "Vente boutique",
+      description:   `Vente ${vente.reference} – ${vente.client_nom} (livraison)`,
+      montant:       part.montant,
+      date_entree:   today(),
+      admin_nom:     actor.nom,
+      facture_id:    Number(vente.id),
+    }, conn);
+  }
+}
+
+/** Payments of a sale that the cash register has not received yet, mode by mode. */
+async function missingByMode(conn: mysql.PoolConnection, id: number, entries: CashEntry[]): Promise<{ mode: string; montant: number }[]> {
+  const [paiements] = await conn.execute<mysql.RowDataPacket[]>(
+    "SELECT COALESCE(mode_paiement, 'especes') AS mode, SUM(montant) AS montant FROM facture_paiements WHERE facture_id = ? AND COALESCE(mode_paiement, '') <> 'retour' GROUP BY mode", [id]
+  );
+  return paiements
+    .map(p => ({ mode: String(p.mode), montant: Number(p.montant) - sumCash(entries.filter(e => e.mode === p.mode)) }))
+    .filter(p => p.montant > 0);
 }
 
 // ─── Website orders ───────────────────────────────────────────────────────────
@@ -389,8 +478,8 @@ export async function encaisserCommande(
 
     await keepOlderDeposit(conn, vente);
     await conn.execute(
-      "INSERT INTO facture_paiements (facture_id, montant, mode_paiement, admin_id) VALUES (?,?,?,?)",
-      [factureId, data.montant, data.mode, actor.id]
+      "INSERT INTO facture_paiements (facture_id, montant, mode_paiement, admin_id, admin_nom) VALUES (?,?,?,?,?)",
+      [factureId, data.montant, data.mode, actor.id, actor.nom]
     );
     // 'paye' = paid but not delivered yet, as for Mobile Money; delivery sets 'paye_total'
     const solde = data.montant >= reste;

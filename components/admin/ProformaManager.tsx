@@ -1,11 +1,14 @@
 "use client";
 
 import { useState, useCallback, useRef, useEffect } from "react";
-import { FilePlus, Minus, PenLine, Plus, Printer, Search, Trash2, X } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Eye, FilePlus, Minus, PenLine, Plus, Printer, Search, ShoppingCart, Trash2, X } from "lucide-react";
 import PageHeader from "@/components/admin/PageHeader";
 import ProformaDocPrint from "@/components/admin/ProformaDocPrint";
 import type { ProformaItem } from "@/components/admin/ProformaDocPrint";
-import type { Devis } from "@/lib/admin-db";
+import type { BoutiqueStockItem, Devis } from "@/lib/admin-db";
+import { trouverProduit } from "@/lib/vente-brouillon";
 import Fenetre, { Boutons, Chargement, Confirmation, Erreur, Flash } from "@/components/admin/Fenetre";
 import Pagination from "@/components/admin/Pagination";
 import RowMenu, { ICON_BUTTON } from "@/components/admin/RowMenu";
@@ -13,26 +16,16 @@ import { AMBER, GREEN, GREY, RED } from "@/components/admin/VentesTable";
 import { AREA, CARD, EMPTY, INPUT, LABEL, SECONDARY, TD, TH, TH_END, THEAD } from "@/components/admin/ui";
 
 /* ── Types ── */
-interface StockProduct {
-  produit_id: number;
-  variant_id?: number;
-  nom: string;
-  reference: string;
-  quantite: number;
-  prix_unitaire: number;
-}
-
 interface ModalItem {
   key: string;
-  mode: "stock" | "libre";
-  produit_id: number;
+  produit_id: number; // 0 for a product outside the catalogue
   variant_id?: number;
   nom: string;
   reference: string;
   qty: number;
   prix: number;
   total: number;
-  stock_dispo: number;
+  stock: number | null; // null when the shop does not count it
 }
 
 interface ModalState {
@@ -73,16 +66,20 @@ function parseItems(raw: string | unknown[]): ProformaItem[] {
   } catch { return []; }
 }
 
+const normalize = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
 function fmt(n: number) { return new Intl.NumberFormat("fr-FR").format(n); }
 function fmtDate(d: string) {
   return new Date(d).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
 }
 
 /* ══════════════════════════════════════════════════════════════════════ */
-export default function ProformaManager({ initialDevis, initialTotal }: {
+export default function ProformaManager({ initialDevis, initialTotal, canSell = false }: {
   initialDevis: Devis[];
   initialTotal: number;
+  canSell?:     boolean;
 }) {
+  const router = useRouter();
   const [devis,    setDevis]    = useState<Devis[]>(initialDevis);
   const [total,    setTotal]    = useState(initialTotal);
   const [offset,   setOffset]   = useState(0);
@@ -96,8 +93,8 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
   const [printDoc, setPrintDoc] = useState<Devis | null>(null);
 
   /* stock autocomplete */
-  const [stockList,    setStockList]    = useState<StockProduct[]>([]);
-  const [stockLoaded,  setStockLoaded]  = useState(false);
+  const [catalogue,    setCatalogue]    = useState<BoutiqueStockItem[]>([]);
+  const [catalogueState, setCatalogueState] = useState<"loading" | "ready" | "failed">("loading");
   const [prodSearch,   setProdSearch]   = useState("");
   const [showDropdown, setShowDropdown] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
@@ -131,49 +128,46 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
   function applySearch(q: string) { setSearch(q); setOffset(0); fetchDevis(q, 0); }
   function paginate(off: number)  { setOffset(off); fetchDevis(search, off); }
 
-  /* ── Load stock ── */
-  async function openModal() {
-    setError("");
-    setModal(emptyModal());
-    if (!stockLoaded) {
-      const res = await fetch("/api/admin/stock-boutique?limit=500&filter=disponible");
-      if (res.ok) {
-        const data = await res.json();
-        setStockList(data.items ?? []);
-        setStockLoaded(true);
+  /* ── Load every product, sold out or not ── */
+  async function loadCatalogue() {
+    setCatalogueState("loading");
+    try {
+      const items: BoutiqueStockItem[] = [];
+      for (let total = 1; items.length < total;) {
+        const res = await fetch(`/api/admin/stock-boutique?limit=500&offset=${items.length}`);
+        if (!res.ok) throw new Error();
+        const page = await res.json();
+        if (!page.items?.length) break;
+        items.push(...page.items);
+        total = page.total;
       }
+      setCatalogue(items);
+      setCatalogueState("ready");
+    } catch {
+      setCatalogueState("failed");
     }
   }
 
-  /* ── Add stock product ── */
-  function addStockProduct(p: StockProduct) {
+  function openModal() {
+    setError("");
+    setProdSearch("");
+    setModal(emptyModal());
+    loadCatalogue();
+  }
+
+  /* ── Add a product of the catalogue ── */
+  function addProduct(p: BoutiqueStockItem) {
     setModal(m => {
       if (!m) return m;
-      const same = (i: ModalItem) =>
-        i.mode === "stock" && i.produit_id === p.produit_id && i.variant_id === p.variant_id;
-      if (m.items.some(same)) {
-        return {
-          ...m,
-          items: m.items.map(i => {
-            if (!same(i)) return i;
-            const qty = Math.min(i.qty + 1, i.stock_dispo);
-            return { ...i, qty, total: qty * i.prix };
-          }),
-        };
+      const same = m.items.find(i => i.produit_id === p.produit_id && i.variant_id === p.variant_id);
+      if (same) {
+        return { ...m, items: m.items.map(i => i === same ? { ...i, qty: i.qty + 1, total: (i.qty + 1) * i.prix } : i) };
       }
       return {
         ...m,
         items: [...m.items, {
-          key:        crypto.randomUUID(),
-          mode:       "stock",
-          produit_id: p.produit_id,
-          variant_id: p.variant_id,
-          nom:        p.nom,
-          reference:  p.reference,
-          qty:        1,
-          prix:       p.prix_unitaire,
-          total:      p.prix_unitaire,
-          stock_dispo: p.quantite,
+          key: crypto.randomUUID(), produit_id: p.produit_id, variant_id: p.variant_id, nom: p.nom, reference: p.reference,
+          qty: 1, prix: p.prix_unitaire, total: p.prix_unitaire, stock: p.externe ? null : p.quantite,
         }],
       };
     });
@@ -181,22 +175,14 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
     setShowDropdown(false);
   }
 
-  /* ── Add free product ── */
-  function addFreeProduct() {
+  /* ── Add a product that is not in the catalogue ── */
+  function addFreeProduct(nom = "") {
     setModal(m => m ? {
       ...m,
-      items: [...m.items, {
-        key:        crypto.randomUUID(),
-        mode:       "libre",
-        produit_id: 0,
-        nom:        "",
-        reference:  "",
-        qty:        1,
-        prix:       0,
-        total:      0,
-        stock_dispo: 9999,
-      }],
+      items: [...m.items, { key: crypto.randomUUID(), produit_id: 0, nom, reference: "", qty: 1, prix: 0, total: 0, stock: null }],
     } : m);
+    setProdSearch("");
+    setShowDropdown(false);
   }
 
   function updateItem(key: string, field: string, value: string | number) {
@@ -242,20 +228,20 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
   async function saveDevis() {
     if (!modal) return;
     if (modal.items.length === 0) { setError("Ajoutez au moins un article."); return; }
+    const libres = modal.items.filter(i => !i.produit_id);
+    if (libres.some(i => !i.nom.trim())) { setError("Donnez un nom à chaque produit hors stock."); return; }
+    const sansPrix = modal.items.find(i => !(i.prix > 0));
+    if (sansPrix) { setError(`Saisissez le prix de « ${sansPrix.nom.trim()} ».`); return; }
     if (!modal.client_nom.trim()) { setError("Le nom du client est requis."); return; }
     setSaving(true);
     setError("");
-    const { sous_total, total: tot } = calcTotals(modal.items, modal.remise);
     const body = {
       client_nom:   modal.client_nom.trim(),
       client_tel:   modal.client_tel.trim() || undefined,
-      items:         modal.items.map(i => ({ produit_id: i.produit_id, variant_id: i.variant_id, nom: i.nom, reference: i.reference, qty: i.qty, prix: i.prix, total: i.total })),
-      sous_total,
+      items:         modal.items.map(i => ({ produit_id: i.produit_id, variant_id: i.variant_id, nom: i.nom, reference: i.reference, qty: i.qty, prix: i.prix })),
       remise:        modal.remise,
-      total:         tot,
       valide_jusqu:  modal.valide_jusqu || undefined,
       note:          modal.note.trim() || undefined,
-      statut:        "brouillon",
     };
     const failure = await send("/api/admin/ventes/devis", "POST", body);
     if (failure) {
@@ -286,18 +272,25 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
     setDevis(prev => prev.map(d => d.id === id ? { ...d, statut } : d));
   }
 
-  const filtered    = stockLoaded
-    ? stockList.filter(p => p.quantite > 0 && (
-        p.nom.toLowerCase().includes(prodSearch.toLowerCase()) ||
-        p.reference.toLowerCase().includes(prodSearch.toLowerCase())
-      )).slice(0, 12)
-    : [];
+  const query    = normalize(prodSearch.trim());
+  const filtered = query ? catalogue.filter(p => normalize(p.nom).includes(query) || normalize(p.reference).includes(query)).slice(0, 12) : [];
+
+  function onSearchKey(e: React.KeyboardEvent) {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    // Only an unmistakable match is added: anything else is chosen in the list
+    const exact = trouverProduit(catalogue, prodSearch) ?? (filtered.length === 1 ? filtered[0] : null);
+    if (exact) addProduct(exact);
+  }
 
   const money  = (n: number) => `${fmt(n)} FCFA`;
   const totals = modal && calcTotals(modal.items, modal.remise);
   const update = (patch: Partial<ModalState>) => setModal(m => m ? { ...m, ...patch } : m);
 
-  const statutSelect = (d: Devis) => (
+  // Once sold, the status follows the sale
+  const statutSelect = (d: Devis) => d.facture_id ? (
+    <Link href={`/admin/ventes/${d.facture_id}`} className={`inline-flex h-9 px-2 items-center rounded-[8px] text-xs font-semibold hover:underline ${GREEN}`}>Vendu</Link>
+  ) : (
     <select aria-label={`Statut de ${d.reference}`} value={d.statut} onChange={e => changeStatut(d.id, e.target.value as Devis["statut"])}
       className={`h-9 px-2 rounded-[8px] text-xs font-semibold cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${(STATUT_CFG[d.statut] ?? STATUT_CFG.brouillon).color}`}>
       {Object.entries(STATUT_CFG).map(([v, c]) => <option key={v} value={v}>{c.label}</option>)}
@@ -307,7 +300,11 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
     <div className="flex items-center justify-end gap-0.5">
       <button type="button" onClick={() => setPrintDoc(d)} aria-label={`Imprimer ${d.reference}`} title="Imprimer" className={ICON_BUTTON}><Printer className="w-4 h-4" /></button>
       <RowMenu name={d.reference} overline={d.reference} title={d.client_nom} amount={money(d.total)}
-        actions={[{ label: "Supprimer", icon: Trash2, run: () => setToDelete(d), danger: true }]} />
+        actions={[
+          ...(d.facture_id ? [{ label: "Voir la vente", icon: Eye, run: () => router.push(`/admin/ventes/${d.facture_id}`) }]
+            : canSell ? [{ label: "Vendre", icon: ShoppingCart, run: () => router.push(`/admin/ventes/nouvelle?proforma=${d.id}`) }] : []),
+          { label: "Supprimer", icon: Trash2, run: () => setToDelete(d), danger: true },
+        ]} />
     </div>
   );
 
@@ -382,42 +379,60 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
                 <p className={LABEL}>Articles</p>
                 <div className="relative" ref={searchRef}>
                   <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
-                  <input type="text" aria-label="Ajouter un produit" placeholder="Ajouter un produit" autoComplete="off" value={prodSearch}
+                  <input type="text" aria-label="Ajouter un produit" placeholder={catalogueState === "loading" ? "Chargement des produits…" : "Chercher un produit"} autoComplete="off" value={prodSearch}
                     onChange={e => { setProdSearch(e.target.value); setShowDropdown(true); }} onFocus={() => setShowDropdown(true)}
-                    onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }} className={`${INPUT} pl-10`} />
-                  {showDropdown && prodSearch && filtered.length > 0 && (
-                    <div className="absolute inset-x-0 top-full mt-1 p-1.5 bg-white rounded-[12px] shadow-xl z-20 max-h-60 overflow-y-auto">
+                    onKeyDown={onSearchKey} className={`${INPUT} pl-10`} />
+                  {showDropdown && query && (
+                    <div className="absolute inset-x-0 top-full mt-1 p-1.5 bg-white rounded-[12px] shadow-xl z-20 max-h-72 overflow-y-auto">
                       {filtered.map(p => (
-                        <button key={`${p.produit_id}-${p.variant_id ?? 0}`} type="button" onClick={() => addStockProduct(p)}
-                          className="w-full px-3 py-2.5 flex items-start justify-between gap-3 rounded-[10px] text-left text-sm hover:bg-slate-100 transition-colors">
+                        <button key={`${p.produit_id}-${p.variant_id ?? 0}`} type="button" onClick={() => addProduct(p)}
+                          className="w-full px-3 py-2.5 flex items-start justify-between gap-3 rounded-[10px] text-left text-sm hover:bg-slate-100 focus:outline-none focus-visible:bg-slate-100 transition-colors">
                           <span className="min-w-0"><span className="block font-semibold text-slate-900 break-words leading-snug">{p.nom}</span><span className="block text-[13px] text-slate-600">{p.reference}</span></span>
-                          <span className="shrink-0 text-right"><span className="block font-semibold text-slate-900 tabular-nums">{money(p.prix_unitaire)}</span><span className="block text-[13px] text-slate-600">{p.quantite} en stock</span></span>
+                          <span className="shrink-0 text-right">
+                            <span className="block font-semibold text-slate-900 tabular-nums">{money(p.prix_unitaire)}</span>
+                            <span className={`block text-[13px] ${p.quantite > 0 ? "text-slate-600" : "text-amber-800"}`}>{p.externe ? "Chez le fournisseur" : p.quantite > 0 ? `${p.quantite} en stock` : "Épuisé"}</span>
+                          </span>
                         </button>
                       ))}
+                      <button type="button" onClick={() => addFreeProduct(prodSearch.trim())}
+                        className="w-full px-3 py-2.5 flex items-start gap-2.5 rounded-[10px] text-left text-sm font-semibold text-emerald-800 hover:bg-emerald-50 focus:outline-none focus-visible:bg-emerald-50 transition-colors">
+                        <PenLine className="w-4 h-4 mt-0.5 shrink-0" /><span className="min-w-0 break-words">Ajouter « {prodSearch.trim()} » hors stock</span>
+                      </button>
                     </div>
                   )}
                 </div>
-                <button type="button" onClick={addFreeProduct} className={`${SECONDARY} w-full mt-2`}><PenLine className="w-4 h-4" /> Ajouter un produit libre</button>
+                {catalogueState === "failed" && (
+                  <p role="alert" className="mt-2 flex items-center justify-between gap-3 px-3 py-2 bg-red-100 rounded-[10px] text-red-800 text-sm">
+                    Les produits n&apos;ont pas pu être chargés.
+                    <button type="button" onClick={loadCatalogue} className="py-1 font-semibold underline">Réessayer</button>
+                  </p>
+                )}
+                <button type="button" onClick={() => addFreeProduct()} className={`${SECONDARY} w-full mt-2`}><PenLine className="w-4 h-4" /> Ajouter un produit hors stock</button>
 
                 {modal.items.length > 0 && (
                   <ul className="mt-2 divide-y divide-slate-200">
                     {modal.items.map(item => (
                       <li key={item.key} className="py-3 space-y-2">
                         <div className="flex items-start justify-between gap-2">
-                          {item.mode === "libre"
-                            ? <input type="text" aria-label="Nom du produit" placeholder="Nom du produit" value={item.nom} onChange={e => updateItem(item.key, "nom", e.target.value)} className={INPUT} />
+                          {!item.produit_id
+                            ? <input type="text" aria-label="Nom du produit" placeholder="Nom du produit" maxLength={255} autoFocus={!item.nom} value={item.nom} onChange={e => updateItem(item.key, "nom", e.target.value)} className={INPUT} />
                             : <p className="min-w-0 py-2 text-sm font-semibold text-slate-900 break-words leading-snug">{item.nom}</p>}
-                          <button type="button" aria-label={`Retirer ${item.nom || "le produit libre"}`} onClick={() => removeItem(item.key)} className={ICON_BUTTON}><X className="w-4 h-4 shrink-0" /></button>
+                          <button type="button" aria-label={`Retirer ${item.nom || "le produit hors stock"}`} onClick={() => removeItem(item.key)} className={ICON_BUTTON}><X className="w-4 h-4 shrink-0" /></button>
                         </div>
                         <div className="flex items-center gap-2">
                           <div className="shrink-0 flex items-center rounded-[10px] bg-slate-200/70">
                             <button type="button" aria-label="Un de moins" disabled={item.qty <= 1} onClick={() => updateItem(item.key, "qty", Math.max(1, item.qty - 1))} className="w-10 h-11 inline-flex items-center justify-center text-slate-700 disabled:opacity-40"><Minus className="w-4 h-4" /></button>
-                            <span className="w-7 text-center text-sm font-bold tabular-nums">{item.qty}</span>
-                            <button type="button" aria-label="Un de plus" disabled={item.qty >= item.stock_dispo} onClick={() => updateItem(item.key, "qty", Math.min(item.stock_dispo, item.qty + 1))} className="w-10 h-11 inline-flex items-center justify-center text-slate-700 disabled:opacity-40"><Plus className="w-4 h-4" /></button>
+                            <input type="number" inputMode="numeric" min={1} aria-label="Quantité" value={item.qty} onFocus={e => e.target.select()}
+                              onChange={e => updateItem(item.key, "qty", Math.max(1, parseInt(e.target.value, 10) || 1))}
+                              className="w-11 h-11 bg-transparent text-center text-base font-bold tabular-nums rounded-[8px] focus:outline-none focus:ring-2 focus:ring-emerald-600 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none" />
+                            <button type="button" aria-label="Un de plus" onClick={() => updateItem(item.key, "qty", item.qty + 1)} className="w-10 h-11 inline-flex items-center justify-center text-slate-700 disabled:opacity-40"><Plus className="w-4 h-4" /></button>
                           </div>
-                          <input type="number" inputMode="numeric" min={0} aria-label="Prix unitaire (FCFA)" title="Prix unitaire (FCFA)" value={item.prix} onChange={e => updateItem(item.key, "prix", Number(e.target.value))} className={`${INPUT} min-w-0`} />
+                          <input type="number" inputMode="numeric" min={0} aria-label="Prix unitaire (FCFA)" title="Prix unitaire (FCFA)" placeholder="Prix unitaire" value={item.prix || ""} onChange={e => updateItem(item.key, "prix", Math.max(0, Number(e.target.value)))} className={`${INPUT} min-w-0`} />
                         </div>
-                        <p className="text-right text-sm font-bold text-slate-900 tabular-nums">{money(item.total)}</p>
+                        <p className="flex items-baseline justify-between gap-3 text-[13px] text-amber-800">
+                          <span>{!item.produit_id ? "Hors stock" : item.stock === null ? "" : item.stock <= 0 ? "Épuisé en boutique" : item.stock < item.qty ? `${item.stock} seulement en stock` : ""}</span>
+                          <span className="text-sm font-bold text-slate-900 tabular-nums">{money(item.total)}</span>
+                        </p>
                       </li>
                     ))}
                   </ul>
@@ -475,9 +490,9 @@ export default function ProformaManager({ initialDevis, initialTotal }: {
             client_nom={printDoc.client_nom}
             client_tel={printDoc.client_tel}
             items={items}
-            sous_total={printDoc.sous_total}
-            remise={printDoc.remise}
-            total={printDoc.total}
+            sous_total={Number(printDoc.sous_total)}
+            remise={Number(printDoc.remise)}
+            total={Number(printDoc.total)}
             valide_jusqu={printDoc.valide_jusqu}
             note={printDoc.note}
             onClose={() => setPrintDoc(null)}

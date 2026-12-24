@@ -1,0 +1,102 @@
+import type { BoutiqueStockItem } from "./admin-db";
+import type { ModeVente } from "./ventes-regles";
+
+// State of the sale page. Also what is kept for a held sale or a sale made offline, so that
+// it comes back exactly as it was.
+
+export interface VenteArticle {
+  produit_id:   number;
+  variant_id?:  number;
+  variant_nom?: string;
+  nom:          string;
+  reference:    string;
+  prix:         number;
+  catalogue:    number; // differs from `prix` only for a proforma
+  stock:        number;
+  qty:          number;
+}
+
+export interface PaiementSaisi { mode: ModeVente; montant: string }
+
+export interface VenteForm {
+  clientNom:        string;
+  clientTel:        string;
+  nouveauClient:    boolean;
+  avecLivraison:    boolean;
+  adresseLivraison: string;
+  contactLivraison: string;
+  lienLocalisation: string;
+  statutPaiement:   "paye_total" | "acompte" | "non_paye";
+  paiements:        PaiementSaisi[]; // never empty; amounts are left blank when there is only one
+  dateEcheance:     string;
+  remise:           string;
+  motifRemise:      string;
+  note:             string;
+}
+
+export interface Brouillon { form: VenteForm; items: VenteArticle[]; devis_id: number | null }
+
+export const FORM_VIDE: VenteForm = {
+  clientNom: "", clientTel: "", nouveauClient: false,
+  avecLivraison: false, adresseLivraison: "", contactLivraison: "", lienLocalisation: "",
+  statutPaiement: "paye_total", paiements: [{ mode: "especes", montant: "" }], dateEcheance: "",
+  remise: "", motifRemise: "", note: "",
+};
+
+export const articleKey = (p: { produit_id: number; variant_id?: number }) => `${p.produit_id}_${p.variant_id ?? 0}`;
+
+/** Sale confirmations and reminders need a full 8-digit number. */
+export const hasFullPhone = (tel: string | null) => (tel ?? "").replace(/\D/g, "").length >= 8;
+
+export const toArticle = (p: BoutiqueStockItem): VenteArticle => ({
+  produit_id: p.produit_id, variant_id: p.variant_id ?? undefined, variant_nom: p.variant_nom ?? undefined, nom: p.nom, reference: p.reference,
+  prix: Number(p.prix_unitaire), catalogue: Number(p.prix_unitaire), stock: p.quantite, qty: 1,
+});
+
+export function ajouterArticle(items: VenteArticle[], p: BoutiqueStockItem): VenteArticle[] {
+  const key = articleKey(p);
+  return items.some(i => articleKey(i) === key)
+    ? items.map(i => articleKey(i) === key ? { ...i, qty: Math.min(i.stock, i.qty + 1) } : i)
+    : [...items, toArticle(p)];
+}
+
+/** Product of a scanned label ("reference" or "reference#variant"), or typed reference. */
+export function trouverProduit(stock: BoutiqueStockItem[], code: string): BoutiqueStockItem | null {
+  const [reference, variant] = code.trim().toLowerCase().split("#");
+  const found = stock.filter(p => variant ? p.variant_id === Number(variant) : p.reference.toLowerCase() === reference);
+  return found.length === 1 ? found[0] : null;
+}
+
+/** Gives today's stock and prices to a sale prepared earlier. The prices of a proforma are kept. */
+export function actualiser(brouillon: Brouillon, stock: BoutiqueStockItem[]): { items: VenteArticle[]; avis: string[] } {
+  const avis: string[] = [];
+  const items = brouillon.items.flatMap(i => {
+    const p = stock.find(s => articleKey(s) === articleKey(i));
+    if (!p) { avis.push(`${i.nom || "Un article"} : absent du stock, retiré.`); return []; }
+    const prix = brouillon.devis_id ? i.prix : Number(p.prix_unitaire);
+    if (p.quantite < i.qty) avis.push(`${p.nom} : ${p.quantite} en stock au lieu de ${i.qty}.`);
+    if (prix !== i.prix)    avis.push(`${p.nom} : le prix a changé.`);
+    return [{ ...toArticle(p), prix, qty: Math.min(i.qty, p.quantite) }];
+  });
+  return { items, avis };
+}
+
+export function calculer({ form, items }: Pick<Brouillon, "form" | "items">) {
+  const sousTotal = items.reduce((s, i) => s + i.prix * i.qty, 0);
+  const catalogue = items.reduce((s, i) => s + i.catalogue * i.qty, 0);
+  const remise    = Math.max(0, Number(form.remise) || 0);
+  const total     = Math.max(0, sousTotal - remise);
+  // A single payment of a paid sale is the total: nothing to type
+  const paiements = form.statutPaiement === "non_paye" ? []
+    : form.statutPaiement === "paye_total" && form.paiements.length === 1 ? [{ mode: form.paiements[0].mode, montant: total }]
+    : form.paiements.map(p => ({ mode: p.mode, montant: Number(p.montant) || 0 }));
+  const paye = paiements.reduce((s, p) => s + p.montant, 0);
+  return {
+    sousTotal, catalogue, remise, total, paye,
+    paiements: paiements.filter(p => p.montant > 0),
+    articles:  items.reduce((s, i) => s + i.qty, 0),
+    reste:     total - paye,
+    credit:    form.statutPaiement !== "paye_total",
+    reduction: Math.max(remise, catalogue - total), // what the discount limit applies to
+  };
+}

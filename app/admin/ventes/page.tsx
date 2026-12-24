@@ -7,13 +7,14 @@ export const metadata = { title: "Ventes" };
 export const dynamic  = "force-dynamic";
 
 export default async function VentesPage() {
-  const [canRead, canCreate, canEdit, canDelete, canOrders, canPay] = await Promise.all([
+  const [canRead, canCreate, canEdit, canDelete, canOrders, canPay, canReturn] = await Promise.all([
     adminCan("boutique", "ventes"),
     adminCan("boutique", "create_vente"),
     adminCan("boutique", "edit_vente"),
     adminCan("boutique", "delete_vente"),
     adminCan("store", "orders"),
     adminCan("boutique", "add_paiement"),
+    adminCan("boutique", "retour_vente"),
   ]);
 
   if (!canRead) {
@@ -45,6 +46,7 @@ export default async function VentesPage() {
         canEdit={canEdit}
         canDelete={canDelete}
         canDeliver={canOrders || canPay}
+        canReturn={canReturn}
       />
     );
   } catch {

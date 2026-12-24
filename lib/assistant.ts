@@ -62,7 +62,7 @@ async function getPrevisions(): Promise<Pick<AssistantData, "acheter" | "transfe
               SUM(IF(type = 'sortie', quantite, -quantite)) AS unites,
               SUM(IF(type = 'sortie', 1, -1))               AS ventes
        FROM boutique_mouvements
-       WHERE (type = 'sortie' OR (type = 'entree' AND motif = 'Annulation vente'))
+       WHERE (type = 'sortie' OR (type = 'entree' AND motif IN ('Annulation vente', 'Retour client')))
          AND created_at >= NOW() - INTERVAL ? DAY
        GROUP BY produit_id
      ) s ON s.produit_id = p.id
@@ -106,7 +106,7 @@ async function getAnomalies(): Promise<Anomalie[]> {
        JOIN factures b ON b.id > a.id AND b.client_nom <=> a.client_nom AND b.client_tel <=> a.client_tel
                       AND b.total = a.total AND b.items = a.items
                       AND b.created_at <= a.created_at + INTERVAL 10 MINUTE
-       WHERE a.created_at >= NOW() - INTERVAL ? DAY AND a.statut <> 'annule' AND b.statut <> 'annule'
+       WHERE a.created_at >= NOW() - INTERVAL ? DAY AND a.statut <> 'annule' AND b.statut <> 'annule' AND a.retour_de IS NULL
        ORDER BY b.id DESC`, [PERIOD_DAYS]),
     db.query<mysql.RowDataPacket[]>(
       `SELECT id, reference, remise, ROUND(remise / sous_total * 100) AS pourcent
@@ -152,7 +152,7 @@ const RECENT_SQL = `f.created_at >= NOW() - INTERVAL ${PERIOD_DAYS} DAY`;
 async function getVentes(): Promise<Pick<AssistantData, "ventes" | "ventes_avant" | "hausses" | "baisses">> {
   const [[totaux], [produits]] = await Promise.all([
     db.query<mysql.RowDataPacket[]>(
-      `SELECT ${RECENT_SQL} AS recent, COUNT(*) AS nombre, COALESCE(SUM(f.total), 0) AS ca
+      `SELECT ${RECENT_SQL} AS recent, COUNT(IF(f.retour_de IS NULL, 1, NULL)) AS nombre, COALESCE(SUM(f.total), 0) AS ca
        FROM factures f WHERE ${VENTE_SQL} GROUP BY recent`),
     db.query<mysql.RowDataPacket[]>(
       `SELECT COALESCE(MAX(p.nom), MAX(j.nom)) AS nom, -- the product, not one of its variants
