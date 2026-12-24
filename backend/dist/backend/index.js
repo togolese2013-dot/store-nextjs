@@ -4857,6 +4857,9 @@ var ADMIN_ROUTES = [
   ["get", "/ventes/objectifs", ["boutique:objectifs"]],
   // own line only
   ["put", "/ventes/objectifs", "admins"],
+  // A seller's own message, even without the right to the page
+  ["get", "/ventes/objectifs/message", "signed_in"],
+  ["post", "/ventes/objectifs/message/vu", "signed_in"],
   ["get", "/ventes/livraisons", "own"],
   ["get", "/ventes/devis", "own"],
   ["get", "/ventes/devis/:id", "own"],
@@ -6996,6 +6999,13 @@ function ensureVentesSchema() {
   });
   return schemaReady2;
 }
+async function alterTable(change) {
+  try {
+    await db.execute(`ALTER TABLE ${change}`);
+  } catch (err) {
+    if (!["ER_DUP_FIELDNAME", "ER_DUP_KEYNAME"].includes(err.code ?? "")) throw err;
+  }
+}
 async function createSchema2() {
   await ensureCreancesSchema();
   for (const change of [
@@ -7009,13 +7019,7 @@ async function createSchema2() {
     "factures ADD INDEX idx_fac_retour (retour_de)",
     "factures ADD COLUMN vendeur_compte VARCHAR(10) NULL",
     "devis ADD COLUMN facture_id INT NULL"
-  ]) {
-    try {
-      await db.execute(`ALTER TABLE ${change}`);
-    } catch (err) {
-      if (!["ER_DUP_FIELDNAME", "ER_DUP_KEYNAME"].includes(err.code ?? "")) throw err;
-    }
-  }
+  ]) await alterTable(change);
   await db.execute(`
     CREATE TABLE IF NOT EXISTS vente_remises (
       id             INT AUTO_INCREMENT PRIMARY KEY,
@@ -7055,6 +7059,7 @@ async function createSchema2() {
       PRIMARY KEY (vendeur_id, compte, mois)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+  await alterTable("vendeur_objectifs ADD COLUMN a_voir TINYINT(1) NOT NULL DEFAULT 0");
 }
 var today = () => (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
 function parseItems(raw) {
@@ -8441,12 +8446,40 @@ async function getObjectifs(mois, only) {
     };
   }).filter((v) => !only || v.id === only.id && v.compte === only.compte).sort((a, b) => b.montant - a.montant || a.nom.localeCompare(b.nom, "fr"));
 }
+var moisActuel = () => (/* @__PURE__ */ new Date()).toISOString().slice(0, 7);
+async function getRegle({ id, compte }, mois) {
+  const [rows] = await db.execute(
+    `SELECT DATE_FORMAT(mois, '%Y-%m') AS depuis, objectif, taux, a_voir FROM vendeur_objectifs
+     WHERE vendeur_id = ? AND compte = ? AND mois <= ? ORDER BY mois DESC LIMIT 1`,
+    [id, compte, `${mois}-01`]
+  );
+  const r = rows[0];
+  return r ? { depuis: String(r.depuis), objectif: Number(r.objectif), taux: Number(r.taux), aVoir: Boolean(r.a_voir) } : null;
+}
 async function setObjectif(data) {
   await ensureVentesSchema();
+  const avant = await getRegle(data, data.mois);
+  const change = avant?.objectif !== data.objectif || avant.taux !== data.taux;
+  const aVoir = data.objectif > 0 && (change && data.mois === moisActuel() || Boolean(avant?.aVoir));
   await db.execute(
-    `INSERT INTO vendeur_objectifs (vendeur_id, compte, mois, objectif, taux) VALUES (?,?,?,?,?)
-     ON DUPLICATE KEY UPDATE objectif = VALUES(objectif), taux = VALUES(taux)`,
-    [data.id, data.compte, `${data.mois}-01`, data.objectif, data.taux]
+    `INSERT INTO vendeur_objectifs (vendeur_id, compte, mois, objectif, taux, a_voir) VALUES (?,?,?,?,?,?)
+     ON DUPLICATE KEY UPDATE objectif = VALUES(objectif), taux = VALUES(taux), a_voir = VALUES(a_voir)`,
+    [data.id, data.compte, `${data.mois}-01`, data.objectif, data.taux, aVoir ? 1 : 0]
+  );
+}
+async function getMessageObjectif(vendeur) {
+  await ensureVentesSchema();
+  const mois = moisActuel();
+  const regle = await getRegle(vendeur, mois);
+  if (!regle?.aVoir) return null;
+  return { mois, depuis: regle.depuis, objectif: regle.objectif, taux: regle.taux };
+}
+async function marquerObjectifVu({ id, compte }, lu) {
+  await ensureVentesSchema();
+  await db.execute(
+    `UPDATE vendeur_objectifs SET a_voir = 0
+     WHERE vendeur_id = ? AND compte = ? AND mois = ? AND objectif = ? AND taux = ?`,
+    [id, compte, `${lu.depuis}-01`, lu.objectif, lu.taux]
   );
 }
 
@@ -8551,6 +8584,20 @@ router7.put("/api/admin/ventes/objectifs", handle(async (req) => {
   const percent = parseMontant(taux, "Commission");
   if (percent > 100) throw new CreanceError("La commission ne peut pas d\xE9passer 100 %.");
   await setObjectif({ id: requireId(id), compte, mois: parseMois(mois), objectif: parseMontant(objectif, "Objectif"), taux: percent });
+}));
+function vendeurOf(session) {
+  const { id, compte } = actorOf(session);
+  if (!id || !compte) throw new CreanceError("Compte invalide.", 403);
+  return { id, compte };
+}
+router7.get("/api/admin/ventes/objectifs/message", handle(async (_req, session) => ({ message: await getMessageObjectif(vendeurOf(session)) })));
+router7.post("/api/admin/ventes/objectifs/message/vu", handle(async (req, session) => {
+  const { depuis, objectif, taux } = req.body ?? {};
+  await marquerObjectifVu(vendeurOf(session), {
+    depuis: parseMois(depuis),
+    objectif: parseMontant(objectif, "Objectif"),
+    taux: parseMontant(taux, "Commission")
+  });
 }));
 var ventes_outils_default = router7;
 

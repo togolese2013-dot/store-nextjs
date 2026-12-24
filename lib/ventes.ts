@@ -36,6 +36,15 @@ export function ensureVentesSchema(): Promise<void> {
   return schemaReady;
 }
 
+/** Does nothing when the column or index is already there. */
+async function alterTable(change: string): Promise<void> {
+  try {
+    await db.execute(`ALTER TABLE ${change}`);
+  } catch (err) {
+    if (!["ER_DUP_FIELDNAME", "ER_DUP_KEYNAME"].includes((err as { code?: string }).code ?? "")) throw err;
+  }
+}
+
 async function createSchema(): Promise<void> {
   // Also adds finance_entries.facture_id (see financeEntrieCols)
   await ensureCreancesSchema();
@@ -50,13 +59,7 @@ async function createSchema(): Promise<void> {
     "factures ADD INDEX idx_fac_retour (retour_de)",
     "factures ADD COLUMN vendeur_compte VARCHAR(10) NULL",
     "devis ADD COLUMN facture_id INT NULL",
-  ]) {
-    try {
-      await db.execute(`ALTER TABLE ${change}`);
-    } catch (err) {
-      if (!["ER_DUP_FIELDNAME", "ER_DUP_KEYNAME"].includes((err as { code?: string }).code ?? "")) throw err;
-    }
-  }
+  ]) await alterTable(change);
   await db.execute(`
     CREATE TABLE IF NOT EXISTS vente_remises (
       id             INT AUTO_INCREMENT PRIMARY KEY,
@@ -96,6 +99,8 @@ async function createSchema(): Promise<void> {
       PRIMARY KEY (vendeur_id, compte, mois)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+  // 1: the seller has not read the message about this goal yet
+  await alterTable("vendeur_objectifs ADD COLUMN a_voir TINYINT(1) NOT NULL DEFAULT 0");
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────

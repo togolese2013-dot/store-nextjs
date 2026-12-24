@@ -3,7 +3,7 @@ import { getSession, type AdminPayload } from "../../lib/auth";
 import { emitAdminEvent } from "../../lib/admin-events";
 import { actorOf, parseId, parseMontant, parseText } from "../../lib/ventes-input";
 import { CreanceError } from "@/lib/creances";
-import { getObjectifs, setObjectif } from "@/lib/objectifs";
+import { getMessageObjectif, getObjectifs, marquerObjectifVu, setObjectif } from "@/lib/objectifs";
 import { demanderRemise, getDemande, listDemandes, repondreDemande } from "@/lib/remises";
 import { getFavoris } from "@/lib/vente-creation";
 import { listAttente, mettreEnAttente, supprimerAttente } from "@/lib/ventes-attente";
@@ -89,6 +89,24 @@ router.put("/api/admin/ventes/objectifs", handle(async req => {
   const percent = parseMontant(taux, "Commission");
   if (percent > 100) throw new CreanceError("La commission ne peut pas dépasser 100 %.");
   await setObjectif({ id: requireId(id), compte, mois: parseMois(mois), objectif: parseMontant(objectif, "Objectif"), taux: percent });
+}));
+
+/** The seller a session belongs to: a message is only ever read or closed by its own seller. */
+function vendeurOf(session: AdminPayload) {
+  const { id, compte } = actorOf(session);
+  if (!id || !compte) throw new CreanceError("Compte invalide.", 403);
+  return { id, compte };
+}
+
+router.get("/api/admin/ventes/objectifs/message", handle(async (_req, session) => (
+  { message: await getMessageObjectif(vendeurOf(session)) }
+)));
+
+router.post("/api/admin/ventes/objectifs/message/vu", handle(async (req, session) => {
+  const { depuis, objectif, taux } = req.body ?? {};
+  await marquerObjectifVu(vendeurOf(session), {
+    depuis: parseMois(depuis), objectif: parseMontant(objectif, "Objectif"), taux: parseMontant(taux, "Commission"),
+  });
 }));
 
 export default router;

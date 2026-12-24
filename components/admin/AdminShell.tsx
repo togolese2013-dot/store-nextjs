@@ -6,11 +6,12 @@ import { AdminMenuButton, AdminMenuContext } from "@/components/admin/AdminMenuC
 import AdminSidebar from "./AdminSidebar";
 import OrderNotifier from "./OrderNotifier";
 import MessageNotifier from "./MessageNotifier";
+import MessageObjectif from "./MessageObjectif";
 import RemisesAValider from "./RemisesAValider";
 import VentesHorsLigne from "./VentesHorsLigne";
 import { AdminSSEProvider, useAdminSSE } from "./useAdminSSE";
 
-import { isAllowed } from "@/lib/admin-access";
+import { canOpenPage, isAllowed } from "@/lib/admin-access";
 import type { AdminPermissions } from "@/lib/admin-permissions";
 
 interface Props {
@@ -98,6 +99,8 @@ export default function AdminShell(props: Props) {
   return (
     <AdminSSEProvider>
       <AdminShellContent {...props} />
+      {/* Out of the content, which is rebuilt between the home page and the others: closed, it stays closed */}
+      <MessageObjectif canOpen={canOpenPage(props, "/admin/objectifs")} />
     </AdminSSEProvider>
   );
 }
