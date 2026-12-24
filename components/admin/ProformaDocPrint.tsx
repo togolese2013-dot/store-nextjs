@@ -1,13 +1,11 @@
 "use client";
 
 import { useEffect } from "react";
-import { Montserrat } from "next/font/google";
 import { createPortal } from "react-dom";
 import { Printer, X } from "lucide-react";
 import { montantEnLettres } from "@/lib/montant-en-lettres";
+import { fontUrl } from "@/lib/theme-utils";
 import { formatPrice } from "@/lib/utils";
-
-const montserrat = Montserrat({ subsets: ["latin"], weight: ["400", "600", "700"], preload: false });
 
 export interface ProformaItem {
   nom:        string;
@@ -87,6 +85,8 @@ export default function ProformaDocPrint({
   return createPortal(
     <div id="proforma-print" role="dialog" aria-modal="true" aria-label={`Proforma ${reference}`}
       className="fixed inset-0 z-50 overflow-auto bg-black/70 p-4 pt-20 print:static print:overflow-visible print:bg-white print:p-0">
+      {/* The shop's theme names this font without loading it */}
+      <link rel="stylesheet" href={fontUrl("Montserrat")} />
       <style>{PRINT_CSS}</style>
 
       <div className="fixed top-4 right-4 z-10 flex items-center gap-2 print:hidden">
@@ -101,7 +101,7 @@ export default function ProformaDocPrint({
       </div>
 
       {/* ── A4 sheet, scaled down to fit a phone ── */}
-      <article className={`${montserrat.className} mx-auto w-[210mm] min-h-[297mm] px-[13mm] py-[12mm] flex flex-col bg-white text-[#16211c] text-[13.5px] leading-[1.55] tabular-nums [print-color-adjust:exact] [-webkit-print-color-adjust:exact] max-sm:[zoom:0.43] max-lg:[zoom:0.85] print:[zoom:1] print:w-auto print:min-h-[272mm] print:p-0`}>
+      <article className="font-[Montserrat,sans-serif] mx-auto w-[210mm] min-h-[297mm] px-[13mm] py-[12mm] flex flex-col bg-white text-[#16211c] text-[13.5px] leading-[1.55] tabular-nums [print-color-adjust:exact] [-webkit-print-color-adjust:exact] max-sm:[zoom:0.43] max-lg:[zoom:0.85] print:[zoom:1] print:w-auto print:min-h-[272mm] print:p-0">
         <header>
           <div className="flex items-center justify-between gap-6">
             <div className="flex items-center gap-4">
