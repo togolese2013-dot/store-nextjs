@@ -1,19 +1,38 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { Eye, EyeOff, Loader2, User } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react";
+import { LABEL, PRIMARY } from "@/components/admin/ui";
+
+const HOME = "/admin";
+/** Private areas the middleware can send back to this page */
+const ALLOWED_PATHS = /^\/(admin|livreur|change-password)(\/|$)/;
+
+/** 16px on phones: below that, iOS zooms on the page when the field takes the focus */
+const FIELD = "h-12 w-full px-3.5 rounded-[10px] border border-slate-300 bg-white text-base sm:text-sm text-slate-900 focus:outline-none focus:border-emerald-700 focus:ring-1 focus:ring-emerald-700";
+
+/** Keeps the redirect inside the site: a crafted link must not lead to another site or run a script */
+function safeRedirect(raw: string | null): string {
+  if (!raw) return HOME;
+  try {
+    const url = new URL(raw, window.location.origin);
+    const allowed = url.origin === window.location.origin
+      && ALLOWED_PATHS.test(url.pathname)
+      && !url.pathname.startsWith("/admin/login");
+    return allowed ? url.pathname + url.search : HOME;
+  } catch {
+    return HOME;
+  }
+}
 
 export default function AdminLoginPage() {
-  const router = useRouter();
   const params = useSearchParams();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPw,   setShowPw]   = useState(false);
   const [loading,  setLoading]  = useState(false);
   const [error,    setError]    = useState("");
-
-  const redirect = params.get("redirect") || "/admin";
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -28,114 +47,73 @@ export default function AdminLoginPage() {
       const contentType = res.headers.get("content-type") ?? "";
       const data = contentType.includes("application/json")
         ? await res.json()
-        : { error: "API admin indisponible. Vérifiez la configuration BACKEND_URL." };
-      if (!res.ok) { setError(data.error || "Identifiants incorrects"); return; }
-      const dest = (data.role === "staff" && data.poste === "Livreur") || data.role === "livreur"
-        ? "/livreur"
-        : redirect;
-      window.location.href = dest;
+        : { error: "Service indisponible. Réessayez dans un instant." };
+      if (!res.ok) {
+        setError(data.error || "Identifiants incorrects");
+        setLoading(false);
+        return;
+      }
+      const isLivreur = (data.role === "staff" && data.poste === "Livreur") || data.role === "livreur";
+      // The button stays busy until the next page replaces this one
+      window.location.href = isLivreur ? "/livreur" : safeRedirect(params.get("redirect"));
     } catch {
       setError("Impossible de se connecter. Vérifiez votre connexion.");
-    } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="min-h-screen flex">
+    <main className="min-h-dvh flex sm:items-center justify-center bg-white sm:bg-surface-3 sm:p-6">
+      <div className="w-full max-w-[420px] px-6 py-12 sm:p-9 bg-white sm:rounded-2xl sm:border sm:border-slate-200 sm:shadow-sm">
+        <h1 className="font-display font-bold text-2xl text-slate-900">Se connecter</h1>
+        <p className="mt-1 mb-7 text-sm text-slate-600">Accéder à l&apos;administration</p>
 
-      {/* ── Left — Brand panel ── */}
-      <div className="hidden lg:flex w-[45%] xl:w-[42%] bg-gradient-to-br from-brand-950 via-brand-900 to-brand-800 flex-col justify-between p-12 relative overflow-hidden">
-        <div className="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-white/5 pointer-events-none" />
-        <div className="absolute bottom-0 left-0 w-96 h-96 rounded-full bg-accent-500/10 -translate-x-1/2 translate-y-1/2 pointer-events-none" />
+        {error && (
+          <div role="alert" className="mb-5 flex items-start gap-2.5 px-3.5 py-3 rounded-[10px] bg-red-50 text-red-800 text-sm">
+            <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+            {error}
+          </div>
+        )}
 
-        <div className="relative z-10">
-          <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 border border-white/15 text-white/80 text-xs font-semibold mb-6">
-            <span className="w-1.5 h-1.5 rounded-full bg-accent-400 animate-pulse" />
-            Panneau d&apos;administration
-          </span>
-          <h2 className="font-display font-800 text-3xl xl:text-4xl text-white leading-tight mb-4">
-            Gérez votre boutique<br />
-            <span className="text-accent-300">en toute simplicité</span>
-          </h2>
-          <p className="text-white/60 text-sm leading-relaxed max-w-xs">
-            Produits, commandes, clients, finances — tout au même endroit, conçu pour le Togo.
-          </p>
-        </div>
-
-        <div className="relative z-10 h-2" />
-      </div>
-
-      {/* ── Right — Form ── */}
-      <div className="flex-1 flex flex-col justify-center px-8 sm:px-12 lg:px-16 py-12 bg-white">
-        <div className="w-full max-w-md mx-auto">
-
-          <div className="mb-10">
-            <h1 className="font-display font-800 text-4xl text-slate-900 leading-tight mb-2">
-              Bienvenue
-            </h1>
-            <p className="text-slate-400 text-sm">
-              Connectez-vous pour accéder à l&apos;administration
-            </p>
+        <form onSubmit={handleSubmit} className="space-y-5">
+          <div>
+            <label htmlFor="username" className={LABEL}>Nom d&apos;utilisateur</label>
+            <input
+              id="username" type="text" value={username} onChange={e => setUsername(e.target.value)}
+              required autoFocus autoComplete="username" autoCapitalize="none" spellCheck={false}
+              className={FIELD}
+            />
           </div>
 
-          {error && (
-            <div className="mb-6 flex items-start gap-3 px-4 py-3 rounded-xl bg-red-50 border border-red-100 text-red-700 text-sm">
-              <span className="w-5 h-5 rounded-full border-2 border-red-400 flex items-center justify-center shrink-0 mt-0.5 text-xs font-bold">!</span>
-              {error}
+          <div>
+            <label htmlFor="password" className={LABEL}>Mot de passe</label>
+            <div className="relative">
+              <input
+                id="password" type={showPw ? "text" : "password"}
+                value={password} onChange={e => setPassword(e.target.value)}
+                required autoComplete="current-password"
+                className={`${FIELD} pr-12`}
+              />
+              <button
+                type="button" onClick={() => setShowPw(!showPw)}
+                aria-label={showPw ? "Masquer le mot de passe" : "Afficher le mot de passe"}
+                className="absolute right-0.5 top-0.5 w-11 h-11 flex items-center justify-center rounded-[10px] text-slate-500 hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+              >
+                {showPw ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+              </button>
             </div>
-          )}
+          </div>
 
-          <form onSubmit={handleSubmit} className="space-y-5">
-            <div>
-              <label className="block text-xs font-bold text-slate-600 mb-2 uppercase tracking-wide">
-                Nom d&apos;utilisateur
-              </label>
-              <div className="relative">
-                <input
-                  type="text" value={username} onChange={e => setUsername(e.target.value)}
-                  placeholder="ex : admin" required autoFocus autoComplete="username"
-                  className="w-full px-4 py-3 pl-11 rounded-xl border-2 border-slate-200 focus:border-brand-600 bg-slate-50 focus:bg-white outline-none text-sm transition-all font-sans placeholder:text-slate-400"
-                />
-                <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
-              </div>
-            </div>
+          <button type="submit" disabled={loading} className={`${PRIMARY} w-full`}>
+            {loading && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+            {loading ? "Connexion en cours…" : "Se connecter"}
+          </button>
+        </form>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-600 mb-2 uppercase tracking-wide">
-                Mot de passe
-              </label>
-              <div className="relative">
-                <input
-                  type={showPw ? "text" : "password"}
-                  value={password} onChange={e => setPassword(e.target.value)}
-                  placeholder="••••••••" required autoComplete="current-password"
-                  className="w-full px-4 py-3 pr-12 rounded-xl border-2 border-slate-200 focus:border-brand-600 bg-slate-50 focus:bg-white outline-none text-sm transition-all font-sans"
-                />
-                <button
-                  type="button" onClick={() => setShowPw(!showPw)}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors"
-                >
-                  {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
-
-            <button
-              type="submit" disabled={loading}
-              className="w-full py-3.5 rounded-xl bg-brand-900 text-white font-bold text-sm hover:bg-brand-800 active:scale-[0.98] transition-all disabled:opacity-60 flex items-center justify-center gap-2 mt-2"
-            >
-              {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-              {loading ? "Connexion en cours…" : "Se connecter"}
-            </button>
-          </form>
-
-          <p className="text-center text-xs text-slate-400 mt-8 leading-relaxed">
-            Première connexion ? Un compte super_admin<br />
-            sera créé automatiquement avec ces identifiants.
-          </p>
-        </div>
+        <p className="mt-6 text-center text-sm text-slate-600">
+          Mot de passe oublié ? Contactez l&apos;administrateur.
+        </p>
       </div>
-    </div>
+    </main>
   );
 }
