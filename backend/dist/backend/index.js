@@ -3940,8 +3940,11 @@ function boutiqueClientConditions(search, filtre) {
   const conditions = [];
   const params = [];
   if (search) {
-    conditions.push("(bc.nom LIKE ? OR bc.telephone LIKE ?)");
+    const digits = /^[\d\s+().-]+$/.test(search) ? search.replace(/\D/g, "") : "";
+    const phone = digits.length >= 4;
+    conditions.push(`(bc.nom LIKE ? OR bc.telephone LIKE ?${phone ? " OR REGEXP_REPLACE(COALESCE(bc.telephone, ''), '[^0-9]', '') LIKE ?" : ""})`);
     params.push(`%${search}%`, `%${search}%`);
+    if (phone) params.push(digits.length >= 8 ? `%${digits.slice(-8)}` : `%${digits}%`);
   }
   if (filtre === "debiteurs") conditions.push(`${CLIENT_SOLDE_SQL} < 0`);
   else if (filtre === "dettes") conditions.push(`${CLIENT_SOLDE_SQL} > 0`);

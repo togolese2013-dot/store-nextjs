@@ -7,7 +7,7 @@ import { AlertTriangle, Check, ChevronLeft, Loader2, MapPin, PauseCircle, ScanLi
 import type { BoutiqueStockItem } from "@/lib/admin-db";
 import { formatPrice } from "@/lib/utils";
 import {
-  actualiser, ajouterArticle, articleKey, calculer, FORM_VIDE, hasFullPhone, trouverProduit, type Brouillon, type VenteArticle, type VenteForm,
+  actualiser, ajouterArticle, articleKey, calculer, FORM_VIDE, hasFullPhone, samePhone, trouverProduit, type Brouillon, type VenteArticle, type VenteForm,
 } from "@/lib/vente-brouillon";
 import { garderVente, lireVentes, posterVente, retirerVente, suivreEnvois } from "@/lib/ventes-hors-ligne";
 import { depassePlafond } from "@/lib/ventes-regles";
@@ -30,6 +30,10 @@ const ScanProduits = dynamic(() => import("@/components/admin/ScanProduits"), { 
 
 interface Dette  { montant: number; factures: number; jours_retard: number; depuis: string | null }
 
+/** Hidden on every screen, at the shop's request. Set to true to bring the product cards back. */
+const SHOW_FAVORIS: boolean = false;
+/** Hidden too. A sale put on hold with a delivery still shows it, so that none is created unseen. */
+const SHOW_LIVRAISON: boolean = false;
 // 16px text on phones: iPhones zoom in on smaller fields
 const FIELD = INPUT.replace("h-11 ", "");
 
@@ -85,6 +89,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
   const { stock, setStock, state: stockState, load: loadStock } = useStockBoutique();
   const [favorisIds, setFavorisIds] = useState<string[]>([]);
   useEffect(() => {
+    if (!SHOW_FAVORIS) return;
     fetch("/api/admin/ventes/favoris")
       .then(res => (res.ok ? res.json() : null))
       .then(data => setFavorisIds((data?.items ?? []).map((f: { produit_id: number; variant_id: number | null }) => articleKey({ produit_id: f.produit_id, variant_id: f.variant_id ?? undefined }))))
@@ -190,6 +195,23 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
     update({ clientNom: c.nom, clientTel: c.telephone ?? "", nouveauClient: false });
     setPhoneMissing(!hasFullPhone(c.telephone));
   }
+
+  /* ── Typed number that already belongs to a saved client ── */
+  const saisieNumero = form.nouveauClient || phoneMissing;
+  const [connu, setConnu] = useState<ClientConnu | null>(null);
+  useEffect(() => {
+    setConnu(null);
+    if (!saisieNumero || !hasFullPhone(form.clientTel)) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      fetch(`/api/admin/boutique-clients?q=${encodeURIComponent(form.clientTel.trim())}&page=1`, { signal: controller.signal })
+        .then(res => (res.ok ? res.json() : null))
+        .then(data => setConnu((data?.data ?? []).find((c: ClientConnu) => samePhone(c.telephone, form.clientTel)) ?? null))
+        .catch(() => { /* informative: the server never saves the same number twice */ });
+    }, 300);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [saisieNumero, form.clientTel]);
+  const memeNom = !!connu && connu.nom.trim().toUpperCase() === form.clientNom.trim().toUpperCase();
 
   /* ── What the client already owes ── */
   const [dette, setDette] = useState<Dette | null>(null);
@@ -364,7 +386,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
             </button>
           </div>
 
-          <FavorisVente produits={favoris} items={items} onChoose={addProduct} />
+          {SHOW_FAVORIS && <FavorisVente produits={favoris} items={items} onChoose={addProduct} />}
 
           {avis.length > 0 && (
             <ul role="status" className="mt-4 px-3 py-2.5 rounded-[10px] bg-amber-100 text-amber-800 text-sm space-y-1">
@@ -424,14 +446,26 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
               {!form.nouveauClient && !phoneMissing && form.clientTel && (
                 <p className="mt-1.5 flex items-center gap-1.5 text-[13px] text-emerald-700"><UserCheck className="w-3.5 h-3.5" /> Client enregistré, {form.clientTel}</p>
               )}
-              {(form.nouveauClient || phoneMissing) && (
+              {saisieNumero && (
                 <div className="mt-3">
                   <label htmlFor="vente-tel" className={LABEL}>Numéro WhatsApp</label>
                   <input id="vente-tel" type="tel" placeholder="90 00 00 00" value={form.clientTel}
                     onChange={e => update({ clientTel: e.target.value })} className={`${FIELD} h-11`} />
-                  <p className="mt-1.5 text-[13px] text-slate-600">
-                    {phoneMissing ? "Numéro à compléter pour ce client." : "Nouveau client, enregistré avec la vente."}
-                  </p>
+                  {connu && !memeNom ? (
+                    <div role="status" className="mt-2 px-3 py-2.5 rounded-[10px] bg-amber-100 text-amber-800 text-sm">
+                      <p className="flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span className="min-w-0 break-words">Ce numéro appartient déjà à <b className="font-semibold">{connu.nom}</b>. Aucun nouveau client ne sera créé.</span>
+                      </p>
+                      <button type="button" onClick={() => selectClient(connu)} className={`${SECONDARY} mt-2 w-full !bg-white`}>
+                        <UserCheck className="w-4 h-4 shrink-0" /> Utiliser ce client
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="mt-1.5 text-[13px] text-slate-600">
+                      {connu ? "Client déjà enregistré avec ce numéro." : phoneMissing ? "Numéro à compléter pour ce client." : "Nouveau client, enregistré avec la vente."}
+                    </p>
+                  )}
                 </div>
               )}
               {dette && (
@@ -451,40 +485,42 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
             <VentePaiement form={form} total={total} reste={vente.reste} dette={dette?.montant ?? 0} onChange={update} />
 
             {/* Delivery */}
-            <div>
-              <button type="button" role="switch" aria-checked={form.avecLivraison}
-                // A delivered sale is usually paid on delivery
-                onClick={() => update(form.avecLivraison ? { avecLivraison: false } : { avecLivraison: true, statutPaiement: "non_paye" })}
-                className="w-full min-h-11 flex items-center gap-2.5 text-left text-sm font-semibold text-slate-700 rounded-[10px] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600">
-                <Truck className="w-4 h-4 shrink-0" /> <span className="flex-1">Livraison à domicile</span>
-                <span className={`w-11 h-6 p-0.5 shrink-0 rounded-full transition-colors ${form.avecLivraison ? "bg-emerald-700" : "bg-slate-400"}`}>
-                  <span className={`block w-5 h-5 rounded-full bg-white transition-transform ${form.avecLivraison ? "translate-x-5" : ""}`} />
-                </span>
-              </button>
-              {form.avecLivraison && (
-                <div className="mt-2 space-y-3">
-                  <div>
-                    <label htmlFor="vente-adresse" className={LABEL}>Adresse</label>
-                    <input id="vente-adresse" type="text" placeholder="Lomé, Tokoin, rue 123" value={form.adresseLivraison}
-                      onChange={e => update({ adresseLivraison: e.target.value })} className={`${FIELD} h-11`} />
+            {(SHOW_LIVRAISON || form.avecLivraison) && (
+              <div>
+                <button type="button" role="switch" aria-checked={form.avecLivraison}
+                  // A delivered sale is usually paid on delivery
+                  onClick={() => update(form.avecLivraison ? { avecLivraison: false } : { avecLivraison: true, statutPaiement: "non_paye" })}
+                  className="w-full min-h-11 flex items-center gap-2.5 text-left text-sm font-semibold text-slate-700 rounded-[10px] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600">
+                  <Truck className="w-4 h-4 shrink-0" /> <span className="flex-1">Livraison à domicile</span>
+                  <span className={`w-11 h-6 p-0.5 shrink-0 rounded-full transition-colors ${form.avecLivraison ? "bg-emerald-700" : "bg-slate-400"}`}>
+                    <span className={`block w-5 h-5 rounded-full bg-white transition-transform ${form.avecLivraison ? "translate-x-5" : ""}`} />
+                  </span>
+                </button>
+                {form.avecLivraison && (
+                  <div className="mt-2 space-y-3">
+                    <div>
+                      <label htmlFor="vente-adresse" className={LABEL}>Adresse</label>
+                      <input id="vente-adresse" type="text" placeholder="Lomé, Tokoin, rue 123" value={form.adresseLivraison}
+                        onChange={e => update({ adresseLivraison: e.target.value })} className={`${FIELD} h-11`} />
+                    </div>
+                    <div>
+                      <label htmlFor="vente-contact" className={LABEL}>Contact à livrer</label>
+                      <input id="vente-contact" type="tel" placeholder="90 00 00 00" value={form.contactLivraison}
+                        onChange={e => update({ contactLivraison: e.target.value })} className={`${FIELD} h-11`} />
+                    </div>
+                    <div>
+                      <label htmlFor="vente-lieu" className={LABEL}>Lien de localisation</label>
+                      <input id="vente-lieu" type="url" placeholder="https://maps.app.goo.gl/…" value={form.lienLocalisation}
+                        onChange={e => update({ lienLocalisation: e.target.value })} className={`${FIELD} h-11`} />
+                      <MapPreview url={form.lienLocalisation} />
+                    </div>
                   </div>
-                  <div>
-                    <label htmlFor="vente-contact" className={LABEL}>Contact à livrer</label>
-                    <input id="vente-contact" type="tel" placeholder="90 00 00 00" value={form.contactLivraison}
-                      onChange={e => update({ contactLivraison: e.target.value })} className={`${FIELD} h-11`} />
-                  </div>
-                  <div>
-                    <label htmlFor="vente-lieu" className={LABEL}>Lien de localisation</label>
-                    <input id="vente-lieu" type="url" placeholder="https://maps.app.goo.gl/…" value={form.lienLocalisation}
-                      onChange={e => update({ lienLocalisation: e.target.value })} className={`${FIELD} h-11`} />
-                    <MapPreview url={form.lienLocalisation} />
-                  </div>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            )}
 
             {/* Note */}
-            <div>
+            <div className="pt-2">
               <label htmlFor="vente-note" className={LABEL}>Note</label>
               <textarea id="vente-note" rows={1} placeholder="Facultatif" value={form.note}
                 onChange={e => update({ note: e.target.value })} className={`${FIELD} min-h-11 py-2.5 block`} />

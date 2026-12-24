@@ -48,6 +48,10 @@ export const articleKey = (p: { produit_id: number; variant_id?: number }) => `$
 /** Sale confirmations and reminders need a full 8-digit number. */
 export const hasFullPhone = (tel: string | null) => (tel ?? "").replace(/\D/g, "").length >= 8;
 
+/** Same number whatever the way it is typed: "98000000" and "+228 98 00 00 00". Same rule as phoneKey on the server. */
+export const samePhone = (a: string | null, b: string | null) =>
+  hasFullPhone(a) && hasFullPhone(b) && a!.replace(/\D/g, "").slice(-8) === b!.replace(/\D/g, "").slice(-8);
+
 export const toArticle = (p: BoutiqueStockItem): VenteArticle => ({
   produit_id: p.produit_id, variant_id: p.variant_id ?? undefined, variant_nom: p.variant_nom ?? undefined, nom: p.nom, reference: p.reference,
   prix: Number(p.prix_unitaire), catalogue: Number(p.prix_unitaire), stock: p.quantite, qty: 1,
