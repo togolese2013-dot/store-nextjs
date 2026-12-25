@@ -5,6 +5,7 @@ import { CreanceError, inTransaction } from "./creances";
 import { caisseOf } from "./caisse-acces";
 import { ensureVentesSchema, type Actor } from "./ventes";
 import { utiliserCoupon } from "./coupons";
+import { lockSolde, trouverClientPoints, utiliserPoints } from "./fidelite";
 import { utiliserDemande } from "./remises";
 import { depassePlafond, prixVente, REMISE_MAX_POURCENT, type ModeVente } from "./ventes-regles";
 
@@ -29,6 +30,7 @@ export interface VenteDemandee {
   lignes:        LigneDemandee[];
   remise:        number; // typed by the seller, without the coupon
   coupon_code:   string | null;
+  points:        number; // loyalty points used
   total:         number; // total on the seller's screen
   paiements:     Paiement[];
   /** Expected mode when nothing is paid yet */
@@ -161,8 +163,10 @@ export async function insertFacture(
 
 /** Saves the sale inside a transaction already open (see also the exchanges in retours.ts). */
 export async function insertVente(
-  conn: mysql.PoolConnection, data: VenteDemandee, actor: VendeurActor
+  conn: mysql.PoolConnection, data: VenteDemandee, actor: VendeurActor, clientPoints: number | null = null
 ): Promise<{ id: number; reference: string; total: number }> {
+  // First, before anything else is read: see lockSolde
+  const soldePoints = clientPoints ? await lockSolde(conn, clientPoints) : 0;
   if (data.attente_id) {
     const [held] = await conn.execute<mysql.ResultSetHeader>("DELETE FROM ventes_attente WHERE id = ?", [data.attente_id]);
     if (held.affectedRows === 0) throw new CreanceError("Cette vente en attente a déjà été enregistrée ou supprimée.", 409);
@@ -173,12 +177,14 @@ export async function insertVente(
   if (data.remise > sousTotal) throw new CreanceError("La remise dépasse le sous-total.");
   const coupon = data.coupon_code
     ? await utiliserCoupon(conn, data.coupon_code, { sousTotal, remise: data.remise, articleReduit: lignes.some(l => l.prix < l.normal) }) : null;
-  const total = sousTotal - data.remise - (coupon?.montant ?? 0);
+  const avantPoints   = sousTotal - data.remise - (coupon?.montant ?? 0);
+  const pointsMontant = data.points > 0 ? utiliserPoints(data.points, soldePoints, avantPoints) : 0;
+  const total         = avantPoints - pointsMontant;
   if (Math.abs(total - data.total) > 0.01) {
     throw new CreanceError("Le total a changé. Vérifiez les articles, puis recommencez.", 409);
   }
 
-  // A proforma below the prices of the day is a discount too. Promotions and coupons are not: the shop decided them.
+  // A proforma below the prices of the day is a discount too. Promotions, coupons and points are not: the shop decided them.
   const reduction = Math.max(data.remise, catalogue - (sousTotal - data.remise));
   if (!actor.admin && depassePlafond(reduction, catalogue) && !data.demande_id) {
     throw new CreanceError(`Remise de plus de ${REMISE_MAX_POURCENT} % : demandez l'accord d'un responsable.`, 403);
@@ -201,10 +207,12 @@ export async function insertVente(
       ...(l.prix < l.normal ? { prix_normal: l.normal } : {}),
     }))),
     sous_total:        sousTotal,
-    // Everything taken off, so that subtotal - discount = total everywhere; the coupon is its share
-    remise:            data.remise + (coupon?.montant ?? 0),
+    // Everything taken off, so that subtotal - discount = total everywhere; the coupon and the points are shares of it
+    remise:            sousTotal - total,
     coupon_code:       coupon?.code ?? null,
     coupon_montant:    coupon?.montant ?? null,
+    points_utilises:   data.points || null,
+    points_montant:    pointsMontant || null,
     total,
     avec_livraison:    data.livraison ? 1 : 0,
     adresse_livraison: data.livraison?.adresse ?? null,
@@ -307,7 +315,8 @@ async function refuseIfChanged(saved: { id: number; reference: string }, data: V
 }
 
 export async function creerVente(data: VenteDemandee, actor: VendeurActor) {
-  const result = await onlyOnce(data.cle, conn => insertVente(conn, data, actor));
+  const clientPoints = data.points > 0 ? await trouverClientPoints(data.client_tel) : null;
+  const result = await onlyOnce(data.cle, conn => insertVente(conn, data, actor, clientPoints));
   if (!result.nouvelle) await refuseIfChanged(result, data);
   if (result.nouvelle && data.client_tel) {
     await syncBoutiqueClient(data.client_nom.trim().toUpperCase(), data.client_tel).catch(err => console.error("[ventes] client sync", err));

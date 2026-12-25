@@ -54,6 +54,9 @@ async function createSchema(): Promise<void> {
     // Coupon of a shop sale. Its amount is included in factures.remise
     "factures ADD COLUMN coupon_code VARCHAR(50) NULL",
     "factures ADD COLUMN coupon_montant DECIMAL(15,2) NULL",
+    // Loyalty points of a shop sale. Their amount is included in factures.remise
+    "factures ADD COLUMN points_utilises INT NULL",
+    "factures ADD COLUMN points_montant DECIMAL(15,2) NULL",
     "devis ADD COLUMN facture_id INT NULL",
   ]) {
     try {
@@ -118,7 +121,7 @@ export async function readVente(conn: mysql.PoolConnection, id: number, lock: bo
   const [rows] = await conn.execute<mysql.RowDataPacket[]>(
     `SELECT f.id, f.reference, f.client_nom, f.items, f.sous_total, f.total, f.statut, f.statut_paiement, f.montant_acompte,
             f.mode_paiement, f.source, f.order_id, f.annulee_le, f.created_at,
-            f.client_tel, f.admin_id, f.vendeur_compte, f.avec_livraison, f.coupon_code,
+            f.client_tel, f.admin_id, f.vendeur_compte, f.avec_livraison, f.coupon_code, f.points_utilises,
             CASE WHEN f.statut_paiement IN ('paye', 'paye_total') THEN f.total ELSE ${PAYE_SQL} END AS paye,
             (SELECT COUNT(*) FROM facture_paiements x WHERE x.facture_id = f.id) AS nb_paiements
      FROM factures f WHERE f.id = ? ${lock ? "FOR UPDATE" : ""}`, [id]

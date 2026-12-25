@@ -7,6 +7,7 @@ import BoutiqueDocPrint from "@/components/admin/BoutiqueDocPrint";
 import { CARD, PRIMARY, SECONDARY } from "@/components/admin/ui";
 import { MODES } from "@/components/admin/VentesTable";
 import { lienRecu, type Recu } from "@/lib/recu";
+import { formatPoints } from "@/lib/clients-regles";
 import { formatPrice } from "@/lib/utils";
 import type { ModeVente } from "@/lib/ventes-regles";
 
@@ -51,6 +52,7 @@ export default function VenteEnregistree({ vente, onNext }: { vente: VenteFaite;
           ))}
           {vente.remise > 0 && <li className="flex justify-between gap-3"><span className="text-slate-600">Remise</span><span className="font-semibold text-slate-900 tabular-nums">− {formatPrice(vente.remise)}</span></li>}
           {vente.coupon && <li className="flex justify-between gap-3"><span className="text-slate-600">Coupon {vente.coupon.code}</span><span className="font-semibold text-slate-900 tabular-nums">− {formatPrice(vente.coupon.montant)}</span></li>}
+          {vente.points && <li className="flex justify-between gap-3"><span className="text-slate-600">{formatPoints(vente.points.nombre)}</span><span className="font-semibold text-slate-900 tabular-nums">− {formatPrice(vente.points.montant)}</span></li>}
         </ul>
       </section>
 
@@ -63,7 +65,7 @@ export default function VenteEnregistree({ vente, onNext }: { vente: VenteFaite;
 
       {printing && (
         <BoutiqueDocPrint type="facture" format="A5" reference={vente.reference} date={vente.date} client_nom={vente.client_nom} client_tel={vente.client_tel}
-          items={vente.articles} sous_total={vente.sousTotal} remise={vente.remise} coupon={vente.coupon} total={vente.total}
+          items={vente.articles} sous_total={vente.sousTotal} remise={vente.remise} coupon={vente.coupon} points={vente.points} total={vente.total}
           mode_paiement={vente.paiements.length > 1 ? "mixte" : vente.paiements[0]?.mode} statut_paiement={reste <= 0 ? "paye_total" : vente.paye > 0 ? "acompte" : "non_paye"}
           adresse_livraison={vente.adresse || null} onClose={() => setPrinting(false)} />
       )}

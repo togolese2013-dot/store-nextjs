@@ -25,6 +25,13 @@ export function parseMontant(value: unknown, label: string): number {
   return n;
 }
 
+/** Loyalty points used on a sale; none when left out. */
+export function parsePoints(value: unknown): number {
+  const points = Number(value ?? 0);
+  if (!Number.isSafeInteger(points) || points < 0 || points > 10_000_000) throw new CreanceError("Nombre de points invalide.");
+  return points;
+}
+
 export function parseId(value: unknown): number | null {
   if (value === undefined || value === null) return null;
   const id = Number(value);

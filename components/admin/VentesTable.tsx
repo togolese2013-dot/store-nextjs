@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Eye, MessageCircle, Pencil, Printer, Trash2, Truck, Undo2 } from "lucide-react";
 import type { Facture, FactureItem } from "@/lib/admin-db";
+import { formatPoints } from "@/lib/clients-regles";
 import { lienRecu, recuOf, remisesOf } from "@/lib/recu";
 import { formatPrice } from "@/lib/utils";
 import RowMenu, { ICON_BUTTON } from "@/components/admin/RowMenu";
@@ -57,7 +58,7 @@ function describe(f: Facture) {
     heure:     created.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }),
     article:   items[0]?.nom ?? "",
     autres:    items.length > 1 ? `+ ${items.length - 1} article${items.length > 2 ? "s" : ""}` : "",
-    remise:    [remises.remise > 0 && `Remise ${formatPrice(remises.remise)}`, remises.coupon && `Coupon ${remises.coupon.code}`].filter(Boolean).join(", "),
+    remise:    [remises.remise > 0 && `Remise ${formatPrice(remises.remise)}`, remises.coupon && `Coupon ${remises.coupon.code}`, remises.points && formatPoints(remises.points.nombre)].filter(Boolean).join(", "),
     statut:    retour ? { label: "Retour", color: GREY } : cancelled ? { label: "Annulé", color: RED } : f.statut === "brouillon" ? { label: "Brouillon", color: GREY } : { label: "Validé", color: GREEN },
     origine:   f.source === "site_order" ? "Commande du site" : f.avec_livraison === 1 ? "Livraison" : "",
     paiement:  retour ? { label: f.mode_paiement ? "Remboursé" : "Sur sa dette", color: GREY } : paid ? { label: "Payé", color: GREEN }

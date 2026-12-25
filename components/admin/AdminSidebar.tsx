@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Activity, Archive, BarChart2, Building2, Check, CheckCircle2, ChevronsUpDown, CreditCard,
+  Activity, Archive, BarChart2, BellRing, Building2, Check, CheckCircle2, ChevronsUpDown, CreditCard,
   DollarSign, FilePlus, FileText, FolderOpen, Gift, Globe, HandCoins, Image,
   LayoutGrid, Link2, LogOut, Mail, MapPin, Megaphone, MessageCircle, MoreVertical,
   Package, PackageSearch, Palette, PieChart, Settings, Share2, ShieldCheck, ShoppingCart,
@@ -16,7 +16,8 @@ import { hasCaisse } from "@/lib/caisse-acces";
 import { hasPageAccess } from "@/lib/admin-permissions";
 import { canOpenPage } from "@/lib/admin-access";
 
-type NavItem = { label: string; href: string; icon: React.ElementType };
+/** `right`: page whose right opens this one, when it has none of its own */
+type NavItem = { label: string; href: string; icon: React.ElementType; right?: string };
 
 const MODULES: Record<ModuleKey, { label: string; icon: React.ElementType; groups: { label: string; items: NavItem[] }[] }> = {
   magasin: {
@@ -59,6 +60,7 @@ const MODULES: Record<ModuleKey, { label: string; icon: React.ElementType; group
       { label: "Clients", items: [
         { label: "Clients", href: "/admin/boutique-clients", icon: Users },
         { label: "Segmentation", href: "/admin/boutique-segmentation", icon: PieChart },
+        { label: "À relancer", href: "/admin/relances-clients", icon: BellRing, right: "boutique-clients" },
         { label: "WhatsApp", href: "/admin/whatsapp", icon: MessageCircle },
         { label: "Campagnes WA", href: "/admin/whatsapp-campagne", icon: Megaphone },
         { label: "Tombola", href: "/admin/tombola", icon: Ticket },
@@ -137,6 +139,7 @@ const ROUTE_TO_MODULE: [string, ModuleKey][] = [
   ["/admin/achats",                "magasin"],
   ["/admin/boutique-clients",      "boutique"],
   ["/admin/boutique-segmentation", "boutique"],
+  ["/admin/relances-clients",      "boutique"],
   ["/admin/livraisons",            "boutique"],
   ["/admin/stock-boutique",        "boutique"],
   ["/admin/ventes",                "boutique"],
@@ -224,7 +227,7 @@ function SidebarContent({ nom, role, poste, permissions, waUnread, onClose }: Co
       .map(g => ({ ...g, items: g.items
         // The finance page of a team member is their own till
         .map(i => (i.href === "/admin/finance" && role === "staff" ? { ...i, label: "Ma caisse" } : i))
-        .filter(i => (i.href === "/admin/finance" && role === "staff" ? hasCaisse(role, permissions) : hasPageAccess(role, permissions, key, hrefToPageId(i.href)))
+        .filter(i => (i.href === "/admin/finance" && role === "staff" ? hasCaisse(role, permissions) : hasPageAccess(role, permissions, key, i.right ?? hrefToPageId(i.href)))
           && canOpenPage({ role, permissions }, i.href)) }))
       .filter(g => g.items.length > 0),
   })).filter(m => m.groups.length > 0);

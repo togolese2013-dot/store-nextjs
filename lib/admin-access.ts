@@ -57,6 +57,7 @@ const PAGE_RULES: Record<string, PageRule> = {
   "stock-boutique":        { title: "Stock boutique",        rule: ["boutique:stock-boutique"] }, // and its labels
   "livraisons":            { title: "Livraisons",            rule: ["boutique:livraisons", "boutique:livreurs"] },
   "boutique-clients":      { title: "Clients boutique",      rule: ["boutique:boutique-clients"] },
+  "relances-clients":      { title: "À relancer",            rule: ["boutique:boutique-clients"] },
   "boutique-segmentation": { title: "Segmentation",          rule: ["boutique:boutique-segmentation"] },
   "whatsapp":              { title: "WhatsApp",              rule: ["boutique:whatsapp"] },
   "commerciaux":           { title: "Commerciaux",           rule: ["boutique:commerciaux"] },

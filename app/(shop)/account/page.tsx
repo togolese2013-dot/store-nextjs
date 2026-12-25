@@ -71,7 +71,7 @@ const MENU = [
   },
   {
     label: "Programme Fidélité",
-    desc:  "Mes points & coupons",
+    desc:  "Comment gagner des réductions",
     href:  "/fidelite",
     icon:  Star,
     color: "bg-amber-50 text-amber-600",

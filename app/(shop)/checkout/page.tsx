@@ -6,6 +6,7 @@ import { calcPrice } from "@/context/CartContext";
 import { formatPrice } from "@/lib/utils";
 import Image from "next/image";
 import Link from "next/link";
+import { pointsGagnes } from "@/lib/clients-regles";
 import {
   ShoppingBag, ArrowRight, Check, MapPin, Phone,
   User, MessageSquare, ChevronDown, Truck, Star, Loader2, Link2, ShieldCheck, Package,
@@ -389,7 +390,7 @@ export default function CheckoutPage() {
       if (!res.ok) { setSubmitError(data.error || "Erreur lors de la commande."); return; }
 
       setOrderedItems([...selectedItems]);
-      setOrderedTotal(grandTotal);
+      setOrderedTotal(selectedTotal - couponDiscount); // points are given on the articles, not on the delivery
       setOrderRef(data.reference ?? "");
       setSubmitted(true);
       clearCart();
@@ -447,7 +448,7 @@ export default function CheckoutPage() {
 
         <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-50 border border-brand-100 text-brand-800 text-sm font-semibold mb-8">
           <Star className="w-4 h-4 text-brand-600" fill="currentColor" />
-          ~{Math.floor(orderedTotal / 100)} points fidélité à recevoir après livraison
+          {pointsGagnes(orderedTotal).toLocaleString("fr-FR")} points fidélité à recevoir après livraison
           <Link href="/fidelite" className="text-xs text-brand-600 hover:underline ml-1">En savoir plus →</Link>
         </div>
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { formatPoints } from "@/lib/clients-regles";
 import { X, Printer } from "lucide-react";
 
 export interface PrintItem {
@@ -19,8 +20,9 @@ export interface BoutiqueDocPrintProps {
   client_tel?: string | null;
   items: PrintItem[];
   sous_total: number;
-  remise?: number; // without the coupon
+  remise?: number; // without the coupon and the points
   coupon?: { code: string; montant: number } | null;
+  points?: { nombre: number; montant: number } | null;
   total: number;
   // facture
   mode_paiement?: string | null;
@@ -84,7 +86,7 @@ function HexLogo({ size }: { size: number }) {
 
 export default function BoutiqueDocPrint({
   type, format, reference, date, client_nom, client_tel,
-  items, sous_total, remise = 0, coupon = null, total,
+  items, sous_total, remise = 0, coupon = null, points = null, total,
   mode_paiement, statut_paiement, adresse_livraison,
   valide_jusqu, note, onClose,
 }: BoutiqueDocPrintProps) {
@@ -281,6 +283,12 @@ export default function BoutiqueDocPrint({
                   <div style={{ display: "flex", justifyContent: "space-between", padding: isA4 ? "5px 14px" : "4px 10px", fontSize: fs.label, color: "#888", fontFamily: "sans-serif" }}>
                     <span>Coupon {coupon.code}</span>
                     <span>− {fmt(coupon.montant)} FCFA</span>
+                  </div>
+                )}
+                {points && (
+                  <div style={{ display: "flex", justifyContent: "space-between", padding: isA4 ? "5px 14px" : "4px 10px", fontSize: fs.label, color: "#888", fontFamily: "sans-serif" }}>
+                    <span>{formatPoints(points.nombre)}</span>
+                    <span>− {fmt(points.montant)} FCFA</span>
                   </div>
                 )}
                 <div style={{ display: "flex", justifyContent: "space-between", padding: isA4 ? "5px 14px" : "4px 10px", fontSize: fs.label, color: "#555", fontFamily: "sans-serif" }}>

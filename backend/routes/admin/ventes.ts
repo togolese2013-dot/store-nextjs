@@ -15,7 +15,7 @@ import { normaliserCode } from "@/lib/coupons";
 import { creerVente } from "@/lib/vente-creation";
 import { creerRetour, previewRetour } from "@/lib/retours";
 import { isModeVente } from "@/lib/ventes-regles";
-import { actorOf, parseCle, parseId, parseLignes, parseLignesDevis, parseLignesRetour, parseMontant, parsePaiements, parseText } from "../../lib/ventes-input";
+import { actorOf, parseCle, parseId, parseLignes, parseLignesDevis, parseLignesRetour, parseMontant, parsePaiements, parsePoints, parseText } from "../../lib/ventes-input";
 import { annulerVente, encaisserCommande, previewAnnulation, supprimerVente } from "@/lib/ventes";
 import type { AdminPayload } from "../../lib/auth";
 import type { FactureFilters } from "@/lib/admin-db";
@@ -134,6 +134,7 @@ router.post("/api/admin/ventes/factures", async (req, res) => {
       cle: parseCle(body.cle), client_nom, client_tel, lignes, paiements, total,
       remise:        parseMontant(body.remise ?? 0, "Remise"),
       coupon_code:   normaliserCode(body.coupon_code) || null,
+      points:        parsePoints(body.points),
       mode:          isModeVente(body.mode_paiement) ? body.mode_paiement : null,
       // Credit sales need a due date, so that they can be followed up in "Créances"
       date_echeance: paye < total ? parseEcheance(body.date_echeance) : null,

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AlertTriangle, Banknote, Check, ChevronLeft, Loader2, MapPin, MessageCircle, Phone, Printer, Undo2, User, X } from "lucide-react";
 import type { Facture, FactureItem } from "@/lib/admin-db";
 import { lienRecu, recuOf, remisesOf } from "@/lib/recu";
+import { formatPoints } from "@/lib/clients-regles";
 import { formatPrice } from "@/lib/utils";
 import RetourVente from "@/components/admin/RetourVente";
 import BoutiqueDocPrint from "@/components/admin/BoutiqueDocPrint";
@@ -262,6 +263,7 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
                 {sousTotal !== baseAmount && <Line label="Sous-total" value={formatPrice(sousTotal)} />}
                 {remises.remise > 0 && <Line label="Remise" value={`− ${formatPrice(remises.remise)}`} />}
                 {remises.coupon && <Line label={`Coupon ${remises.coupon.code}`} value={`− ${formatPrice(remises.coupon.montant)}`} />}
+                {remises.points && <Line label={formatPoints(remises.points.nombre)} value={`− ${formatPrice(remises.points.montant)}`} />}
                 {couponRemise > 0 && <Line label="Coupon" value={`− ${formatPrice(couponRemise)}`} />}
                 <p className={`flex items-baseline justify-between gap-3 font-bold text-slate-900 ${sousTotal !== baseAmount ? "pt-3 mt-3 border-t border-slate-200" : ""}`}>
                   <span>Total</span><span className="text-xl tabular-nums whitespace-nowrap">{formatPrice(baseAmount)}</span>

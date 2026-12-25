@@ -23,6 +23,8 @@ import adminVentesOutilsRoutes from "./routes/admin/ventes-outils";
 import adminCreancesRoutes  from "./routes/admin/creances";
 import { ensureCaissesSchema } from "@/lib/caisses";
 import { ensureVentesSchema } from "@/lib/ventes";
+import { ensureFideliteSchema } from "@/lib/fidelite";
+import { ensureRelancesSchema } from "@/lib/relances-clients";
 import adminLivraisonsRoutes from "./routes/admin/livraisons";
 import adminFinanceRoutes   from "./routes/admin/finance";
 import adminClientsRoutes   from "./routes/admin/clients";
@@ -58,6 +60,7 @@ import analyticsRoutes       from "./routes/analytics";
 import referralsRoutes       from "./routes/referrals";
 import adminDeliveryZonesRoutes from "./routes/admin/delivery-zones";
 import adminCouponsRoutes       from "./routes/admin/coupons";
+import adminClientsSuiviRoutes  from "./routes/admin/clients-suivi";
 import adminSocialRoutes        from "./routes/admin/social";
 import adminWaCampagneRoutes     from "./routes/admin/whatsapp-campagne";
 import adminLivreurInscriptionsRoutes from "./routes/admin/livreur-inscriptions";
@@ -215,6 +218,7 @@ app.use(analyticsRoutes);
 app.use(referralsRoutes);
 app.use(adminDeliveryZonesRoutes);
 app.use(adminCouponsRoutes);
+app.use(adminClientsSuiviRoutes);
 app.use(adminSocialRoutes);
 app.use(adminWaCampagneRoutes);
 app.use(adminLivreurInscriptionsRoutes);
@@ -314,6 +318,12 @@ try {
     console.log("[backend] caisses schema OK");
   } catch (e) {
     console.error("[backend] ensureCaissesSchema failed:", e);
+  }
+  try {
+    await Promise.all([ensureFideliteSchema(), ensureRelancesSchema()]); // the first start opens the points programme
+    console.log("[backend] clients schema OK");
+  } catch (e) {
+    console.error("[backend] clients schema failed:", e);
   }
   startReviewNotifier();
   startDailySummary().catch(e => console.error("[daily-summary] startup error:", e));

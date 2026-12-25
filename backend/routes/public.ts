@@ -1,7 +1,7 @@
 import express from "express";
 import { getProducts, getProductsByIds, getProductCount, getCategories, checkReviewsTable, db } from "@/lib/db";
 import {
-  subscribeNewsletter, addFidelitePoints, listReviews, createReview, getSettings, getDeliveryZones,
+  subscribeNewsletter, listReviews, createReview, getSettings, getDeliveryZones,
 } from "@/lib/admin-db";
 import { lireCoupon } from "@/lib/coupons";
 import { montantCoupon } from "@/lib/ventes-regles";

@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { AlertTriangle, Check, ChevronLeft, Loader2, MapPin, PauseCircle, ScanLine, Truck, UserCheck } from "lucide-react";
 import type { BoutiqueStockItem } from "@/lib/admin-db";
+import { formatPoints, pointsGagnes, valeurPoints } from "@/lib/clients-regles";
 import { formatPrice } from "@/lib/utils";
 import {
   actualiser, ajouterArticle, articleKey, calculer, FORM_VIDE, hasFullPhone, samePhone, trouverProduit, type Brouillon, type VenteArticle, type VenteForm,
@@ -22,6 +23,7 @@ import { CARD, COMPACT, INPUT, LABEL, SECONDARY } from "@/components/admin/ui";
 import { useAdminSSE } from "@/components/admin/useAdminSSE";
 import VenteEnregistree, { type VenteFaite } from "@/components/admin/VenteEnregistree";
 import VenteCoupon from "@/components/admin/VenteCoupon";
+import VentePoints from "@/components/admin/VentePoints";
 import VentePaiement from "@/components/admin/VentePaiement";
 import VenteRemise, { accordValable, type DemandeEnCours } from "@/components/admin/VenteRemise";
 import VentesEnAttente, { type VenteEnAttente } from "@/components/admin/VentesEnAttente";
@@ -193,12 +195,12 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
 
   /* ── Client ── */
   function handleClientName(nom: string) {
-    update({ clientNom: nom, clientTel: "", nouveauClient: nom.trim().length >= 2 });
+    update({ clientNom: nom, clientTel: "", nouveauClient: nom.trim().length >= 2, points: "" });
     setPhoneMissing(false);
   }
 
   function selectClient(c: ClientConnu) {
-    update({ clientNom: c.nom, clientTel: c.telephone ?? "", nouveauClient: false });
+    update({ clientNom: c.nom, clientTel: c.telephone ?? "", nouveauClient: false, points: samePhone(c.telephone, form.clientTel) ? form.points : "" });
     setPhoneMissing(!hasFullPhone(c.telephone));
   }
 
@@ -234,8 +236,24 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
     return () => { clearTimeout(timer); controller.abort(); };
   }, [form.clientTel]);
 
+  /* ── Points of the client ── */
+  const [solde, setSolde] = useState<number | null>(null); // null: not known
+  useEffect(() => {
+    setSolde(null);
+    if (!hasFullPhone(form.clientTel)) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      fetch(`/api/admin/fidelite/client?tel=${encodeURIComponent(form.clientTel)}`, { signal: controller.signal })
+        .then(res => (res.ok ? res.json() : null))
+        .then(d => { if (d) setSolde(d.points); })
+        .catch(() => { /* offline: the points are not proposed */ });
+    }, 300);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [form.clientTel]);
+
   /* ── Totals ── */
-  const vente = calculer({ form, items });
+  const vente = calculer({ form, items }, solde);
+  const gain  = pointsGagnes(vente.total);
   const { total, remise, articles } = vente;
   const remiseTropForte = !admin && depassePlafond(vente.reduction, vente.catalogue);
   const accord = accordValable(demande, vente.reduction, vente.catalogue) ? demande : null;
@@ -246,6 +264,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
     // A code left in the field would be forgotten: the client expects it
     if (codeCoupon.trim() && codeCoupon.trim() !== form.coupon?.code) return "Appliquez le code coupon, ou effacez-le.";
     if (vente.refusCoupon) return `${vente.refusCoupon} Retirez le coupon.`;
+    if (vente.refusPoints) return vente.points > 0 && solde === null ? "Le solde de points n'a pas pu être vérifié. Retirez les points." : vente.refusPoints;
     if (!form.clientNom.trim()) return "Le nom du client est requis.";
     if (!hasFullPhone(form.clientTel)) return "Le numéro WhatsApp du client est obligatoire (8 chiffres minimum).";
     if (form.statutPaiement !== "non_paye" && total > 0 && (form.paiements.length > 1 || form.statutPaiement === "acompte")
@@ -266,7 +285,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
     const lignes = items.map(i => ({ nom: i.nom, reference: i.reference, qty: i.qty, prix: i.prix, total: i.prix * i.qty, ...(i.prix < i.normal ? { prix_normal: i.normal } : {}) }));
     setDone({
       id, reference, date: new Date().toISOString(), client_nom: form.clientNom.trim(), client_tel: form.clientTel, adresse: form.avecLivraison ? form.adresseLivraison : "",
-      items: lignes, articles: lignes, sousTotal: vente.sousTotal, remise, coupon: form.coupon && { code: form.coupon.code, montant: vente.coupon }, total, paye: vente.paye, paiements: vente.paiements,
+      items: lignes, articles: lignes, sousTotal: vente.sousTotal, remise, coupon: form.coupon && { code: form.coupon.code, montant: vente.coupon }, points: vente.points > 0 ? { nombre: vente.points, montant: vente.pointsMontant } : null, total, paye: vente.paye, paiements: vente.paiements,
       date_echeance: vente.credit ? form.dateEcheance : null,
     });
     setSaving(false);
@@ -278,6 +297,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
     if (vente.credit)    return "Une vente à crédit a besoin d'internet.";
     if (remiseTropForte) return "Une remise au-dessus du plafond a besoin d'internet.";
     if (form.coupon)     return "Un coupon a besoin d'internet.";
+    if (vente.points > 0) return "Les points ont besoin d'internet.";
     if (devisId)         return "Un proforma ne peut être vendu qu'avec internet.";
     if (attenteId)       return "Une vente reprise d'une mise en attente a besoin d'internet.";
     return "";
@@ -305,6 +325,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
       date_echeance:     vente.credit ? form.dateEcheance : undefined,
       remise,
       coupon_code:       form.coupon?.code,
+      points:            vente.points || undefined,
       total,
       note:              form.note || undefined,
       demande_id:        remiseTropForte ? accord?.id : undefined,
@@ -425,6 +446,9 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
               </label>
               <VenteCoupon code={codeCoupon} coupon={form.coupon} montant={vente.coupon} refus={vente.refusCoupon}
                 onCode={code => { setCodeCoupon(code); setError(""); }} onCoupon={coupon => update({ coupon })} />
+              {solde !== null && (solde > 0 || vente.points > 0) && (
+                <VentePoints value={form.points} solde={solde} montant={vente.avantPoints} refus={vente.refusPoints} onChange={points => update({ points })} />
+              )}
             </div>
             {remiseTropForte && items.length > 0 && (
               <div className="mt-3">
@@ -444,6 +468,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
             <p className="mt-1 text-emerald-100">
               {articles} article{articles > 1 ? "s" : ""}{vente.economie > 0 && `, ${formatPrice(vente.economie)} économisés`}
             </p>
+            {gain > 0 && <p className="text-emerald-100">{vente.credit ? `Une fois payée : ${formatPoints(gain)} pour le client` : `Le client gagnera ${formatPoints(gain)}`}</p>}
             <div className="mt-4 space-y-3">
               {errorMessage}
               <button type="button" onClick={submit} disabled={blocked}
@@ -465,7 +490,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
                 <div className="mt-3">
                   <label htmlFor="vente-tel" className={LABEL}>Numéro WhatsApp</label>
                   <input id="vente-tel" type="tel" placeholder="90 00 00 00" value={form.clientTel}
-                    onChange={e => update({ clientTel: e.target.value })} className={`${FIELD} h-11`} />
+                    onChange={e => update({ clientTel: e.target.value, points: "" })} className={`${FIELD} h-11`} />
                   {connu && !memeNom ? (
                     <div role="status" className="mt-2 px-3 py-2.5 rounded-[10px] bg-amber-100 text-amber-800 text-sm">
                       <p className="flex items-start gap-2">
@@ -482,6 +507,9 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
                     </p>
                   )}
                 </div>
+              )}
+              {solde !== null && solde > 0 && (
+                <p className="mt-1.5 text-[13px] font-semibold text-emerald-700">{formatPoints(solde)}, soit {formatPrice(valeurPoints(solde))}</p>
               )}
               {dette && (
                 <p role="status" className="mt-3 flex items-start gap-2 px-3 py-2.5 bg-red-100 rounded-[10px] text-red-800 text-sm">

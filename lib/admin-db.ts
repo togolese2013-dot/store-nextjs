@@ -2421,6 +2421,8 @@ export interface Facture {
   coupon_remise?:    number;          // website orders
   coupon_code?:      string | null;   // shop sales
   coupon_montant?:   number | null;   // its share of `remise`
+  points_utilises?:  number | null;   // loyalty points used; negative on a return that gives them back
+  points_montant?:   number | null;   // their share of `remise`
   admin_id:          number | null;
   vendeur:           string | null;
   created_at:        string;
@@ -2447,9 +2449,9 @@ const FACTURES_FROM_SQL = `
 const VENDEUR_SQL = `CASE WHEN f.source = 'site_order' AND f.admin_id IS NULL THEN 'Site web'
   WHEN f.vendeur_compte = 'staff' THEN util.nom ELSE COALESCE(au.nom, util.nom) END`;
 
-const FACTURE_VISIBLE_SQL = "(f.source IS NULL OR f.source != 'site_order' OR _so.id IS NOT NULL)";
+export const FACTURE_VISIBLE_SQL = "(f.source IS NULL OR f.source != 'site_order' OR _so.id IS NOT NULL)";
 
-const FACTURE_PAYEE_SQL = "(f.statut = 'paye' OR COALESCE(f.statut_paiement, '') IN ('paye', 'paye_total'))";
+export const FACTURE_PAYEE_SQL = "(f.statut = 'paye' OR COALESCE(f.statut_paiement, '') IN ('paye', 'paye_total'))";
 
 const PAIEMENT_SQL: Record<NonNullable<FactureFilters["paiement"]>, string> = {
   complet:  FACTURE_PAYEE_SQL,
@@ -2608,7 +2610,7 @@ export async function getBoutiqueClientFactures(client: Pick<BoutiqueClient, "id
      LEFT JOIN utilisateurs util ON util.id = f.admin_id
      ${FACTURE_CLIENT_JOINS_SQL}
      WHERE ${FACTURE_CLIENT_ID_SQL} = ? OR (? <> '' AND ${F_PHONE_SQL} = ?)
-     ORDER BY f.created_at DESC LIMIT 50`,
+     ORDER BY f.created_at DESC LIMIT 200`,
     [client.id, key.length === 8 ? key : "", key]
   );
   return rows as Facture[];
@@ -3810,12 +3812,13 @@ export interface BoutiqueClient {
   solde:        number;  // effective balance: solde_manuel - unpaid invoices
   solde_manuel: number;  // manually entered advance (+) / debt (-)
   notes:        string | null;
+  anniversaire: string | null; // "MM-DD"
   created_at:   string;
   updated_at:   string;
 }
 
 // Last 8 digits of a phone number, so "+228 90 22 64 91", "22890226491" and "90226491" match.
-const BC_PHONE_SQL = "RIGHT(REGEXP_REPLACE(COALESCE(bc.telephone, ''), '[^0-9]', ''), 8)";
+export const BC_PHONE_SQL = "RIGHT(REGEXP_REPLACE(COALESCE(bc.telephone, ''), '[^0-9]', ''), 8)";
 const F_PHONE_SQL  = "RIGHT(REGEXP_REPLACE(COALESCE(f.client_tel, ''), '[^0-9]', ''), 8)";
 
 // JS counterpart of BC_PHONE_SQL / F_PHONE_SQL.
@@ -3853,7 +3856,7 @@ export async function syncBoutiqueClient(nom: string, telephone: string, email?:
 // phone match first (lowest id when several cards share the number), otherwise a name
 // match only when that name is unique. Ambiguous invoices are left unattributed.
 // Lookups are pre-aggregated once and hash-joined instead of being re-run per invoice.
-const FACTURE_CLIENT_JOINS_SQL = `
+export const FACTURE_CLIENT_JOINS_SQL = `
     LEFT JOIN (
       SELECT ${BC_PHONE_SQL} AS tel8, MIN(bc.id) AS id
       FROM boutique_clients bc GROUP BY tel8 HAVING LENGTH(tel8) = 8
@@ -3862,7 +3865,7 @@ const FACTURE_CLIENT_JOINS_SQL = `
       SELECT UPPER(TRIM(bc.nom)) AS nom_key, MIN(bc.id) AS id
       FROM boutique_clients bc GROUP BY nom_key HAVING COUNT(*) = 1
     ) by_name ON by_name.nom_key = UPPER(TRIM(f.client_nom))`;
-const FACTURE_CLIENT_ID_SQL = "COALESCE(by_phone.id, by_name.id)";
+export const FACTURE_CLIENT_ID_SQL = "COALESCE(by_phone.id, by_name.id)";
 
 const CLIENT_FACTURES_SQL = `
   SELECT a.client_id, SUM(a.total) AS total_achats, SUM(a.reste) AS reste_du
@@ -3893,7 +3896,7 @@ const CLIENTS_WITH_SOLDE_FROM = `
   LEFT JOIN (${CLIENT_FACTURES_SQL}) cf ON cf.client_id = bc.id`;
 
 const CLIENT_COLUMNS_SQL = `bc.id, bc.nom, bc.telephone, bc.email, bc.localisation, bc.type_client,
-  bc.notes, bc.created_at, bc.updated_at,
+  bc.notes, bc.anniversaire, bc.created_at, bc.updated_at,
   bc.solde AS solde_manuel, ROUND(${CLIENT_SOLDE_SQL}, 2) AS solde`;
 
 function toBoutiqueClient(row: mysql.RowDataPacket): BoutiqueClient {
@@ -3920,21 +3923,7 @@ function boutiqueClientConditions(search: string, filtre: "tous" | "debiteurs" |
   return { where: conditions.length ? `WHERE ${conditions.join(" AND ")}` : "", params };
 }
 
-export interface BoutiqueClientStats {
-  total:          number;
-  en_avance:      number;   // solde > 0
-  debiteurs:      number;   // solde < 0
-  total_avance:   number;   // sum of positive balances
-  total_du:       number;   // sum owed by debtors (positive amount)
-  solde_moyen:    number;
-  segments:       { type_client: string; count: number }[];
-  acquisitions:   { mois: string; count: number }[];  // last 6 months
-  top_debiteurs:  BoutiqueClient[];
-  top_depensiers: { id: number; nom: string; telephone: string | null; type_client: string; total_achats: number }[];
-  derniers:       BoutiqueClient[];
-}
-
-async function ensureBoutiqueClientsTable(): Promise<void> {
+export async function ensureBoutiqueClientsTable(): Promise<void> {
   return runOnce("boutique_clients", async () => {
     await db.execute(`
       CREATE TABLE IF NOT EXISTS boutique_clients (
@@ -3952,6 +3941,11 @@ async function ensureBoutiqueClientsTable(): Promise<void> {
         INDEX idx_telephone (telephone)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
+    try {
+      await db.execute("ALTER TABLE boutique_clients ADD COLUMN anniversaire CHAR(5) NULL");
+    } catch (err) {
+      if ((err as { code?: string }).code !== "ER_DUP_FIELDNAME") throw err;
+    }
     const [[cnt]] = await db.execute<mysql.RowDataPacket[]>(
       "SELECT COUNT(*) AS n FROM boutique_clients"
     );
@@ -3999,6 +3993,7 @@ export async function countBoutiqueClients(
 }
 
 export async function getBoutiqueClientById(id: number): Promise<BoutiqueClient | null> {
+  await ensureBoutiqueClientsTable();
   await ensureFacturePaiementsTable();
   const [rows] = await db.query<mysql.RowDataPacket[]>(
     `SELECT ${CLIENT_COLUMNS_SQL} ${CLIENTS_WITH_SOLDE_FROM} WHERE bc.id = ?`, [id]
@@ -4008,8 +4003,8 @@ export async function getBoutiqueClientById(id: number): Promise<BoutiqueClient 
 
 export async function createBoutiqueClient(data: Partial<BoutiqueClient>): Promise<number> {
   const [result] = await db.execute<mysql.ResultSetHeader>(
-    `INSERT INTO boutique_clients (nom, telephone, email, localisation, type_client, solde, notes)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO boutique_clients (nom, telephone, email, localisation, type_client, solde, notes, anniversaire)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       data.nom ?? "",
       data.telephone ?? null,
@@ -4018,6 +4013,7 @@ export async function createBoutiqueClient(data: Partial<BoutiqueClient>): Promi
       data.type_client ?? "particulier",
       data.solde ?? 0,
       data.notes ?? null,
+      data.anniversaire || null,
     ]
   );
   return result.insertId;
@@ -4034,6 +4030,7 @@ export async function updateBoutiqueClient(id: number, data: Partial<BoutiqueCli
   if (data.type_client  !== undefined) { fields.push("type_client = ?");  values.push(data.type_client); }
   if (data.solde        !== undefined) { fields.push("solde = ?");        values.push(data.solde); }
   if (data.notes        !== undefined) { fields.push("notes = ?");        values.push(data.notes); }
+  if (data.anniversaire !== undefined) { fields.push("anniversaire = ?"); values.push(data.anniversaire || null); }
 
   if (fields.length === 0) return;
   values.push(id);
@@ -4044,100 +4041,7 @@ export async function deleteBoutiqueClient(id: number): Promise<void> {
   await db.execute("DELETE FROM boutique_clients WHERE id = ?", [id]);
 }
 
-export async function getBoutiqueClientsStats(): Promise<BoutiqueClientStats> {
-  await ensureBoutiqueClientsTable();
-  await ensureFacturePaiementsTable();
-
-  const [[kpis], [segments], [acquisitions], [topDebiteurs], [topDepensiers], [derniers]] =
-    await Promise.all([
-      db.query<mysql.RowDataPacket[]>(`SELECT COUNT(*) AS total,
-        SUM(${CLIENT_SOLDE_SQL} > 0) AS en_avance, SUM(${CLIENT_SOLDE_SQL} < 0) AS debiteurs,
-        ROUND(SUM(GREATEST(${CLIENT_SOLDE_SQL}, 0)), 2) AS total_avance,
-        ROUND(SUM(GREATEST(-${CLIENT_SOLDE_SQL}, 0)), 2) AS total_du,
-        ROUND(AVG(${CLIENT_SOLDE_SQL}), 2) AS solde_moyen ${CLIENTS_WITH_SOLDE_FROM}`),
-      db.query<mysql.RowDataPacket[]>(`SELECT type_client, COUNT(*) AS count
-        FROM boutique_clients GROUP BY type_client`),
-      db.query<mysql.RowDataPacket[]>(`SELECT DATE_FORMAT(created_at, '%b') AS mois,
-        COUNT(*) AS count FROM boutique_clients
-        WHERE created_at >= DATE_SUB(NOW(), INTERVAL 6 MONTH)
-        GROUP BY YEAR(created_at), MONTH(created_at), mois
-        ORDER BY YEAR(created_at), MONTH(created_at)`),
-      db.query<mysql.RowDataPacket[]>(`SELECT ${CLIENT_COLUMNS_SQL} ${CLIENTS_WITH_SOLDE_FROM}
-        WHERE ${CLIENT_SOLDE_SQL} < 0
-        ORDER BY ${CLIENT_SOLDE_SQL} ASC LIMIT 5`),
-      db.query<mysql.RowDataPacket[]>(`SELECT bc.id, bc.nom, bc.telephone, bc.type_client,
-          ROUND(cf.total_achats, 2) AS total_achats
-        FROM boutique_clients bc
-        JOIN (${CLIENT_FACTURES_SQL}) cf ON cf.client_id = bc.id
-        WHERE cf.total_achats > 0
-        ORDER BY cf.total_achats DESC LIMIT 5`),
-      db.query<mysql.RowDataPacket[]>(`SELECT ${CLIENT_COLUMNS_SQL} ${CLIENTS_WITH_SOLDE_FROM}
-        ORDER BY bc.created_at DESC LIMIT 8`),
-    ]);
-
-  const kpi = kpis[0] as mysql.RowDataPacket;
-  return {
-    total: Number(kpi?.total ?? 0),
-    en_avance: Number(kpi?.en_avance ?? 0),
-    debiteurs: Number(kpi?.debiteurs ?? 0),
-    total_avance: Number(kpi?.total_avance ?? 0),
-    total_du: Number(kpi?.total_du ?? 0),
-    solde_moyen: Number(kpi?.solde_moyen ?? 0),
-    segments: segments as { type_client: string; count: number }[],
-    acquisitions: acquisitions as { mois: string; count: number }[],
-    top_debiteurs: topDebiteurs.map(toBoutiqueClient),
-    top_depensiers: topDepensiers.map(r => ({
-      id: r.id as number, nom: r.nom as string, telephone: r.telephone as string | null,
-      type_client: r.type_client as string, total_achats: Number(r.total_achats ?? 0),
-    })),
-    derniers: derniers.map(toBoutiqueClient),
-  };
-}
-
-// ─── VITRINE — Fidélité, Parrainage, Newsletter, Comptes clients ──────────────
-
-export async function listLoyaltyClients() {
-  const [rows] = await db.execute<mysql.RowDataPacket[]>(`
-    SELECT
-      lp.telephone,
-      MAX(c.nom) AS nom,
-      SUM(lp.points) AS total_points,
-      MAX(lp.created_at) AS last_date,
-      COUNT(*) AS nb_transactions
-    FROM loyalty_points lp
-    LEFT JOIN clients c
-      ON RIGHT(REGEXP_REPLACE(c.telephone, '[^0-9]', ''), 8)
-       = RIGHT(REGEXP_REPLACE(lp.telephone, '[^0-9]', ''), 8)
-    GROUP BY lp.telephone
-    ORDER BY total_points DESC
-  `);
-  return rows as {
-    telephone: string; nom: string | null;
-    total_points: number; last_date: string; nb_transactions: number;
-  }[];
-}
-
-export async function getLoyaltyHistory(telephone: string) {
-  const digits = telephone.replace(/\D/g, "").slice(-8);
-  const [rows] = await db.execute<mysql.RowDataPacket[]>(
-    `SELECT * FROM loyalty_points
-     WHERE RIGHT(REGEXP_REPLACE(telephone, '[^0-9]', ''), 8) = ?
-     ORDER BY created_at DESC LIMIT 50`,
-    [digits]
-  );
-  return rows as { id: number; telephone: string; points: number; reason: string; created_at: string }[];
-}
-
-export async function addLoyaltyPointsManual(telephone: string, points: number, reason: string) {
-  await db.execute(
-    `INSERT INTO loyalty_points (telephone, points, reason, created_at) VALUES (?, ?, ?, NOW())`,
-    [telephone, points, reason]
-  );
-}
-
-export async function addFidelitePoints(telephone: string, points: number, reason: string) {
-  return addLoyaltyPointsManual(telephone, points, reason);
-}
+// ─── VITRINE — Parrainage, Newsletter, Comptes clients ──────────────
 
 export async function listReferrals() {
   const [rows] = await db.execute<mysql.RowDataPacket[]>(
@@ -4185,23 +4089,6 @@ export async function listSiteClients() {
   } catch {
     return [];
   }
-}
-
-export async function getLoyaltyStats() {
-  try {
-    const [[r]] = await db.execute<mysql.RowDataPacket[]>(`
-      SELECT
-        COUNT(DISTINCT telephone) AS nb_clients,
-        SUM(CASE WHEN points > 0 THEN points ELSE 0 END) AS total_distribues,
-        ABS(SUM(CASE WHEN points < 0 THEN points ELSE 0 END)) AS total_echanges
-      FROM loyalty_points
-    `);
-    return {
-      nb_clients:       Number(r?.nb_clients ?? 0),
-      total_distribues: Number(r?.total_distribues ?? 0),
-      total_echanges:   Number(r?.total_echanges ?? 0),
-    };
-  } catch { return { nb_clients: 0, total_distribues: 0, total_echanges: 0 }; }
 }
 
 // ─── Marques ─────────────────────────────────────────────────────────────────

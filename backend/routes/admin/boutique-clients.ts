@@ -2,12 +2,16 @@ import express from "express";
 import { getSession } from "../../lib/auth";
 import {
   listBoutiqueClients, countBoutiqueClients, createBoutiqueClient,
-  getBoutiqueClientsStats, updateBoutiqueClient, deleteBoutiqueClient,
+  updateBoutiqueClient, deleteBoutiqueClient,
   getBoutiqueClientById, getBoutiqueClientFactures,
   findBoutiqueClientIdByPhone, isSamePhone,
 } from "@/lib/admin-db";
+import { isAnniversaire } from "@/lib/clients-regles";
 
 const router = express.Router();
+
+/** Left out, empty, or a real day written "MM-DD". */
+const validAnniversaire = (value: unknown) => value === undefined || value === null || value === "" || (typeof value === "string" && isAnniversaire(value));
 
 router.get("/api/admin/boutique-clients", async (req, res) => {
   const session = await getSession(req);
@@ -18,18 +22,6 @@ router.get("/api/admin/boutique-clients", async (req, res) => {
   const offset = (page - 1) * limit;
   const search = (req.query.q as string) ?? "";
   const filtre = ((req.query.filtre as string) ?? "tous") as "tous"|"debiteurs"|"dettes";
-  const stats  = req.query.stats === "1";
-
-  if (stats) {
-    try {
-      const data = await getBoutiqueClientsStats();
-      return res.json({ success: true, data });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes("doesn't exist")) return res.json({ success: true, data: null, _migrationNeeded: true });
-      return res.status(500).json({ error: msg });
-    }
-  }
 
   try {
     const [clients, total] = await Promise.all([
@@ -62,6 +54,7 @@ router.post("/api/admin/boutique-clients", async (req, res) => {
   if (!session) return res.status(401).json({ error: "Non autorisé." });
   if (!req.body.nom?.trim()) return res.status(400).json({ error: "Nom requis." });
   if (!req.body.telephone?.trim()) return res.status(400).json({ error: "Téléphone requis." });
+  if (!validAnniversaire(req.body.anniversaire)) return res.status(400).json({ error: "Date d'anniversaire invalide." });
   if (await findBoutiqueClientIdByPhone(req.body.telephone)) return res.status(400).json({ error: "Un client avec ce numéro existe déjà." });
   const id = await createBoutiqueClient(req.body);
   res.json({ success: true, id });
@@ -70,6 +63,7 @@ router.post("/api/admin/boutique-clients", async (req, res) => {
 router.patch("/api/admin/boutique-clients/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé." });
+  if (!validAnniversaire(req.body.anniversaire)) return res.status(400).json({ error: "Date d'anniversaire invalide." });
   if (req.body.telephone?.trim()) {
     const client = await getBoutiqueClientById(Number(req.params.id));
     if (!client) return res.status(404).json({ error: "Client introuvable." });

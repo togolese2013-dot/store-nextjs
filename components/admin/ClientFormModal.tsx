@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { BoutiqueClient } from "@/lib/admin-db";
+import { isAnniversaire, joursDuMois, MOIS } from "@/lib/clients-regles";
 import Fenetre, { Boutons, Erreur } from "@/components/admin/Fenetre";
 import { AREA, INPUT, LABEL, choice } from "@/components/admin/ui";
 
@@ -28,6 +29,9 @@ export default function ClientFormModal({ client, onClose, onSaved }: Props) {
     solde:        client?.solde_manuel ?? 0,
     notes:        client?.notes ?? "",
   });
+  const [moisDepart, jourDepart] = (client?.anniversaire ?? "-").split("-");
+  const [jour, setJour] = useState(jourDepart);
+  const [mois, setMois] = useState(moisDepart);
   const [saving, setSaving] = useState(false);
   const [error,  setError]  = useState("");
   const update = (patch: Partial<typeof form>) => setForm(f => ({ ...f, ...patch }));
@@ -37,6 +41,8 @@ export default function ClientFormModal({ client, onClose, onSaved }: Props) {
     if (saving) return;
     if (!form.nom.trim()) { setError("Le nom est requis."); return; }
     if (!isEdit && !form.telephone.trim()) { setError("Le téléphone est requis."); return; }
+    const anniversaire = jour || mois ? `${mois}-${jour}` : "";
+    if (anniversaire && !isAnniversaire(anniversaire)) { setError("Choisissez le jour et le mois de l'anniversaire."); return; }
     setSaving(true);
     setError("");
     try {
@@ -44,7 +50,7 @@ export default function ClientFormModal({ client, onClose, onSaved }: Props) {
         method: isEdit ? "PATCH" : "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, anniversaire }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -80,6 +86,19 @@ export default function ClientFormModal({ client, onClose, onSaved }: Props) {
           Localisation
           <input value={form.localisation} onChange={e => update({ localisation: e.target.value })} placeholder="Quartier, ville" className={`${INPUT} mt-1.5 font-normal`} />
         </label>
+        <fieldset>
+          <legend className={LABEL}>Anniversaire</legend>
+          <div className="grid grid-cols-2 gap-2">
+            <select aria-label="Jour de l'anniversaire" value={jour} onChange={e => setJour(e.target.value)} className={INPUT}>
+              <option value="">Jour</option>
+              {Array.from({ length: mois ? joursDuMois(Number(mois)) : 31 }, (_, i) => String(i + 1).padStart(2, "0")).map(d => <option key={d} value={d}>{Number(d)}</option>)}
+            </select>
+            <select aria-label="Mois de l'anniversaire" value={mois} onChange={e => { setMois(e.target.value); if (e.target.value && Number(jour) > joursDuMois(Number(e.target.value))) setJour(""); }} className={INPUT}>
+              <option value="">Mois</option>
+              {MOIS.map((nom, i) => <option key={nom} value={String(i + 1).padStart(2, "0")}>{nom}</option>)}
+            </select>
+          </div>
+        </fieldset>
         <div>
           <p className={LABEL}>Type</p>
           <div className="grid grid-cols-2 gap-2">

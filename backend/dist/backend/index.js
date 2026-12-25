@@ -663,9 +663,12 @@ var init_db = __esm({
 // ../lib/admin-db.ts
 var admin_db_exports = {};
 __export(admin_db_exports, {
+  BC_PHONE_SQL: () => BC_PHONE_SQL,
+  FACTURE_CLIENT_ID_SQL: () => FACTURE_CLIENT_ID_SQL,
+  FACTURE_CLIENT_JOINS_SQL: () => FACTURE_CLIENT_JOINS_SQL,
+  FACTURE_PAYEE_SQL: () => FACTURE_PAYEE_SQL,
+  FACTURE_VISIBLE_SQL: () => FACTURE_VISIBLE_SQL,
   accepterLivraison: () => accepterLivraison,
-  addFidelitePoints: () => addFidelitePoints,
-  addLoyaltyPointsManual: () => addLoyaltyPointsManual,
   addOrderEvent: () => addOrderEvent,
   applyOrderDeliveredEffects: () => applyOrderDeliveredEffects,
   approveReview: () => approveReview,
@@ -716,6 +719,7 @@ __export(admin_db_exports, {
   deleteTombolaSession: () => deleteTombolaSession,
   deleteUtilisateur: () => deleteUtilisateur,
   ensureAdminUsersCols: () => ensureAdminUsersCols,
+  ensureBoutiqueClientsTable: () => ensureBoutiqueClientsTable,
   ensureEntrepotsTable: () => ensureEntrepotsTable,
   ensureFacturePaiementsTable: () => ensureFacturePaiementsTable,
   ensureIndexes: () => ensureIndexes,
@@ -738,7 +742,6 @@ __export(admin_db_exports, {
   getAdminByUsername: () => getAdminByUsername,
   getBoutiqueClientById: () => getBoutiqueClientById,
   getBoutiqueClientFactures: () => getBoutiqueClientFactures,
-  getBoutiqueClientsStats: () => getBoutiqueClientsStats,
   getBoutiqueJours: () => getBoutiqueJours,
   getCRMStats: () => getCRMStats,
   getClientById: () => getClientById,
@@ -756,8 +759,6 @@ __export(admin_db_exports, {
   getLivraisonsStats: () => getLivraisonsStats,
   getLivreurByCode: () => getLivreurByCode,
   getLivreurInscriptionById: () => getLivreurInscriptionById,
-  getLoyaltyHistory: () => getLoyaltyHistory,
-  getLoyaltyStats: () => getLoyaltyStats,
   getMagasinResume: () => getMagasinResume,
   getOrderById: () => getOrderById,
   getOrderEvents: () => getOrderEvents,
@@ -802,7 +803,6 @@ __export(admin_db_exports, {
   listLivraisonsAdmin: () => listLivraisonsAdmin,
   listLivreurInscriptions: () => listLivreurInscriptions,
   listLivreurs: () => listLivreurs,
-  listLoyaltyClients: () => listLoyaltyClients,
   listNewsletterSubscribers: () => listNewsletterSubscribers,
   listOrders: () => listOrders,
   listPaymentPlans: () => listPaymentPlans,
@@ -2944,7 +2944,7 @@ async function getBoutiqueClientFactures(client) {
      LEFT JOIN utilisateurs util ON util.id = f.admin_id
      ${FACTURE_CLIENT_JOINS_SQL}
      WHERE ${FACTURE_CLIENT_ID_SQL} = ? OR (? <> '' AND ${F_PHONE_SQL} = ?)
-     ORDER BY f.created_at DESC LIMIT 50`,
+     ORDER BY f.created_at DESC LIMIT 200`,
     [client.id, key2.length === 8 ? key2 : "", key2]
   );
   return rows;
@@ -4005,6 +4005,11 @@ async function ensureBoutiqueClientsTable() {
         INDEX idx_telephone (telephone)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
+    try {
+      await db.execute("ALTER TABLE boutique_clients ADD COLUMN anniversaire CHAR(5) NULL");
+    } catch (err) {
+      if (err.code !== "ER_DUP_FIELDNAME") throw err;
+    }
     const [[cnt]] = await db.execute(
       "SELECT COUNT(*) AS n FROM boutique_clients"
     );
@@ -4041,6 +4046,7 @@ async function countBoutiqueClients(search, filtre) {
   return Number(rows[0].cnt ?? 0);
 }
 async function getBoutiqueClientById(id) {
+  await ensureBoutiqueClientsTable();
   await ensureFacturePaiementsTable();
   const [rows] = await db.query(
     `SELECT ${CLIENT_COLUMNS_SQL} ${CLIENTS_WITH_SOLDE_FROM} WHERE bc.id = ?`,
@@ -4050,8 +4056,8 @@ async function getBoutiqueClientById(id) {
 }
 async function createBoutiqueClient(data) {
   const [result] = await db.execute(
-    `INSERT INTO boutique_clients (nom, telephone, email, localisation, type_client, solde, notes)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO boutique_clients (nom, telephone, email, localisation, type_client, solde, notes, anniversaire)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       data.nom ?? "",
       data.telephone ?? null,
@@ -4059,7 +4065,8 @@ async function createBoutiqueClient(data) {
       data.localisation ?? null,
       data.type_client ?? "particulier",
       data.solde ?? 0,
-      data.notes ?? null
+      data.notes ?? null,
+      data.anniversaire || null
     ]
   );
   return result.insertId;
@@ -4095,97 +4102,16 @@ async function updateBoutiqueClient(id, data) {
     fields.push("notes = ?");
     values.push(data.notes);
   }
+  if (data.anniversaire !== void 0) {
+    fields.push("anniversaire = ?");
+    values.push(data.anniversaire || null);
+  }
   if (fields.length === 0) return;
   values.push(id);
   await db.execute(`UPDATE boutique_clients SET ${fields.join(", ")} WHERE id = ?`, values);
 }
 async function deleteBoutiqueClient(id) {
   await db.execute("DELETE FROM boutique_clients WHERE id = ?", [id]);
-}
-async function getBoutiqueClientsStats() {
-  await ensureBoutiqueClientsTable();
-  await ensureFacturePaiementsTable();
-  const [[kpis], [segments], [acquisitions], [topDebiteurs], [topDepensiers], [derniers]] = await Promise.all([
-    db.query(`SELECT COUNT(*) AS total,
-        SUM(${CLIENT_SOLDE_SQL} > 0) AS en_avance, SUM(${CLIENT_SOLDE_SQL} < 0) AS debiteurs,
-        ROUND(SUM(GREATEST(${CLIENT_SOLDE_SQL}, 0)), 2) AS total_avance,
-        ROUND(SUM(GREATEST(-${CLIENT_SOLDE_SQL}, 0)), 2) AS total_du,
-        ROUND(AVG(${CLIENT_SOLDE_SQL}), 2) AS solde_moyen ${CLIENTS_WITH_SOLDE_FROM}`),
-    db.query(`SELECT type_client, COUNT(*) AS count
-        FROM boutique_clients GROUP BY type_client`),
-    db.query(`SELECT DATE_FORMAT(created_at, '%b') AS mois,
-        COUNT(*) AS count FROM boutique_clients
-        WHERE created_at >= DATE_SUB(NOW(), INTERVAL 6 MONTH)
-        GROUP BY YEAR(created_at), MONTH(created_at), mois
-        ORDER BY YEAR(created_at), MONTH(created_at)`),
-    db.query(`SELECT ${CLIENT_COLUMNS_SQL} ${CLIENTS_WITH_SOLDE_FROM}
-        WHERE ${CLIENT_SOLDE_SQL} < 0
-        ORDER BY ${CLIENT_SOLDE_SQL} ASC LIMIT 5`),
-    db.query(`SELECT bc.id, bc.nom, bc.telephone, bc.type_client,
-          ROUND(cf.total_achats, 2) AS total_achats
-        FROM boutique_clients bc
-        JOIN (${CLIENT_FACTURES_SQL}) cf ON cf.client_id = bc.id
-        WHERE cf.total_achats > 0
-        ORDER BY cf.total_achats DESC LIMIT 5`),
-    db.query(`SELECT ${CLIENT_COLUMNS_SQL} ${CLIENTS_WITH_SOLDE_FROM}
-        ORDER BY bc.created_at DESC LIMIT 8`)
-  ]);
-  const kpi = kpis[0];
-  return {
-    total: Number(kpi?.total ?? 0),
-    en_avance: Number(kpi?.en_avance ?? 0),
-    debiteurs: Number(kpi?.debiteurs ?? 0),
-    total_avance: Number(kpi?.total_avance ?? 0),
-    total_du: Number(kpi?.total_du ?? 0),
-    solde_moyen: Number(kpi?.solde_moyen ?? 0),
-    segments,
-    acquisitions,
-    top_debiteurs: topDebiteurs.map(toBoutiqueClient),
-    top_depensiers: topDepensiers.map((r) => ({
-      id: r.id,
-      nom: r.nom,
-      telephone: r.telephone,
-      type_client: r.type_client,
-      total_achats: Number(r.total_achats ?? 0)
-    })),
-    derniers: derniers.map(toBoutiqueClient)
-  };
-}
-async function listLoyaltyClients() {
-  const [rows] = await db.execute(`
-    SELECT
-      lp.telephone,
-      MAX(c.nom) AS nom,
-      SUM(lp.points) AS total_points,
-      MAX(lp.created_at) AS last_date,
-      COUNT(*) AS nb_transactions
-    FROM loyalty_points lp
-    LEFT JOIN clients c
-      ON RIGHT(REGEXP_REPLACE(c.telephone, '[^0-9]', ''), 8)
-       = RIGHT(REGEXP_REPLACE(lp.telephone, '[^0-9]', ''), 8)
-    GROUP BY lp.telephone
-    ORDER BY total_points DESC
-  `);
-  return rows;
-}
-async function getLoyaltyHistory(telephone) {
-  const digits = telephone.replace(/\D/g, "").slice(-8);
-  const [rows] = await db.execute(
-    `SELECT * FROM loyalty_points
-     WHERE RIGHT(REGEXP_REPLACE(telephone, '[^0-9]', ''), 8) = ?
-     ORDER BY created_at DESC LIMIT 50`,
-    [digits]
-  );
-  return rows;
-}
-async function addLoyaltyPointsManual(telephone, points, reason) {
-  await db.execute(
-    `INSERT INTO loyalty_points (telephone, points, reason, created_at) VALUES (?, ?, ?, NOW())`,
-    [telephone, points, reason]
-  );
-}
-async function addFidelitePoints(telephone, points, reason) {
-  return addLoyaltyPointsManual(telephone, points, reason);
 }
 async function listReferrals() {
   const [rows] = await db.execute(
@@ -4222,24 +4148,6 @@ async function listSiteClients() {
     return rows;
   } catch {
     return [];
-  }
-}
-async function getLoyaltyStats() {
-  try {
-    const [[r]] = await db.execute(`
-      SELECT
-        COUNT(DISTINCT telephone) AS nb_clients,
-        SUM(CASE WHEN points > 0 THEN points ELSE 0 END) AS total_distribues,
-        ABS(SUM(CASE WHEN points < 0 THEN points ELSE 0 END)) AS total_echanges
-      FROM loyalty_points
-    `);
-    return {
-      nb_clients: Number(r?.nb_clients ?? 0),
-      total_distribues: Number(r?.total_distribues ?? 0),
-      total_echanges: Number(r?.total_echanges ?? 0)
-    };
-  } catch {
-    return { nb_clients: 0, total_distribues: 0, total_echanges: 0 };
   }
 }
 async function ensureMarquesTable() {
@@ -4630,7 +4538,7 @@ var init_admin_db = __esm({
   FROM boutique_clients bc
   LEFT JOIN (${CLIENT_FACTURES_SQL}) cf ON cf.client_id = bc.id`;
     CLIENT_COLUMNS_SQL = `bc.id, bc.nom, bc.telephone, bc.email, bc.localisation, bc.type_client,
-  bc.notes, bc.created_at, bc.updated_at,
+  bc.notes, bc.anniversaire, bc.created_at, bc.updated_at,
   bc.solde AS solde_manuel, ROUND(${CLIENT_SOLDE_SQL}, 2) AS solde`;
   }
 });
@@ -4643,7 +4551,7 @@ __export(index_exports, {
 module.exports = __toCommonJS(index_exports);
 var import_dotenv = require("dotenv");
 var import_path2 = require("path");
-var import_express48 = __toESM(require("express"));
+var import_express49 = __toESM(require("express"));
 var import_cors = __toESM(require("cors"));
 var import_cookie_parser = __toESM(require("cookie-parser"));
 var import_helmet = __toESM(require("helmet"));
@@ -4873,6 +4781,9 @@ var ADMIN_ROUTES = [
   ["get", "/stock-boutique/entrees", ["boutique:stock-boutique"]],
   ["post", "/stock-boutique/mouvement", "own"],
   ["get", "/boutique-clients", ["boutique:boutique-clients", "boutique:boutique-segmentation", "boutique:create_vente", "boutique:whatsapp-campagne"]],
+  ["get", "/boutique-segmentation", ["boutique:boutique-segmentation"]],
+  ["get", "/relances-clients", CLIENTS],
+  ["post", "/relances-clients", CLIENTS],
   ["post", "/boutique-clients", CLIENTS],
   ["get", "/boutique-clients/:id", CLIENTS],
   ["patch", "/boutique-clients/:id", CLIENTS],
@@ -4997,6 +4908,9 @@ var ADMIN_ROUTES = [
   ["get", "/clients/:id", CRM],
   ["put", "/clients/:id", CRM],
   ["delete", "/clients/:id", "own"],
+  ["get", "/fidelite/client", ["boutique:create_vente"]],
+  ["get", "/fidelite/:id/historique", ["crm:fidelite"]],
+  ["post", "/fidelite/:id/ajustement", "admins"],
   ["get", "/newsletter", ["crm:newsletter"]],
   ["delete", "/newsletter", ["crm:newsletter"]],
   ["post", "/social/publish", ["crm:social"]],
@@ -7112,6 +7026,9 @@ async function createSchema2() {
     // Coupon of a shop sale. Its amount is included in factures.remise
     "factures ADD COLUMN coupon_code VARCHAR(50) NULL",
     "factures ADD COLUMN coupon_montant DECIMAL(15,2) NULL",
+    // Loyalty points of a shop sale. Their amount is included in factures.remise
+    "factures ADD COLUMN points_utilises INT NULL",
+    "factures ADD COLUMN points_montant DECIMAL(15,2) NULL",
     "devis ADD COLUMN facture_id INT NULL"
   ]) {
     try {
@@ -7170,7 +7087,7 @@ async function readVente(conn, id, lock) {
   const [rows] = await conn.execute(
     `SELECT f.id, f.reference, f.client_nom, f.items, f.sous_total, f.total, f.statut, f.statut_paiement, f.montant_acompte,
             f.mode_paiement, f.source, f.order_id, f.annulee_le, f.created_at,
-            f.client_tel, f.admin_id, f.vendeur_compte, f.avec_livraison, f.coupon_code,
+            f.client_tel, f.admin_id, f.vendeur_compte, f.avec_livraison, f.coupon_code, f.points_utilises,
             CASE WHEN f.statut_paiement IN ('paye', 'paye_total') THEN f.total ELSE ${PAYE_SQL} END AS paye,
             (SELECT COUNT(*) FROM facture_paiements x WHERE x.facture_id = f.id) AS nb_paiements
      FROM factures f WHERE f.id = ? ${lock ? "FOR UPDATE" : ""}`,
@@ -7528,6 +7445,253 @@ async function supprimerCommande(id) {
   invalidateVentesStats();
 }
 
+// ../lib/fidelite.ts
+init_db();
+init_admin_db();
+
+// ../lib/clients-suivi.ts
+init_db();
+init_admin_db();
+
+// ../lib/clients-regles.ts
+var FRANCS_PAR_POINT = 100;
+var VALEUR_POINT = 2;
+var POINTS_MINIMUM = 100;
+var valeurPoints = (points) => points * VALEUR_POINT;
+var formatPoints = (n) => `${n.toLocaleString("fr-FR")} point${Math.abs(n) > 1 ? "s" : ""}`;
+function refusPoints(points, solde, montant) {
+  if (points <= 0) return "";
+  if (solde < POINTS_MINIMUM) return `Les points s'utilisent \xE0 partir de ${POINTS_MINIMUM}.`;
+  if (points > solde) return `Ce client n'a que ${formatPoints(solde)}.`;
+  if (valeurPoints(points) > montant) return "Les points d\xE9passent le montant de la vente.";
+  return "";
+}
+var JOURS_INACTIF = 90;
+var TOTAL_MEILLEUR = 1e5;
+var SEGMENTS = {
+  meilleur: { label: "Meilleur client", pluriel: "Meilleurs clients" },
+  fidele: { label: "Fid\xE8le", pluriel: "Fid\xE8les" },
+  nouveau: { label: "Nouveau", pluriel: "Nouveaux" },
+  relancer: { label: "\xC0 relancer", pluriel: "\xC0 relancer" },
+  jamais: { label: "Jamais achet\xE9", pluriel: "Jamais achet\xE9" }
+};
+function segmentOf({ achats, total, jours }) {
+  if (achats === 0 || jours === null) return "jamais";
+  if (jours > JOURS_INACTIF) return "relancer";
+  if (total >= TOTAL_MEILLEUR) return "meilleur";
+  return achats > 1 ? "fidele" : "nouveau";
+}
+var PERIODES = [
+  { key: "30j", label: "30 jours" },
+  { key: "90j", label: "90 jours" },
+  { key: "annee", label: "Cette ann\xE9e" },
+  { key: "toujours", label: "Depuis toujours" }
+];
+var joursDuMois = (mois) => new Date(Date.UTC(2024, mois, 0)).getUTCDate();
+function isAnniversaire(value) {
+  const match = /^(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const mois = Number(match[1]), jour = Number(match[2]);
+  return mois >= 1 && mois <= 12 && jour >= 1 && jour <= joursDuMois(mois);
+}
+function joursAvantAnniversaire(value, now = /* @__PURE__ */ new Date()) {
+  const [mois, jour] = value.split("-").map(Number);
+  const today3 = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  for (const annee of [now.getUTCFullYear(), now.getUTCFullYear() + 1]) {
+    const dernier = new Date(Date.UTC(annee, mois, 0)).getUTCDate();
+    const date = Date.UTC(annee, mois - 1, Math.min(jour, dernier));
+    if (date >= today3) return Math.round((date - today3) / 864e5);
+  }
+  return 366;
+}
+
+// ../lib/clients-suivi.ts
+var DEBUT_POINTS = "fidelite_debut";
+var VENTES_CLIENTS_SQL = `
+  SELECT v.*, IF(v.payee AND v.created_at >= (SELECT CAST(\`value\` AS DATETIME) FROM settings WHERE \`key\` = '${DEBUT_POINTS}'),
+                 FLOOR(GREATEST(v.net, 0) / ${FRANCS_PAR_POINT}), 0) AS points_gagnes
+  FROM (
+    SELECT f.id, f.reference, f.created_at, ${FACTURE_CLIENT_ID_SQL} AS client_id,
+      IF(f.source = 'site_order', GREATEST(0, f.sous_total - COALESCE(_so.coupon_remise, 0)), f.total) + COALESCE(r.total, 0) AS net,
+      COALESCE(r.total, 0) AS rendu,
+      COALESCE(f.points_utilises, 0) + COALESCE(r.points, 0) AS points_utilises,
+      (${FACTURE_PAYEE_SQL} AND (COALESCE(f.source, '') <> 'site_order' OR _so.status = 'delivered')) AS payee
+    FROM factures f
+    LEFT JOIN orders _so ON _so.id = f.order_id AND _so.status IN ('confirmed','shipped','delivered')
+    LEFT JOIN (
+      SELECT retour_de, SUM(total) AS total, SUM(COALESCE(points_utilises, 0)) AS points
+      FROM factures WHERE retour_de IS NOT NULL AND statut <> 'annule' GROUP BY retour_de
+    ) r ON r.retour_de = f.id
+    ${FACTURE_CLIENT_JOINS_SQL}
+    WHERE f.statut NOT IN ('annule', 'brouillon') AND f.retour_de IS NULL AND ${FACTURE_VISIBLE_SQL}
+  ) v
+  WHERE v.client_id IS NOT NULL`;
+var ACHAT_SQL = "(v.net > 0 OR v.rendu = 0)";
+var PERIODE_SQL = {
+  "30j": "v.created_at >= CURDATE() - INTERVAL 30 DAY",
+  "90j": "v.created_at >= CURDATE() - INTERVAL 90 DAY",
+  annee: "v.created_at >= MAKEDATE(YEAR(CURDATE()), 1)",
+  toujours: "TRUE"
+};
+var AUCUN_ACHAT = { achats: 0, total: 0, premier: null, dernier: null, jours: null };
+async function ensureSuiviSchema() {
+  await Promise.all([ensureBoutiqueClientsTable(), ensureVentesSchema()]);
+}
+async function getAchats(options = {}) {
+  await ensureSuiviSchema();
+  const { periode = "toujours", clientId: clientId2 } = options;
+  const [rows] = await db.query(
+    `SELECT v.client_id, COUNT(*) AS achats, SUM(v.net) AS total,
+            DATE_FORMAT(MIN(v.created_at), '%Y-%m-%d') AS premier, DATE_FORMAT(MAX(v.created_at), '%Y-%m-%d') AS dernier,
+            DATEDIFF(CURDATE(), MAX(v.created_at)) AS jours
+     FROM (${VENTES_CLIENTS_SQL}) v
+     WHERE ${ACHAT_SQL} AND ${PERIODE_SQL[periode]} ${clientId2 ? "AND v.client_id = ?" : ""}
+     GROUP BY v.client_id`,
+    clientId2 ? [clientId2] : []
+  );
+  return new Map(rows.map((r) => [Number(r.client_id), {
+    achats: Number(r.achats),
+    total: Number(r.total),
+    premier: r.premier,
+    dernier: r.dernier,
+    jours: Number(r.jours)
+  }]));
+}
+async function getSegmentation(periode, tri, limit = 50) {
+  const toujours = await getAchats();
+  const [[clients], choisis] = await Promise.all([
+    db.query("SELECT id, nom FROM boutique_clients"),
+    periode === "toujours" ? toujours : getAchats({ periode })
+  ]);
+  const counts = /* @__PURE__ */ new Map();
+  const classement = [];
+  for (const c of clients) {
+    const id = Number(c.id);
+    const segment = segmentOf(toujours.get(id) ?? AUCUN_ACHAT);
+    counts.set(segment, (counts.get(segment) ?? 0) + 1);
+    const a = choisis.get(id);
+    if (a) classement.push({ id, nom: String(c.nom), segment, achats: a.achats, dernier: a.dernier, total: a.total });
+  }
+  classement.sort((a, b) => tri === "achats" ? b.achats - a.achats || b.total - a.total : b.total - a.total || b.achats - a.achats);
+  return {
+    total: clients.length,
+    segments: Object.keys(SEGMENTS).map((segment) => ({ segment, clients: counts.get(segment) ?? 0 })),
+    classement: classement.slice(0, limit)
+  };
+}
+
+// ../lib/fidelite.ts
+var schemaReady3 = null;
+function ensureFideliteSchema() {
+  schemaReady3 ??= createSchema3().catch((err) => {
+    schemaReady3 = null;
+    throw err;
+  });
+  return schemaReady3;
+}
+async function createSchema3() {
+  await ensureSuiviSchema();
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS fidelite_ajustements (
+      id         INT AUTO_INCREMENT PRIMARY KEY,
+      client_id  INT          NOT NULL,
+      points     INT          NOT NULL,
+      motif      VARCHAR(255) NOT NULL,
+      admin_nom  VARCHAR(150) NOT NULL,
+      created_at TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_fa_client (client_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await db.execute("INSERT IGNORE INTO settings (`key`, `value`) VALUES (?, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s'))", [DEBUT_POINTS]);
+}
+async function getSoldes(executor, clientId2) {
+  const filter = clientId2 ? "WHERE client_id = ?" : "", params = clientId2 ? [clientId2] : [];
+  const [rows] = await executor.query(
+    `SELECT client_id, SUM(gagnes) AS gagnes, SUM(utilises) AS utilises FROM (
+       SELECT v.client_id, v.points_gagnes AS gagnes, v.points_utilises AS utilises FROM (${VENTES_CLIENTS_SQL}) v
+       UNION ALL
+       SELECT client_id, points, 0 FROM fidelite_ajustements
+     ) p ${filter} GROUP BY client_id HAVING gagnes <> 0 OR utilises <> 0`,
+    params
+  );
+  return new Map(rows.map((r) => {
+    const gagnes = Number(r.gagnes), utilises = Number(r.utilises);
+    return [Number(r.client_id), { gagnes, utilises, solde: gagnes - utilises }];
+  }));
+}
+var VIDE = { gagnes: 0, utilises: 0, solde: 0 };
+async function getSoldeClient(clientId2) {
+  await ensureFideliteSchema();
+  return (await getSoldes(db, clientId2)).get(clientId2) ?? VIDE;
+}
+async function getSoldesPoints() {
+  await ensureFideliteSchema();
+  return getSoldes(db);
+}
+async function getSoldeParTelephone(telephone) {
+  const id = await findBoutiqueClientIdByPhone(telephone);
+  return id ? (await getSoldeClient(id)).solde : 0;
+}
+async function getHistoriquePoints(clientId2) {
+  await ensureFideliteSchema();
+  const [[ventes], [ajustements]] = await Promise.all([
+    db.query(
+      `SELECT v.id, v.reference, v.net, v.points_gagnes, v.points_utilises, DATE_FORMAT(v.created_at, '%Y-%m-%d %H:%i:%s') AS date
+       FROM (${VENTES_CLIENTS_SQL}) v WHERE v.client_id = ? AND (v.points_gagnes > 0 OR v.points_utilises > 0)`,
+      [clientId2]
+    ),
+    db.query(
+      "SELECT id, points, motif, admin_nom, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS date FROM fidelite_ajustements WHERE client_id = ?",
+      [clientId2]
+    )
+  ]);
+  const francs = (n) => `${n.toLocaleString("fr-FR")} F`;
+  const lignes = ventes.flatMap((v) => [
+    ...Number(v.points_gagnes) > 0 ? [{
+      cle: `g${v.id}`,
+      titre: `Achat ${v.reference}`,
+      detail: `${francs(Number(v.net))} pay\xE9s`,
+      date: v.date,
+      points: Number(v.points_gagnes)
+    }] : [],
+    ...Number(v.points_utilises) > 0 ? [{
+      cle: `u${v.id}`,
+      titre: "Points utilis\xE9s",
+      detail: `${francs(valeurPoints(Number(v.points_utilises)))} de r\xE9duction`,
+      date: v.date,
+      points: -Number(v.points_utilises)
+    }] : []
+  ]);
+  return [
+    ...lignes,
+    ...ajustements.map((a) => ({ cle: `a${a.id}`, titre: "Ajustement", detail: `${a.motif}, par ${a.admin_nom}`, date: a.date, points: Number(a.points) }))
+  ].sort((a, b) => b.date.localeCompare(a.date));
+}
+async function lockSolde(conn, clientId2) {
+  const [[client]] = await conn.execute("SELECT id FROM boutique_clients WHERE id = ? FOR UPDATE", [clientId2]);
+  if (!client) throw new CreanceError("Client introuvable.", 404);
+  return (await getSoldes(conn, clientId2)).get(clientId2)?.solde ?? 0;
+}
+async function trouverClientPoints(telephone) {
+  await ensureFideliteSchema();
+  const id = telephone ? await findBoutiqueClientIdByPhone(telephone) : null;
+  if (!id) throw new CreanceError("Ce client n'a pas encore de points.", 409);
+  return id;
+}
+function utiliserPoints(points, solde, montant) {
+  const refus = refusPoints(points, solde, montant);
+  if (refus) throw new CreanceError(refus, 409);
+  return valeurPoints(points);
+}
+async function ajusterPoints(clientId2, points, motif, admin) {
+  await ensureFideliteSchema();
+  await inTransaction(async (conn) => {
+    const solde = await lockSolde(conn, clientId2);
+    if (solde + points < 0) throw new CreanceError("Ce client n'a pas assez de points.", 409);
+    await conn.execute("INSERT INTO fidelite_ajustements (client_id, points, motif, admin_nom) VALUES (?, ?, ?, ?)", [clientId2, points, motif, admin]);
+  });
+}
+
 // ../lib/remises.ts
 init_db();
 var RECENT_SQL = "created_at >= NOW() - INTERVAL 24 HOUR";
@@ -7688,7 +7852,8 @@ async function insertFacture(conn, prefix, columns) {
     }
   }
 }
-async function insertVente(conn, data, actor) {
+async function insertVente(conn, data, actor, clientPoints = null) {
+  const soldePoints = clientPoints ? await lockSolde(conn, clientPoints) : 0;
   if (data.attente_id) {
     const [held] = await conn.execute("DELETE FROM ventes_attente WHERE id = ?", [data.attente_id]);
     if (held.affectedRows === 0) throw new CreanceError("Cette vente en attente a d\xE9j\xE0 \xE9t\xE9 enregistr\xE9e ou supprim\xE9e.", 409);
@@ -7698,7 +7863,9 @@ async function insertVente(conn, data, actor) {
   const catalogue = lignes.reduce((s, l) => s + l.catalogue * l.qty, 0);
   if (data.remise > sousTotal) throw new CreanceError("La remise d\xE9passe le sous-total.");
   const coupon = data.coupon_code ? await utiliserCoupon(conn, data.coupon_code, { sousTotal, remise: data.remise, articleReduit: lignes.some((l) => l.prix < l.normal) }) : null;
-  const total = sousTotal - data.remise - (coupon?.montant ?? 0);
+  const avantPoints = sousTotal - data.remise - (coupon?.montant ?? 0);
+  const pointsMontant = data.points > 0 ? utiliserPoints(data.points, soldePoints, avantPoints) : 0;
+  const total = avantPoints - pointsMontant;
   if (Math.abs(total - data.total) > 0.01) {
     throw new CreanceError("Le total a chang\xE9. V\xE9rifiez les articles, puis recommencez.", 409);
   }
@@ -7727,10 +7894,12 @@ async function insertVente(conn, data, actor) {
       ...l.prix < l.normal ? { prix_normal: l.normal } : {}
     }))),
     sous_total: sousTotal,
-    // Everything taken off, so that subtotal - discount = total everywhere; the coupon is its share
-    remise: data.remise + (coupon?.montant ?? 0),
+    // Everything taken off, so that subtotal - discount = total everywhere; the coupon and the points are shares of it
+    remise: sousTotal - total,
     coupon_code: coupon?.code ?? null,
     coupon_montant: coupon?.montant ?? null,
+    points_utilises: data.points || null,
+    points_montant: pointsMontant || null,
     total,
     avec_livraison: data.livraison ? 1 : 0,
     adresse_livraison: data.livraison?.adresse ?? null,
@@ -7816,7 +7985,8 @@ async function refuseIfChanged(saved, data) {
   }
 }
 async function creerVente(data, actor) {
-  const result = await onlyOnce(data.cle, (conn) => insertVente(conn, data, actor));
+  const clientPoints = data.points > 0 ? await trouverClientPoints(data.client_tel) : null;
+  const result = await onlyOnce(data.cle, (conn) => insertVente(conn, data, actor, clientPoints));
   if (!result.nouvelle) await refuseIfChanged(result, data);
   if (result.nouvelle && data.client_tel) {
     await syncBoutiqueClient(data.client_nom.trim().toUpperCase(), data.client_tel).catch((err) => console.error("[ventes] client sync", err));
@@ -7849,7 +8019,7 @@ function check(vente) {
   if (vente.statut === "brouillon") throw new CreanceError("Cette vente est encore un brouillon.", 409);
 }
 async function readRetournable(conn, vente) {
-  const [retours] = await conn.execute("SELECT id, items FROM factures WHERE retour_de = ?", [vente.id]);
+  const [retours] = await conn.execute("SELECT id, items, points_utilises FROM factures WHERE retour_de = ?", [vente.id]);
   const dejaRendu = /* @__PURE__ */ new Map();
   for (const r of retours) {
     for (const i of parse(r.items)) dejaRendu.set(i.ligne, (dejaRendu.get(i.ligne) ?? 0) - i.qty);
@@ -7867,7 +8037,12 @@ async function readRetournable(conn, vente) {
     const upTo = (n) => vendu > 0 ? Math.round(net * n / vendu) : 0;
     return { ligne, item, vendu, restant: Math.max(0, vendu - rendu), valeur: (n) => upTo(rendu + n) - upTo(rendu) };
   });
-  return { lignes, retourIds: retours.map((r) => Number(r.id)), reste: Math.max(0, total - Number(vente.paye)) };
+  const pointsDejaRendus = -retours.reduce((s, r) => s + Number(r.points_utilises ?? 0), 0);
+  const pointsARendre = (rendus) => {
+    const valeur = lignes.reduce((s, l) => s + (l.vendu > 0 ? bruts[l.ligne] * (l.vendu - l.restant + (rendus.get(l.ligne) ?? 0)) / l.vendu : 0), 0);
+    return brut > 0 ? Math.round(Number(vente.points_utilises ?? 0) * valeur / brut) - pointsDejaRendus : 0;
+  };
+  return { lignes, retourIds: retours.map((r) => Number(r.id)), reste: Math.max(0, total - Number(vente.paye)), pointsARendre };
 }
 async function previewRetour(id) {
   await ensureVentesSchema();
@@ -7925,7 +8100,7 @@ async function insertRetour(conn, venteId, data, actor) {
     );
     if (enCours.length > 0) throw new CreanceError("Cette vente n'est pas encore livr\xE9e : annulez-la ou confirmez la livraison.", 409);
   }
-  const { lignes, retourIds, reste } = await readRetournable(conn, vente);
+  const { lignes, retourIds, reste, pointsARendre } = await readRetournable(conn, vente);
   const compteur = /* @__PURE__ */ new Map();
   const rendues = data.lignes.map(({ ligne, qty, etat }) => {
     const source = lignes[ligne];
@@ -7955,6 +8130,7 @@ async function insertRetour(conn, venteId, data, actor) {
     }))),
     sous_total: -valeur,
     remise: 0,
+    points_utilises: -pointsARendre(compteur) || null,
     total: -valeur,
     mode_paiement: rembourse > 0 ? data.mode : null,
     statut_paiement: "paye_total",
@@ -8018,6 +8194,7 @@ async function insertRetour(conn, venteId, data, actor) {
   if (data.echange) {
     const vendu = await insertVente(conn, {
       ...data.echange,
+      points: 0,
       cle: null,
       client_nom: vente.client_nom,
       client_tel: vente.client_tel,
@@ -8053,6 +8230,11 @@ function parseMontant(value, label) {
   const n = typeof value === "string" && value.trim() ? Number(value) : value;
   if (typeof n !== "number" || !Number.isFinite(n) || n < 0 || n > 1e10) throw new CreanceError(`${label} invalide.`);
   return n;
+}
+function parsePoints(value) {
+  const points = Number(value ?? 0);
+  if (!Number.isSafeInteger(points) || points < 0 || points > 1e7) throw new CreanceError("Nombre de points invalide.");
+  return points;
 }
 function parseId(value) {
   if (value === void 0 || value === null) return null;
@@ -8231,6 +8413,7 @@ router6.post("/api/admin/ventes/factures", async (req, res) => {
       total,
       remise: parseMontant(body.remise ?? 0, "Remise"),
       coupon_code: normaliserCode(body.coupon_code) || null,
+      points: parsePoints(body.points),
       mode: isModeVente(body.mode_paiement) ? body.mode_paiement : null,
       // Credit sales need a due date, so that they can be followed up in "Créances"
       date_echeance: paye < total ? parseEcheance(body.date_echeance) : null,
@@ -8786,15 +8969,15 @@ init_db();
 init_admin_db();
 var CLOTURE_MODES = ["especes", "mix_by_yas", "moov_money", "virement_bancaire"];
 var HISTORIQUE_LIMIT = 60;
-var schemaReady3 = null;
+var schemaReady4 = null;
 function ensureCloturesSchema() {
-  schemaReady3 ??= createSchema3().catch((err) => {
-    schemaReady3 = null;
+  schemaReady4 ??= createSchema4().catch((err) => {
+    schemaReady4 = null;
     throw err;
   });
-  return schemaReady3;
+  return schemaReady4;
 }
-async function createSchema3() {
+async function createSchema4() {
   await financeEntrieCols();
   await db.execute(`
     CREATE TABLE IF NOT EXISTS caisse_clotures (
@@ -8905,15 +9088,15 @@ async function cloturer(data, actor, caisse = null) {
 // ../lib/caisses.ts
 init_db();
 var PAGE = 50;
-var schemaReady4 = null;
+var schemaReady5 = null;
 function ensureCaissesSchema() {
-  schemaReady4 ??= createSchema4().catch((err) => {
-    schemaReady4 = null;
+  schemaReady5 ??= createSchema5().catch((err) => {
+    schemaReady5 = null;
     throw err;
   });
-  return schemaReady4;
+  return schemaReady5;
 }
-async function createSchema4() {
+async function createSchema5() {
   await ensureCloturesSchema();
   await db.execute(`
     CREATE TABLE IF NOT EXISTS caisse_remises (
@@ -9109,6 +9292,78 @@ async function supprimerEcriture(entryId) {
   await inTransaction(async (conn) => {
     await conn.execute("UPDATE caisse_remises SET statut = 'refusee', finance_entry_id = NULL WHERE finance_entry_id = ?", [entryId]);
     await conn.execute("DELETE FROM finance_entries WHERE id = ?", [entryId]);
+  });
+}
+
+// ../lib/relances-clients.ts
+init_db();
+init_admin_db();
+var PAUSE = 30;
+var JOURS_ANNIVERSAIRE = 7;
+var schemaReady6 = null;
+function ensureRelancesSchema() {
+  schemaReady6 ??= db.execute(`
+    CREATE TABLE IF NOT EXISTS client_relances (
+      id         INT AUTO_INCREMENT PRIMARY KEY,
+      client_id  INT          NOT NULL,
+      type       ENUM('anniversaire','inactif') NOT NULL,
+      admin_nom  VARCHAR(150) NOT NULL,
+      created_at TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_cr_client (client_id, type, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `).then(() => void 0).catch((err) => {
+    schemaReady6 = null;
+    throw err;
+  });
+  return schemaReady6;
+}
+async function getRelancesClients() {
+  await ensureRelancesSchema();
+  const [achats, points] = await Promise.all([getAchats(), getSoldesPoints()]);
+  const [[clients], [faites]] = await Promise.all([
+    db.query("SELECT id, nom, telephone, anniversaire FROM boutique_clients"),
+    db.query(
+      `SELECT r.id, r.client_id, r.type, r.admin_nom, bc.nom, DATE_FORMAT(r.created_at, '%Y-%m-%d') AS date
+       FROM client_relances r JOIN boutique_clients bc ON bc.id = r.client_id
+       WHERE r.created_at >= NOW() - INTERVAL ${PAUSE} DAY ORDER BY r.id DESC`
+    )
+  ]);
+  const enPause = new Set(faites.map((r) => `${r.type}${r.client_id}`));
+  const anniversaires = [], inactifs = [];
+  for (const c of clients) {
+    if (phoneKey(c.telephone).length < 8) continue;
+    const id = Number(c.id), a = achats.get(id);
+    const client = {
+      id,
+      nom: String(c.nom),
+      telephone: String(c.telephone),
+      achats: a?.achats ?? 0,
+      total: a?.total ?? 0,
+      points: points.get(id)?.solde ?? 0,
+      dernier: a?.dernier ?? null,
+      jours: a?.jours ?? null,
+      anniversaire: c.anniversaire ?? null,
+      dans: c.anniversaire ? joursAvantAnniversaire(c.anniversaire) : null
+    };
+    if (client.dans !== null && client.dans <= JOURS_ANNIVERSAIRE && !enPause.has(`anniversaire${id}`)) anniversaires.push(client);
+    if (client.jours !== null && client.jours > JOURS_INACTIF && !enPause.has(`inactif${id}`)) inactifs.push(client);
+  }
+  return {
+    anniversaires: anniversaires.sort((a, b) => a.dans - b.dans || a.nom.localeCompare(b.nom)),
+    inactifs: inactifs.sort((a, b) => b.total - a.total),
+    faites: faites.map((r) => ({ id: Number(r.id), client_id: Number(r.client_id), nom: String(r.nom), type: r.type, date: r.date, par: String(r.admin_nom) }))
+  };
+}
+async function noterRelance(clientId2, type, admin) {
+  await ensureRelancesSchema();
+  await inTransaction(async (conn) => {
+    const [[client]] = await conn.execute("SELECT id FROM boutique_clients WHERE id = ? FOR UPDATE", [clientId2]);
+    if (!client) throw new CreanceError("Client introuvable.", 404);
+    const [[saved]] = await conn.execute(
+      `SELECT id FROM client_relances WHERE client_id = ? AND type = ? AND created_at >= NOW() - INTERVAL ${PAUSE} DAY LIMIT 1`,
+      [clientId2, type]
+    );
+    if (!saved) await conn.execute("INSERT INTO client_relances (client_id, type, admin_nom) VALUES (?, ?, ?)", [clientId2, type, admin]);
   });
 }
 
@@ -10020,6 +10275,7 @@ var categories_default = router16;
 var import_express18 = __toESM(require("express"));
 init_admin_db();
 var router17 = import_express18.default.Router();
+var validAnniversaire = (value) => value === void 0 || value === null || value === "" || typeof value === "string" && isAnniversaire(value);
 router17.get("/api/admin/boutique-clients", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -10028,17 +10284,6 @@ router17.get("/api/admin/boutique-clients", async (req, res) => {
   const offset = (page - 1) * limit;
   const search = req.query.q ?? "";
   const filtre = req.query.filtre ?? "tous";
-  const stats = req.query.stats === "1";
-  if (stats) {
-    try {
-      const data = await getBoutiqueClientsStats();
-      return res.json({ success: true, data });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes("doesn't exist")) return res.json({ success: true, data: null, _migrationNeeded: true });
-      return res.status(500).json({ error: msg });
-    }
-  }
   try {
     const [clients, total] = await Promise.all([
       listBoutiqueClients(limit, offset, search, filtre),
@@ -10068,6 +10313,7 @@ router17.post("/api/admin/boutique-clients", async (req, res) => {
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!req.body.nom?.trim()) return res.status(400).json({ error: "Nom requis." });
   if (!req.body.telephone?.trim()) return res.status(400).json({ error: "T\xE9l\xE9phone requis." });
+  if (!validAnniversaire(req.body.anniversaire)) return res.status(400).json({ error: "Date d'anniversaire invalide." });
   if (await findBoutiqueClientIdByPhone(req.body.telephone)) return res.status(400).json({ error: "Un client avec ce num\xE9ro existe d\xE9j\xE0." });
   const id = await createBoutiqueClient(req.body);
   res.json({ success: true, id });
@@ -10075,6 +10321,7 @@ router17.post("/api/admin/boutique-clients", async (req, res) => {
 router17.patch("/api/admin/boutique-clients/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+  if (!validAnniversaire(req.body.anniversaire)) return res.status(400).json({ error: "Date d'anniversaire invalide." });
   if (req.body.telephone?.trim()) {
     const client = await getBoutiqueClientById(Number(req.params.id));
     if (!client) return res.status(404).json({ error: "Client introuvable." });
@@ -11637,13 +11884,13 @@ router28.post("/api/account/logout", (_req, res) => {
   return res.json({ ok: true });
 });
 router28.get("/api/account/google", (_req, res) => {
-  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const clientId2 = process.env.GOOGLE_CLIENT_ID;
   const redirectUri = process.env.GOOGLE_REDIRECT_URI;
-  if (!clientId || !redirectUri) {
+  if (!clientId2 || !redirectUri) {
     return res.status(503).json({ error: "Google OAuth non configur\xE9." });
   }
   const params = new URLSearchParams({
-    client_id: clientId,
+    client_id: clientId2,
     redirect_uri: redirectUri,
     response_type: "code",
     scope: "openid email profile",
@@ -11658,7 +11905,7 @@ router28.get("/api/account/google/callback", async (req, res) => {
     await ensureTable2();
     const code = req.query.code;
     if (!code) return res.redirect(`${siteUrl}/?auth_error=no_code`);
-    const clientId = process.env.GOOGLE_CLIENT_ID;
+    const clientId2 = process.env.GOOGLE_CLIENT_ID;
     const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
     const redirectUri = process.env.GOOGLE_REDIRECT_URI;
     const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
@@ -11666,7 +11913,7 @@ router28.get("/api/account/google/callback", async (req, res) => {
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
         code,
-        client_id: clientId,
+        client_id: clientId2,
         client_secret: clientSecret,
         redirect_uri: redirectUri,
         grant_type: "authorization_code"
@@ -14138,9 +14385,62 @@ router40.post("/api/admin/coupons", async (req, res) => {
 });
 var coupons_default = router40;
 
-// routes/admin/social.ts
+// routes/admin/clients-suivi.ts
 var import_express42 = __toESM(require("express"));
 var router41 = import_express42.default.Router();
+function signedIn(handler) {
+  return async (req, res) => {
+    try {
+      const session = await getSession(req);
+      if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
+      await handler(req, res, session);
+    } catch (err) {
+      if (err instanceof CreanceError) return res.status(err.status).json({ error: err.message });
+      console.error("[clients-suivi]", err);
+      res.status(500).json({ error: "Erreur serveur." });
+    }
+  };
+}
+function clientId(value) {
+  const id = parseId(value);
+  if (!id) throw new CreanceError("Client invalide.");
+  return id;
+}
+router41.get("/api/admin/boutique-segmentation", signedIn(async (req, res) => {
+  const periode = req.query.periode ?? "toujours";
+  if (!PERIODES.some((p) => p.key === periode)) throw new CreanceError("P\xE9riode invalide.");
+  res.json(await getSegmentation(periode, req.query.tri === "achats" ? "achats" : "montant"));
+}));
+router41.get("/api/admin/fidelite/client", signedIn(async (req, res) => {
+  res.json({ points: await getSoldeParTelephone(String(req.query.tel ?? "")) });
+}));
+router41.get("/api/admin/fidelite/:id/historique", signedIn(async (req, res) => {
+  const id = clientId(req.params.id);
+  const [solde, mouvements] = await Promise.all([getSoldeClient(id), getHistoriquePoints(id)]);
+  res.json({ ...solde, mouvements });
+}));
+router41.post("/api/admin/fidelite/:id/ajustement", signedIn(async (req, res, session) => {
+  const points = req.body?.points;
+  if (!Number.isSafeInteger(points) || points === 0 || Math.abs(points) > 1e6) throw new CreanceError("Nombre de points invalide.");
+  const motif = parseText(req.body.motif, 255);
+  if (!motif) throw new CreanceError("Le motif est obligatoire.");
+  await ajusterPoints(clientId(req.params.id), points, motif, session.nom);
+  res.json({ ok: true });
+}));
+router41.get("/api/admin/relances-clients", signedIn(async (_req, res) => {
+  res.json(await getRelancesClients());
+}));
+router41.post("/api/admin/relances-clients", signedIn(async (req, res, session) => {
+  const type = req.body?.type;
+  if (type !== "anniversaire" && type !== "inactif") throw new CreanceError("Type de relance invalide.");
+  await noterRelance(clientId(req.body.client_id), type, session.nom);
+  res.json({ ok: true });
+}));
+var clients_suivi_default = router41;
+
+// routes/admin/social.ts
+var import_express43 = __toESM(require("express"));
+var router42 = import_express43.default.Router();
 var N8N_WEBHOOK = "https://n8n.togolese.fr/webhook/facebook-publisher";
 var AD_ACCOUNT_ID = "act_976291178146381";
 var PAGE_ID = "1110500725482756";
@@ -14211,7 +14511,7 @@ async function boostPost(postId, budgetPerDay, days) {
   }, token);
   return ad.id;
 }
-router41.post("/api/admin/social/publish", async (req, res) => {
+router42.post("/api/admin/social/publish", async (req, res) => {
   try {
     const session = await getSession(req);
     if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -14250,19 +14550,19 @@ router41.post("/api/admin/social/publish", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
   }
 });
-var social_default = router41;
+var social_default = router42;
 
 // routes/admin/whatsapp-campagne.ts
-var import_express43 = __toESM(require("express"));
+var import_express44 = __toESM(require("express"));
 init_db();
-var router42 = import_express43.default.Router();
+var router43 = import_express44.default.Router();
 function formatTgPhone(num) {
   const digits = num.replace(/[\s+\-()]/g, "");
   if (digits.startsWith("228")) return digits;
   if (digits.startsWith("0")) return `228${digits.slice(1)}`;
   return `228${digits}`;
 }
-router42.get("/api/admin/whatsapp-campagne/test-credentials", async (req, res) => {
+router43.get("/api/admin/whatsapp-campagne/test-credentials", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!isAdminRole(session)) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
@@ -14276,7 +14576,7 @@ router42.get("/api/admin/whatsapp-campagne/test-credentials", async (req, res) =
   const data = await r.json();
   res.json({ status: r.status, phoneId, data });
 });
-router42.get("/api/admin/whatsapp-campagne/preview", async (req, res) => {
+router43.get("/api/admin/whatsapp-campagne/preview", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!sessionCan(session, "boutique", "whatsapp-campagne")) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
@@ -14303,7 +14603,7 @@ router42.get("/api/admin/whatsapp-campagne/preview", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router42.post("/api/admin/whatsapp-campagne/send", async (req, res) => {
+router43.post("/api/admin/whatsapp-campagne/send", async (req, res) => {
   console.log("[campagne] POST /send received, body:", JSON.stringify(req.body).slice(0, 200));
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -14360,10 +14660,10 @@ router42.post("/api/admin/whatsapp-campagne/send", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-var whatsapp_campagne_default = router42;
+var whatsapp_campagne_default = router43;
 
 // routes/admin/livreur-inscriptions.ts
-var import_express44 = __toESM(require("express"));
+var import_express45 = __toESM(require("express"));
 var import_bcryptjs4 = __toESM(require("bcryptjs"));
 var import_cloudinary3 = require("cloudinary");
 init_admin_db();
@@ -14373,7 +14673,7 @@ import_cloudinary3.v2.config({
   api_key: process.env.CLOUDINARY_API_KEY,
   api_secret: process.env.CLOUDINARY_API_SECRET
 });
-var router43 = import_express44.default.Router();
+var router44 = import_express45.default.Router();
 async function requireAdmin(req, res) {
   const session = await getSession(req);
   if (!session) {
@@ -14398,7 +14698,7 @@ async function uploadBase64ToCloudinary(base64) {
     );
   });
 }
-router43.post("/api/livreur/inscription", async (req, res) => {
+router44.post("/api/livreur/inscription", async (req, res) => {
   try {
     await ensureLivreurInscriptionsTable();
     const { nom, telephone, numero_plaque, password, carte_identite } = req.body;
@@ -14447,7 +14747,7 @@ router43.post("/api/livreur/inscription", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
   }
 });
-router43.get("/api/admin/livreur-inscriptions", async (req, res) => {
+router44.get("/api/admin/livreur-inscriptions", async (req, res) => {
   const session = await requireAdmin(req, res);
   if (!session) return;
   try {
@@ -14458,7 +14758,7 @@ router43.get("/api/admin/livreur-inscriptions", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
   }
 });
-router43.post("/api/admin/livreur-inscriptions/:id/approve", async (req, res) => {
+router44.post("/api/admin/livreur-inscriptions/:id/approve", async (req, res) => {
   const session = await requireAdmin(req, res);
   if (!session) return;
   try {
@@ -14485,7 +14785,7 @@ router43.post("/api/admin/livreur-inscriptions/:id/approve", async (req, res) =>
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
   }
 });
-router43.post("/api/admin/livreur-inscriptions/:id/reject", async (req, res) => {
+router44.post("/api/admin/livreur-inscriptions/:id/reject", async (req, res) => {
   const session = await requireAdmin(req, res);
   if (!session) return;
   try {
@@ -14502,13 +14802,13 @@ router43.post("/api/admin/livreur-inscriptions/:id/reject", async (req, res) => 
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
   }
 });
-var livreur_inscriptions_default = router43;
+var livreur_inscriptions_default = router44;
 
 // routes/admin/entrepots.ts
-var import_express45 = __toESM(require("express"));
+var import_express46 = __toESM(require("express"));
 init_admin_db();
-var router44 = import_express45.default.Router();
-router44.get("/api/admin/entrepots", async (req, res) => {
+var router45 = import_express46.default.Router();
+router45.get("/api/admin/entrepots", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!["super_admin", "admin"].includes(session.role) && !hasPageAccess(session.role, session.permissions, "magasin", "entrepots")) {
@@ -14521,7 +14821,7 @@ router44.get("/api/admin/entrepots", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router44.post("/api/admin/entrepots", async (req, res) => {
+router45.post("/api/admin/entrepots", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!["super_admin", "admin"].includes(session.role) && !hasPageAccess(session.role, session.permissions, "magasin", "entrepots")) {
@@ -14536,7 +14836,7 @@ router44.post("/api/admin/entrepots", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-router44.delete("/api/admin/entrepots/:id", async (req, res) => {
+router45.delete("/api/admin/entrepots/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!["super_admin", "admin"].includes(session.role) && !hasPageAccess(session.role, session.permissions, "magasin", "entrepots")) {
@@ -14549,13 +14849,13 @@ router44.delete("/api/admin/entrepots/:id", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
-var entrepots_default = router44;
+var entrepots_default = router45;
 
 // routes/admin/tombola.ts
-var import_express46 = __toESM(require("express"));
+var import_express47 = __toESM(require("express"));
 init_admin_db();
-var router45 = import_express46.default.Router();
-router45.get("/api/admin/tombola", async (req, res) => {
+var router46 = import_express47.default.Router();
+router46.get("/api/admin/tombola", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non authentifi\xE9" });
   try {
@@ -14565,7 +14865,7 @@ router45.get("/api/admin/tombola", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur" });
   }
 });
-router45.post("/api/admin/tombola", async (req, res) => {
+router46.post("/api/admin/tombola", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non authentifi\xE9" });
   const { id, nom, min_montant, min_participants, prize_description, statut } = req.body;
@@ -14593,7 +14893,7 @@ router45.post("/api/admin/tombola", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur" });
   }
 });
-router45.get("/api/admin/tombola/:id/participants", async (req, res) => {
+router46.get("/api/admin/tombola/:id/participants", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non authentifi\xE9" });
   try {
@@ -14608,7 +14908,7 @@ router45.get("/api/admin/tombola/:id/participants", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur" });
   }
 });
-router45.post("/api/admin/tombola/:id/spin", async (req, res) => {
+router46.post("/api/admin/tombola/:id/spin", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non authentifi\xE9" });
   const { winner_facture_id } = req.body;
@@ -14624,7 +14924,7 @@ router45.post("/api/admin/tombola/:id/spin", async (req, res) => {
     res.status(500).json({ error: e instanceof Error ? e.message : "Erreur serveur" });
   }
 });
-router45.post("/api/admin/tombola/:id/notify", async (req, res) => {
+router46.post("/api/admin/tombola/:id/notify", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non authentifi\xE9" });
   try {
@@ -14643,7 +14943,7 @@ router45.post("/api/admin/tombola/:id/notify", async (req, res) => {
     res.status(500).json({ error: e instanceof Error ? e.message : "Erreur envoi WhatsApp" });
   }
 });
-router45.delete("/api/admin/tombola/:id", async (req, res) => {
+router46.delete("/api/admin/tombola/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non authentifi\xE9" });
   try {
@@ -14653,16 +14953,16 @@ router45.delete("/api/admin/tombola/:id", async (req, res) => {
     res.status(500).json({ error: "Erreur serveur" });
   }
 });
-var tombola_default = router45;
+var tombola_default = router46;
 
 // routes/admin/backup.ts
-var import_express47 = __toESM(require("express"));
+var import_express48 = __toESM(require("express"));
 var import_child_process = require("child_process");
 var import_zlib = require("zlib");
 var import_fs = require("fs");
 var import_path = require("path");
 var import_promise2 = __toESM(require("mysql2/promise"));
-var router46 = import_express47.default.Router();
+var router47 = import_express48.default.Router();
 var BACKUP_DIR = "/tmp/togolese-backups";
 var MAX_BACKUPS = 7;
 function ensureDir() {
@@ -14842,7 +15142,7 @@ async function runBackup() {
   const { size } = (0, import_fs.statSync)(filepath);
   return { filename, filepath, size };
 }
-router46.post("/api/admin/backup", async (req, res) => {
+router47.post("/api/admin/backup", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!["super_admin", "admin"].includes(session.role)) {
@@ -14864,7 +15164,7 @@ router46.post("/api/admin/backup", async (req, res) => {
     res.status(500).json({ error: "\xC9chec de la sauvegarde : " + err.message });
   }
 });
-router46.get("/api/admin/backups", async (req, res) => {
+router47.get("/api/admin/backups", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!["super_admin", "admin"].includes(session.role)) {
@@ -14876,7 +15176,7 @@ router46.get("/api/admin/backups", async (req, res) => {
     lastNightly: lastNightlyRun ? lastNightlyRun.toISOString() : null
   });
 });
-router46.get("/api/admin/backups/:filename", async (req, res) => {
+router47.get("/api/admin/backups/:filename", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!["super_admin", "admin"].includes(session.role)) {
@@ -14917,7 +15217,7 @@ function startNightlyScheduler() {
   }, 60 * 60 * 1e3);
 }
 startNightlyScheduler();
-var backup_default = router46;
+var backup_default = router47;
 
 // lib/review-notifier.ts
 init_db();
@@ -15073,10 +15373,10 @@ async function getAnomalies() {
       [PERIOD_DAYS]
     ),
     db.query(
-      // A coupon is decided by the shop, not by the seller
-      `SELECT id, reference, (remise - COALESCE(coupon_montant, 0)) AS remise, ROUND((remise - COALESCE(coupon_montant, 0)) / sous_total * 100) AS pourcent
+      // A coupon or loyalty points are decided by the shop, not by the seller
+      `SELECT id, reference, (remise - COALESCE(coupon_montant, 0) - COALESCE(points_montant, 0)) AS remise, ROUND((remise - COALESCE(coupon_montant, 0) - COALESCE(points_montant, 0)) / sous_total * 100) AS pourcent
        FROM factures
-       WHERE created_at >= NOW() - INTERVAL ? DAY AND statut <> 'annule' AND sous_total > 0 AND (remise - COALESCE(coupon_montant, 0)) > sous_total * 0.2
+       WHERE created_at >= NOW() - INTERVAL ? DAY AND statut <> 'annule' AND sous_total > 0 AND (remise - COALESCE(coupon_montant, 0) - COALESCE(points_montant, 0)) > sous_total * 0.2
        ORDER BY id DESC`,
       [PERIOD_DAYS]
     ),
@@ -15296,7 +15596,7 @@ async function startDailySummary() {
 (0, import_dotenv.config)({ path: (0, import_path2.resolve)(__dirname, "../.env") });
 logUnhandledRejections();
 forwardAsyncErrors();
-var app = (0, import_express48.default)();
+var app = (0, import_express49.default)();
 var PORT = Number(process.env.PORT) || 4e3;
 function splitEnvList(value) {
   return value?.split(",").map((v) => v.trim()).filter(Boolean) ?? [];
@@ -15377,8 +15677,8 @@ var reviewsLimiter = (0, import_express_rate_limit.rateLimit)({
   message: { error: "Trop d'avis soumis. R\xE9essayez dans 10 minutes." }
 });
 app.use("/api/reviews", reviewsLimiter);
-app.use(import_express48.default.json({ limit: "15mb" }));
-app.use(import_express48.default.urlencoded({ extended: true, limit: "15mb" }));
+app.use(import_express49.default.json({ limit: "15mb" }));
+app.use(import_express49.default.urlencoded({ extended: true, limit: "15mb" }));
 app.use((0, import_cookie_parser.default)());
 app.use(admin_policy_default);
 app.use(auth_default);
@@ -15421,6 +15721,7 @@ app.use(analytics_default);
 app.use(referrals_default);
 app.use(delivery_zones_default);
 app.use(coupons_default);
+app.use(clients_suivi_default);
 app.use(social_default);
 app.use(whatsapp_campagne_default);
 app.use(livreur_inscriptions_default);
@@ -15516,6 +15817,12 @@ app.listen(PORT, async () => {
     console.log("[backend] caisses schema OK");
   } catch (e) {
     console.error("[backend] ensureCaissesSchema failed:", e);
+  }
+  try {
+    await Promise.all([ensureFideliteSchema(), ensureRelancesSchema()]);
+    console.log("[backend] clients schema OK");
+  } catch (e) {
+    console.error("[backend] clients schema failed:", e);
   }
   startReviewNotifier();
   startDailySummary().catch((e) => console.error("[daily-summary] startup error:", e));

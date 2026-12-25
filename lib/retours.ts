@@ -34,7 +34,7 @@ function check(vente: mysql.RowDataPacket): void {
 
 /** What can still come back, worth what the client really paid: the discount is shared out. */
 async function readRetournable(conn: mysql.PoolConnection, vente: mysql.RowDataPacket) {
-  const [retours] = await conn.execute<mysql.RowDataPacket[]>("SELECT id, items FROM factures WHERE retour_de = ?", [vente.id]);
+  const [retours] = await conn.execute<mysql.RowDataPacket[]>("SELECT id, items, points_utilises FROM factures WHERE retour_de = ?", [vente.id]);
   const dejaRendu = new Map<number, number>();
   for (const r of retours) {
     for (const i of parse<{ ligne: number; qty: number }>(r.items)) dejaRendu.set(i.ligne, (dejaRendu.get(i.ligne) ?? 0) - i.qty);
@@ -54,7 +54,14 @@ async function readRetournable(conn: mysql.PoolConnection, vente: mysql.RowDataP
     const upTo  = (n: number) => (vendu > 0 ? Math.round((net * n) / vendu) : 0);
     return { ligne, item, vendu, restant: Math.max(0, vendu - rendu), valeur: (n: number) => upTo(rendu + n) - upTo(rendu) };
   });
-  return { lignes, retourIds: retours.map(r => Number(r.id)), reste: Math.max(0, total - Number(vente.paye)) };
+
+  // Points used on the sale go back in proportion of the articles given back
+  const pointsDejaRendus = -retours.reduce((s, r) => s + Number(r.points_utilises ?? 0), 0);
+  const pointsARendre = (rendus: Map<number, number>) => {
+    const valeur = lignes.reduce((s, l) => s + (l.vendu > 0 ? (bruts[l.ligne] * (l.vendu - l.restant + (rendus.get(l.ligne) ?? 0))) / l.vendu : 0), 0);
+    return brut > 0 ? Math.round((Number(vente.points_utilises ?? 0) * valeur) / brut) - pointsDejaRendus : 0;
+  };
+  return { lignes, retourIds: retours.map(r => Number(r.id)), reste: Math.max(0, total - Number(vente.paye)), pointsARendre };
 }
 
 export async function previewRetour(id: number): Promise<RetourPreview> {
@@ -127,7 +134,7 @@ async function insertRetour(conn: mysql.PoolConnection, venteId: number, data: R
     if (enCours.length > 0) throw new CreanceError("Cette vente n'est pas encore livrée : annulez-la ou confirmez la livraison.", 409);
   }
 
-  const { lignes, retourIds, reste } = await readRetournable(conn, vente);
+  const { lignes, retourIds, reste, pointsARendre } = await readRetournable(conn, vente);
   // The same article may come back partly damaged: units are counted together
   const compteur = new Map<number, number>();
   const rendues  = data.lignes.map(({ ligne, qty, etat }) => {
@@ -153,6 +160,7 @@ async function insertRetour(conn: mysql.PoolConnection, venteId: number, data: R
     }))),
     sous_total:      -valeur,
     remise:          0,
+    points_utilises: -pointsARendre(compteur) || null,
     total:           -valeur,
     mode_paiement:   rembourse > 0 ? data.mode : null,
     statut_paiement: "paye_total",
@@ -211,7 +219,7 @@ async function insertRetour(conn: mysql.PoolConnection, venteId: number, data: R
   let echangeId: number | null = null;
   if (data.echange) {
     const vendu = await insertVente(conn, {
-      ...data.echange,
+      ...data.echange, points: 0,
       cle: null, client_nom: vente.client_nom, client_tel: vente.client_tel, livraison: null,
       paiements: data.echange.total > 0 ? [{ mode: data.mode, montant: data.echange.total }] : [],
       mode: data.mode, date_echeance: null, note: `Échange, retour ${reference}`, devis_id: null, attente_id: null,

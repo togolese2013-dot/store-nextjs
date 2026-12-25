@@ -1,4 +1,5 @@
 import type { BoutiqueStockItem } from "./admin-db";
+import { refusPoints, valeurPoints } from "./clients-regles";
 import { montantCoupon, prixVente, refusCoupon, type CouponRegle, type ModeVente } from "./ventes-regles";
 
 // State of the sale page. Also what is kept for a held sale or a sale made offline, so that
@@ -32,6 +33,7 @@ export interface VenteForm {
   dateEcheance:     string;
   remise:           string;
   coupon:           CouponRegle | null;
+  points:           string; // loyalty points used
   motifRemise:      string;
   note:             string;
 }
@@ -42,7 +44,7 @@ export const FORM_VIDE: VenteForm = {
   clientNom: "", clientTel: "", nouveauClient: false,
   avecLivraison: false, adresseLivraison: "", contactLivraison: "", lienLocalisation: "",
   statutPaiement: "paye_total", paiements: [{ mode: "especes", montant: "" }], dateEcheance: "",
-  remise: "", coupon: null, motifRemise: "", note: "",
+  remise: "", coupon: null, points: "", motifRemise: "", note: "",
 };
 
 export const articleKey = (p: { produit_id: number; variant_id?: number }) => `${p.produit_id}_${p.variant_id ?? 0}`;
@@ -87,7 +89,8 @@ export function actualiser(brouillon: Brouillon, stock: BoutiqueStockItem[]): { 
   return { items, avis };
 }
 
-export function calculer({ form, items }: Pick<Brouillon, "form" | "items">) {
+/** `soldePoints`: points of the client, null while unknown. */
+export function calculer({ form, items }: Pick<Brouillon, "form" | "items">, soldePoints: number | null = null) {
   const sousTotal = items.reduce((s, i) => s + i.prix * i.qty, 0);
   const catalogue = items.reduce((s, i) => s + i.catalogue * i.qty, 0);
   const remise    = Math.max(0, Number(form.remise) || 0);
@@ -95,19 +98,23 @@ export function calculer({ form, items }: Pick<Brouillon, "form" | "items">) {
   // Same rules as the server (utiliserCoupon)
   const refus     = form.coupon ? refusCoupon(form.coupon, sousTotal, items.some(i => i.prix < i.normal)) : "";
   const coupon    = form.coupon && !refus ? Math.min(net, montantCoupon(form.coupon, sousTotal)) : 0;
-  const total     = net - coupon;
+  const points    = Math.max(0, Math.floor(Number(form.points) || 0));
+  const avantPoints   = net - coupon;
+  const refusDesPoints = refusPoints(points, soldePoints ?? 0, avantPoints);
+  const pointsMontant = refusDesPoints ? 0 : valeurPoints(points);
+  const total     = avantPoints - pointsMontant;
   // A single payment of a paid sale is the total: nothing to type
   const paiements = form.statutPaiement === "non_paye" ? []
     : form.statutPaiement === "paye_total" && form.paiements.length === 1 ? [{ mode: form.paiements[0].mode, montant: total }]
     : form.paiements.map(p => ({ mode: p.mode, montant: Number(p.montant) || 0 }));
   const paye = paiements.reduce((s, p) => s + p.montant, 0);
   return {
-    sousTotal, catalogue, remise, coupon, refusCoupon: refus, total, paye,
-    economie:  items.reduce((s, i) => s + Math.max(0, i.normal - i.prix) * i.qty, 0) + remise + coupon,
+    sousTotal, catalogue, remise, coupon, refusCoupon: refus, points, avantPoints, pointsMontant, refusPoints: refusDesPoints, total, paye,
+    economie:  items.reduce((s, i) => s + Math.max(0, i.normal - i.prix) * i.qty, 0) + remise + coupon + pointsMontant,
     paiements: paiements.filter(p => p.montant > 0),
     articles:  items.reduce((s, i) => s + i.qty, 0),
     reste:     total - paye,
     credit:    form.statutPaiement !== "paye_total",
-    reduction: Math.max(remise, catalogue - net), // what the discount limit applies to: neither promotions nor coupons
+    reduction: Math.max(remise, catalogue - net), // what the discount limit applies to: neither promotions, coupons nor points
   };
 }

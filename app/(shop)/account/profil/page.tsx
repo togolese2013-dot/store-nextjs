@@ -12,7 +12,6 @@ interface Profil {
 export default function ProfilPage() {
   const [profil, setProfil]   = useState<Profil>({ nom: "", telephone: "" });
   const [saved, setSaved]     = useState(false);
-  const [points, setPoints]   = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -21,19 +20,6 @@ export default function ProfilPage() {
       if (raw) setProfil(JSON.parse(raw));
     } catch { /* ignore */ }
   }, []);
-
-  useEffect(() => {
-    const tel = profil.telephone.trim();
-    if (!tel) return;
-    const t = setTimeout(async () => {
-      try {
-        const res  = await fetch(`/api/fidelite?telephone=${encodeURIComponent(tel)}`);
-        const json = await res.json();
-        if (json.balance !== undefined) setPoints(json.balance);
-      } catch { /* ignore */ }
-    }, 600);
-    return () => clearTimeout(t);
-  }, [profil.telephone]);
 
   function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -63,7 +49,7 @@ export default function ProfilPage() {
 
       <div className="max-w-2xl mx-auto px-4 sm:px-6 py-5 space-y-4">
 
-        {/* Avatar + points */}
+        {/* Avatar */}
         <div className="bg-white rounded-2xl border border-slate-100 p-5 flex items-center gap-4">
           <div className="w-14 h-14 rounded-full bg-brand-900 flex items-center justify-center text-white text-xl font-bold shrink-0">
             {profil.nom ? profil.nom.charAt(0).toUpperCase() : <User className="w-6 h-6" />}
@@ -72,15 +58,6 @@ export default function ProfilPage() {
             <p className="font-bold text-slate-900 text-base truncate">{profil.nom || "—"}</p>
             <p className="text-sm text-slate-400 truncate">{profil.telephone || "Numéro non renseigné"}</p>
           </div>
-          {points !== null && (
-            <div className="text-right shrink-0">
-              <p className="font-bold text-xl text-amber-500">{points}</p>
-              <div className="flex items-center gap-1 text-xs text-slate-400 justify-end">
-                <Star className="w-3 h-3 text-amber-400" />
-                pts
-              </div>
-            </div>
-          )}
         </div>
 
         {/* Form */}
@@ -127,21 +104,15 @@ export default function ProfilPage() {
           </form>
         </div>
 
-        {points !== null && (
-          <Link href="/fidelite"
-            className="block bg-amber-50 border border-amber-200 rounded-2xl p-4 hover:bg-amber-100 transition-colors"
-          >
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="font-bold text-amber-800 text-sm">Programme Fidélité</p>
-                <p className="text-xs text-amber-600 mt-0.5">
-                  Vous avez <strong>{points} points</strong> — consultez vos avantages
-                </p>
-              </div>
-              <Star className="w-7 h-7 text-amber-400 shrink-0" />
+        <Link href="/fidelite" className="block bg-amber-50 border border-amber-200 rounded-2xl p-4 hover:bg-amber-100 transition-colors">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="font-bold text-amber-800 text-sm">Programme Fidélité</p>
+              <p className="text-xs text-amber-800 mt-0.5">Vos achats vous font gagner des réductions</p>
             </div>
-          </Link>
-        )}
+            <Star className="w-7 h-7 text-amber-400 shrink-0" />
+          </div>
+        </Link>
       </div>
     </div>
   );
