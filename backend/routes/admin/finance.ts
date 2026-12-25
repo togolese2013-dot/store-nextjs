@@ -8,7 +8,7 @@ import {
 } from "@/lib/admin-db";
 import { hasCaisse } from "@/lib/caisse-acces";
 import {
-  isRemiseEntry, listCaisses, listRemises, listRemisesEnAttente, listVentesCaisse, PAGE, remettre, repondreRemise, supprimerEcriture,
+  isRemiseEntry, isVenteEntry, listCaisses, listRemises, listRemisesEnAttente, listVentesCaisse, PAGE, remettre, repondreRemise, supprimerEcriture,
 } from "@/lib/caisses";
 import type { CaisseId } from "@/lib/caisses";
 import { CLOTURE_MODES, cloturer, emptyMontants, getClotures } from "@/lib/clotures";
@@ -88,7 +88,7 @@ router.get("/api/admin/finance", guarded(isAdmin, async (req, res) => {
 
 // ── One till: figures and one of its lists ────────────────────────────────
 
-const ONGLETS = ["ventes", "depenses", "remises", "clotures"] as const;
+const ONGLETS = ["ventes", "rentrees", "depenses", "remises", "clotures"] as const;
 
 function parseCaisse(session: AdminPayload, value: unknown): CaisseId {
   if (!isAdmin(session)) return session.id;
@@ -104,6 +104,7 @@ router.get("/api/admin/finance/caisse", guarded(canUseCaisse, async (req, res, s
   const offset = Math.max(0, Math.trunc(Number(req.query.offset)) || 0);
   const list = async (): Promise<{ items: unknown[]; total: number }> => {
     if (onglet === "ventes")   return listVentesCaisse(id, offset);
+    if (onglet === "rentrees") return listFinance({ type: "rentree", caisse: id, limit: PAGE, offset });
     if (onglet === "depenses") return listFinance({ type: "depense", caisse: id, limit: PAGE, offset });
     if (onglet === "remises")  return listRemises(id, offset);
     const { clotures } = await getClotures(id);
@@ -213,8 +214,14 @@ router.post("/api/admin/finance/clotures", guarded(canUseCaisse, async (req, res
 
 // ── Corrections: admins only ──────────────────────────────────────────────
 
+/** Without this, a sale could stay paid while its money has left the till. */
+async function refuseVente(id: number): Promise<void> {
+  if (await isVenteEntry(id)) throw new CreanceError("Ce paiement appartient à une vente. Corrigez-le depuis la vente.", 409);
+}
+
 router.patch("/api/admin/finance/:id", guarded(isAdmin, async (req, res) => {
   const body = req.body ?? {};
+  await refuseVente(Number(req.params.id));
   if (await isRemiseEntry(Number(req.params.id))) throw new CreanceError("Une remise reçue ne se modifie pas. Supprimez-la pour l'annuler.", 409);
   await updateFinanceEntry(Number(req.params.id), {
     ...(body.mode_paiement !== undefined && { mode_paiement: parseMode(body.mode_paiement) }),
@@ -227,6 +234,7 @@ router.patch("/api/admin/finance/:id", guarded(isAdmin, async (req, res) => {
 }));
 
 router.delete("/api/admin/finance/:id", guarded(isAdmin, async (req, res) => {
+  await refuseVente(Number(req.params.id));
   await supprimerEcriture(Number(req.params.id));
   emitAdminEvent("finance");
   res.json({ ok: true });

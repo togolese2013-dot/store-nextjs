@@ -2812,6 +2812,9 @@ export interface FinanceEntry {
   admin_nom:           string | null;
   created_at:          string;
   updated_at:          string;
+  facture_id?:         number | null;
+  /** Payment of an older sale, listed with the income */
+  encaissement?:       boolean;
 }
 
 export interface FinanceStats {

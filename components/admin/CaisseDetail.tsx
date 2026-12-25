@@ -20,6 +20,7 @@ import { AMBER, GREEN, RED, Tag } from "@/components/admin/VentesTable";
 
 type Page =
   | { onglet: "ventes";   items: VenteCaisse[] }
+  | { onglet: "rentrees"; items: FinanceEntry[] }
   | { onglet: "depenses"; items: FinanceEntry[] }
   | { onglet: "remises";  items: Remise[] }
   | { onglet: "clotures"; items: Cloture[] };
@@ -27,6 +28,7 @@ type Onglet = Page["onglet"];
 
 const ONGLETS: { key: Onglet; label: string; vide: string }[] = [
   { key: "ventes",   label: "Ventes",   vide: "Aucune vente encaissée ici" },
+  { key: "rentrees", label: "Rentrées", vide: "Aucune rentrée" },
   { key: "depenses", label: "Dépenses", vide: "Aucune dépense" },
   { key: "remises",  label: "Remises",  vide: "Aucune remise d'argent" },
   { key: "clotures", label: "Clôtures", vide: "Aucune clôture" },
@@ -161,6 +163,7 @@ function Clotures({ items }: { items: Cloture[] }) {
 function Liste({ page, avecNom }: { page: Page; avecNom: boolean }) {
   switch (page.onglet) {
     case "ventes":   return <Ventes items={page.items} />;
+    case "rentrees":
     case "depenses": return <FinanceTable items={page.items} canCorrect={false} onEdit={() => {}} onDelete={() => {}} />;
     case "remises":  return <Remises items={page.items} avecNom={avecNom} />;
     case "clotures": return <Clotures items={page.items} />;
@@ -272,7 +275,7 @@ export default function CaisseDetail({ cible, canDepenser = false, onBack }: Pro
         </div>
       </div>
 
-      <div role="group" aria-label="Affichage" className="grid grid-cols-4 gap-1.5 sm:flex sm:gap-2">
+      <div role="group" aria-label="Affichage" className="grid grid-cols-3 gap-1.5 sm:flex sm:gap-2">
         {ONGLETS.map(o => (
           <button key={o.key} type="button" aria-pressed={onglet === o.key} onClick={() => setOnglet(o.key)}
             className={`${CONTROL} max-sm:px-0 max-sm:text-xs font-semibold whitespace-nowrap ${onglet === o.key ? "bg-emerald-800 text-white" : "bg-slate-200/70 text-slate-700 hover:bg-slate-200"}`}>

@@ -1,6 +1,6 @@
 import type mysql from "mysql2/promise";
 import { db } from "./db";
-import { financeEntrieCols } from "./admin-db";
+import { ENCAISSEMENT_SQL, financeEntrieCols } from "./admin-db";
 import type { FinanceEntry } from "./admin-db";
 import { ensureCloturesSchema } from "./clotures";
 import { SANS_CATEGORIE } from "./finance-categories";
@@ -34,43 +34,49 @@ export interface FinanceMois {
 }
 
 // tmoney is the former name of Mix by Yas
-const COMPTE_SQL = "IF(f.mode_paiement = 'tmoney', 'mix_by_yas', COALESCE(f.mode_paiement, 'especes'))";
-const DEST_SQL   = "IF(f.compte_destination = 'tmoney', 'mix_by_yas', f.compte_destination)";
-const NOM_SQL    = "COALESCE(f.admin_nom, au.nom, u.nom)";
-const FROM_SQL   = `FROM finance_entries f
-  LEFT JOIN admin_users au ON au.id = f.admin_id
-  LEFT JOIN utilisateurs u ON u.id = f.admin_id`;
+const COMPTE_SQL = "IF(e.mode_paiement = 'tmoney', 'mix_by_yas', COALESCE(e.mode_paiement, 'especes'))";
+const DEST_SQL   = "IF(e.compte_destination = 'tmoney', 'mix_by_yas', e.compte_destination)";
+const NOM_SQL    = "COALESCE(e.admin_nom, au.nom, u.nom)";
+const FROM_SQL   = `FROM finance_entries e
+  LEFT JOIN admin_users au ON au.id = e.admin_id
+  LEFT JOIN utilisateurs u ON u.id = e.admin_id
+  LEFT JOIN factures f ON f.id = e.facture_id`;
 
-/** Sales feed the register themselves: they are never listed here. */
+/**
+ * Sales feed the register themselves: they are not listed here, except the payments
+ * of older sales, which are part of the income (read only, `encaissement` is set).
+ */
 export async function listFinance(query: FinanceQuery): Promise<{ items: FinanceEntry[]; total: number; montant: number }> {
   await financeEntrieCols(); // ensure columns exist
-  const conditions = [query.type ? "f.type = ?" : "f.type != 'vente'"];
+  const conditions = [
+    query.type === "rentree" ? `(e.type = ? OR ${ENCAISSEMENT_SQL})` : query.type ? "e.type = ?" : "e.type != 'vente'",
+  ];
   const params: (string | number)[] = query.type ? [query.type] : [];
   const add = (sql: string, ...values: string[]) => { conditions.push(sql); params.push(...values); };
 
-  if (query.du)          add("f.date_entree >= ?", query.du);
-  if (query.au)          add("f.date_entree <= ?", query.au);
-  if (query.compte)      add(`(${COMPTE_SQL} = ? OR (f.type = 'transfert' AND ${DEST_SQL} = ?))`, query.compte, query.compte);
+  if (query.du)          add("e.date_entree >= ?", query.du);
+  if (query.au)          add("e.date_entree <= ?", query.au);
+  if (query.compte)      add(`(${COMPTE_SQL} = ? OR (e.type = 'transfert' AND ${DEST_SQL} = ?))`, query.compte, query.compte);
   if (query.utilisateur) add(`${NOM_SQL} = ?`, query.utilisateur);
-  if (query.categorie === SANS_CATEGORIE) add("COALESCE(f.categorie, '') = ''");
-  else if (query.categorie)               add("f.categorie = ?", query.categorie);
-  if (query.caisse === null) add("f.caisse_id IS NULL");
-  else if (query.caisse)     { conditions.push("f.caisse_id = ?"); params.push(query.caisse); }
+  if (query.categorie === SANS_CATEGORIE) add("COALESCE(e.categorie, '') = ''");
+  else if (query.categorie)               add("e.categorie = ?", query.categorie);
+  if (query.caisse === null) add("e.caisse_id IS NULL");
+  else if (query.caisse)     { conditions.push("e.caisse_id = ?"); params.push(query.caisse); }
   if (query.search) {
     const like = `%${query.search.replace(/[\\%_]/g, "\\$&")}%`;
-    add("(f.description LIKE ? OR f.categorie LIKE ? OR f.reference LIKE ?)", like, like, like);
+    add("(e.description LIKE ? OR e.categorie LIKE ? OR e.reference LIKE ?)", like, like, like);
   }
 
   const where = `WHERE ${conditions.join(" AND ")}`;
   const [[rows], [[sums]]] = await Promise.all([
     db.query<mysql.RowDataPacket[]>(
-      `SELECT f.*, ${NOM_SQL} AS admin_nom ${FROM_SQL} ${where}
-       ORDER BY f.date_entree DESC, f.id DESC LIMIT ${Number(query.limit)} OFFSET ${Number(query.offset)}`, params
+      `SELECT e.*, ${NOM_SQL} AS admin_nom, ${ENCAISSEMENT_SQL} AS encaissement ${FROM_SQL} ${where}
+       ORDER BY e.date_entree DESC, e.id DESC LIMIT ${Number(query.limit)} OFFSET ${Number(query.offset)}`, params
     ),
-    db.query<mysql.RowDataPacket[]>(`SELECT COUNT(*) AS total, COALESCE(SUM(f.montant), 0) AS montant ${FROM_SQL} ${where}`, params),
+    db.query<mysql.RowDataPacket[]>(`SELECT COUNT(*) AS total, COALESCE(SUM(e.montant), 0) AS montant ${FROM_SQL} ${where}`, params),
   ]);
   return {
-    items:   rows.map(r => ({ ...r, montant: Number(r.montant) })) as unknown as FinanceEntry[],
+    items:   rows.map(r => ({ ...r, montant: Number(r.montant), encaissement: !!r.encaissement })) as unknown as FinanceEntry[],
     total:   Number(sums.total),
     montant: Number(sums.montant),
   };
@@ -80,7 +86,7 @@ export async function listFinance(query: FinanceQuery): Promise<{ items: Finance
 export async function getFinanceUtilisateurs(): Promise<string[]> {
   await financeEntrieCols();
   const [rows] = await db.query<mysql.RowDataPacket[]>(
-    `SELECT DISTINCT ${NOM_SQL} AS nom ${FROM_SQL} WHERE f.type != 'vente' AND ${NOM_SQL} IS NOT NULL ORDER BY nom`
+    `SELECT DISTINCT ${NOM_SQL} AS nom ${FROM_SQL} WHERE (e.type != 'vente' OR ${ENCAISSEMENT_SQL}) AND ${NOM_SQL} IS NOT NULL ORDER BY nom`
   );
   return rows.map(r => String(r.nom));
 }

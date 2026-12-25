@@ -1,10 +1,11 @@
 "use client";
 
-import { Pencil, Trash2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Eye, Pencil, Trash2 } from "lucide-react";
 import type { FinanceEntry } from "@/lib/admin-db";
 import { formatPrice } from "@/lib/utils";
 import RowMenu from "@/components/admin/RowMenu";
-import { AMBER, GREY, Tag } from "@/components/admin/VentesTable";
+import { AMBER, GREEN, GREY, Tag } from "@/components/admin/VentesTable";
 
 export const COMPTES: Record<string, string> = {
   especes: "Espèces", mix_by_yas: "Mix by Yas", moov_money: "Moov Money", virement_bancaire: "Virement bancaire",
@@ -28,6 +29,7 @@ interface Props {
 }
 
 export default function FinanceTable({ items, canCorrect, onEdit, onDelete }: Props) {
+  const router  = useRouter();
   const type    = items[0]?.type;
   const headers = ["Date", "Description", ...(type === "depense" ? ["Catégorie"] : []), type === "transfert" ? "De → vers" : "Compte", "Montant", ...(canCorrect ? ["Actions"] : [])];
 
@@ -43,9 +45,11 @@ export default function FinanceTable({ items, canCorrect, onEdit, onDelete }: Pr
     color:   e.type === "depense" ? "text-red-700" : e.type === "transfert" ? "text-slate-900" : "text-emerald-700",
   });
   const categorie = (e: FinanceEntry) => <Tag label={e.categorie || "À classer"} color={e.categorie ? GREY : AMBER} />;
+  const encaissement = <Tag label="Encaissement" color={GREEN} />;
   const menu = (e: FinanceEntry) => (
     <RowMenu name={e.reference} overline={e.reference} title={describe(e).texte} amount={formatPrice(e.montant)}
-      actions={[
+      // The payment belongs to its sale: changing it here would leave the sale paid without the money
+      actions={e.encaissement ? [{ label: "Voir la vente", icon: Eye, run: () => router.push(`/admin/ventes/${e.facture_id}`) }] : [
         ...(e.type === "transfert" ? [] : [{ label: "Modifier", icon: Pencil, run: () => onEdit(e) }]),
         { label: "Supprimer", icon: Trash2, run: () => onDelete(e), danger: true },
       ]} />
@@ -62,7 +66,7 @@ export default function FinanceTable({ items, canCorrect, onEdit, onDelete }: Pr
             <div key={e.id} className="min-w-0 bg-white rounded-[12px] shadow-sm p-3.5">
               <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
                 <span className="min-w-0">{v.jour} {v.heure} · {v.compte}</span>
-                {e.type === "depense" && categorie(e)}
+                {e.type === "depense" && categorie(e)}{e.encaissement && encaissement}
               </div>
               <div className="mt-2 flex items-baseline justify-between gap-3">
                 <span className="min-w-0 break-words leading-snug font-semibold text-slate-900">{v.texte}</span>
@@ -95,7 +99,7 @@ export default function FinanceTable({ items, canCorrect, onEdit, onDelete }: Pr
                   <td className={`${cell} whitespace-nowrap`}><p className="font-medium text-slate-900">{v.jour}</p><p className={second}>{v.heure}</p></td>
                   <td className={cell}>
                     <p title={e.reference} className="max-w-xl font-semibold text-slate-900 break-words leading-snug">{v.texte}</p>
-                    <p className={second}>{e.admin_nom}</p>
+                    <p className={`${second} flex flex-wrap items-center gap-2`}>{e.admin_nom}{e.encaissement && encaissement}</p>
                   </td>
                   {type === "depense" && <td className={cell}>{categorie(e)}</td>}
                   <td className={`${cell} text-slate-700 whitespace-nowrap`}>{v.compte}</td>

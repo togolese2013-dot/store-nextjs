@@ -113,7 +113,7 @@ export async function listCaisses(): Promise<CaisseResume[]> {
               SUM(IF(${ENCAISSEMENT_SQL} AND NOT (${cash}), e.montant, 0)) AS encaissements_autres,
               SUM(IF(e.type = 'vente' AND NOT (${cash}), e.montant, 0)) AS autres_modes,
               SUM(IF(e.type = 'vente' AND e.mode_paiement = 'virement_bancaire', e.montant, 0)) AS virement,
-              SUM(e.type = 'vente' AND e.montant > 0) AS paiements,
+              SUM(e.type = 'vente' AND e.montant > 0 AND NOT ${ENCAISSEMENT_SQL}) AS paiements,
               SUM(IF(e.type = 'depense' AND ${cash}, e.montant, 0)) AS depenses,
               SUM(e.type = 'depense' AND ${cash}) AS nb_depenses
        FROM finance_entries e LEFT JOIN factures f ON f.id = e.facture_id WHERE e.date_entree = ? GROUP BY e.caisse_id`, [jour]
@@ -163,18 +163,19 @@ export async function listCaisses(): Promise<CaisseResume[]> {
   ];
 }
 
+/** Payments of older sales are left out: they are in the list of income. */
 export async function listVentesCaisse(caisse: CaisseId, offset: number): Promise<{ items: VenteCaisse[]; total: number }> {
   await ensureCaissesSchema();
-  const where = "WHERE f.type = 'vente' AND f.caisse_id <=> ?";
+  const from = `FROM finance_entries e LEFT JOIN factures f ON f.id = e.facture_id
+    WHERE e.type = 'vente' AND e.caisse_id <=> ? AND NOT ${ENCAISSEMENT_SQL}`;
   const [[rows], [[count]]] = await Promise.all([
     db.query<mysql.RowDataPacket[]>(
-      `SELECT f.id, f.date_entree, f.created_at, f.description, f.montant,
-              IF(f.mode_paiement = 'tmoney', 'mix_by_yas', COALESCE(f.mode_paiement, 'especes')) AS mode,
-              v.reference, v.client_nom
-       FROM finance_entries f LEFT JOIN factures v ON v.id = f.facture_id
-       ${where} ORDER BY f.date_entree DESC, f.id DESC LIMIT ${PAGE} OFFSET ${Number(offset)}`, [caisse]
+      `SELECT e.id, e.date_entree, e.created_at, e.description, e.montant,
+              IF(e.mode_paiement = 'tmoney', 'mix_by_yas', COALESCE(e.mode_paiement, 'especes')) AS mode,
+              f.reference, f.client_nom
+       ${from} ORDER BY e.date_entree DESC, e.id DESC LIMIT ${PAGE} OFFSET ${Number(offset)}`, [caisse]
     ),
-    db.query<mysql.RowDataPacket[]>(`SELECT COUNT(*) AS total FROM finance_entries f ${where}`, [caisse]),
+    db.query<mysql.RowDataPacket[]>(`SELECT COUNT(*) AS total ${from}`, [caisse]),
   ]);
   return {
     total: Number(count.total),
@@ -261,6 +262,12 @@ export async function repondreRemise(id: number, recu: boolean, actor: { id: num
 export async function isRemiseEntry(entryId: number): Promise<boolean> {
   await ensureCaissesSchema();
   const [rows] = await db.query<mysql.RowDataPacket[]>("SELECT id FROM caisse_remises WHERE finance_entry_id = ?", [entryId]);
+  return rows.length > 0;
+}
+
+/** Money of a sale: only the sale itself may change it. */
+export async function isVenteEntry(entryId: number): Promise<boolean> {
+  const [rows] = await db.query<mysql.RowDataPacket[]>("SELECT id FROM finance_entries WHERE id = ? AND type = 'vente'", [entryId]);
   return rows.length > 0;
 }
 

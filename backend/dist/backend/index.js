@@ -10797,7 +10797,7 @@ async function listCaisses() {
               SUM(IF(${ENCAISSEMENT_SQL} AND NOT (${cash}), e.montant, 0)) AS encaissements_autres,
               SUM(IF(e.type = 'vente' AND NOT (${cash}), e.montant, 0)) AS autres_modes,
               SUM(IF(e.type = 'vente' AND e.mode_paiement = 'virement_bancaire', e.montant, 0)) AS virement,
-              SUM(e.type = 'vente' AND e.montant > 0) AS paiements,
+              SUM(e.type = 'vente' AND e.montant > 0 AND NOT ${ENCAISSEMENT_SQL}) AS paiements,
               SUM(IF(e.type = 'depense' AND ${cash}, e.montant, 0)) AS depenses,
               SUM(e.type = 'depense' AND ${cash}) AS nb_depenses
        FROM finance_entries e LEFT JOIN factures f ON f.id = e.facture_id WHERE e.date_entree = ? GROUP BY e.caisse_id`,
@@ -10848,17 +10848,17 @@ async function listCaisses() {
 }
 async function listVentesCaisse(caisse, offset) {
   await ensureCaissesSchema();
-  const where = "WHERE f.type = 'vente' AND f.caisse_id <=> ?";
+  const from = `FROM finance_entries e LEFT JOIN factures f ON f.id = e.facture_id
+    WHERE e.type = 'vente' AND e.caisse_id <=> ? AND NOT ${ENCAISSEMENT_SQL}`;
   const [[rows], [[count]]] = await Promise.all([
     db.query(
-      `SELECT f.id, f.date_entree, f.created_at, f.description, f.montant,
-              IF(f.mode_paiement = 'tmoney', 'mix_by_yas', COALESCE(f.mode_paiement, 'especes')) AS mode,
-              v.reference, v.client_nom
-       FROM finance_entries f LEFT JOIN factures v ON v.id = f.facture_id
-       ${where} ORDER BY f.date_entree DESC, f.id DESC LIMIT ${PAGE} OFFSET ${Number(offset)}`,
+      `SELECT e.id, e.date_entree, e.created_at, e.description, e.montant,
+              IF(e.mode_paiement = 'tmoney', 'mix_by_yas', COALESCE(e.mode_paiement, 'especes')) AS mode,
+              f.reference, f.client_nom
+       ${from} ORDER BY e.date_entree DESC, e.id DESC LIMIT ${PAGE} OFFSET ${Number(offset)}`,
       [caisse]
     ),
-    db.query(`SELECT COUNT(*) AS total FROM finance_entries f ${where}`, [caisse])
+    db.query(`SELECT COUNT(*) AS total ${from}`, [caisse])
   ]);
   return {
     total: Number(count.total),
@@ -10943,6 +10943,10 @@ async function repondreRemise(id, recu, actor) {
 async function isRemiseEntry(entryId) {
   await ensureCaissesSchema();
   const [rows] = await db.query("SELECT id FROM caisse_remises WHERE finance_entry_id = ?", [entryId]);
+  return rows.length > 0;
+}
+async function isVenteEntry(entryId) {
+  const [rows] = await db.query("SELECT id FROM finance_entries WHERE id = ? AND type = 'vente'", [entryId]);
   return rows.length > 0;
 }
 async function supprimerEcriture(entryId) {
@@ -11139,46 +11143,49 @@ var SANS_CATEGORIE = "aucune";
 var isCategorieDepense = (value) => CATEGORIES_DEPENSE.includes(value);
 
 // ../lib/finance.ts
-var COMPTE_SQL2 = "IF(f.mode_paiement = 'tmoney', 'mix_by_yas', COALESCE(f.mode_paiement, 'especes'))";
-var DEST_SQL = "IF(f.compte_destination = 'tmoney', 'mix_by_yas', f.compte_destination)";
-var NOM_SQL = "COALESCE(f.admin_nom, au.nom, u.nom)";
-var FROM_SQL = `FROM finance_entries f
-  LEFT JOIN admin_users au ON au.id = f.admin_id
-  LEFT JOIN utilisateurs u ON u.id = f.admin_id`;
+var COMPTE_SQL2 = "IF(e.mode_paiement = 'tmoney', 'mix_by_yas', COALESCE(e.mode_paiement, 'especes'))";
+var DEST_SQL = "IF(e.compte_destination = 'tmoney', 'mix_by_yas', e.compte_destination)";
+var NOM_SQL = "COALESCE(e.admin_nom, au.nom, u.nom)";
+var FROM_SQL = `FROM finance_entries e
+  LEFT JOIN admin_users au ON au.id = e.admin_id
+  LEFT JOIN utilisateurs u ON u.id = e.admin_id
+  LEFT JOIN factures f ON f.id = e.facture_id`;
 async function listFinance(query) {
   await financeEntrieCols();
-  const conditions = [query.type ? "f.type = ?" : "f.type != 'vente'"];
+  const conditions = [
+    query.type === "rentree" ? `(e.type = ? OR ${ENCAISSEMENT_SQL})` : query.type ? "e.type = ?" : "e.type != 'vente'"
+  ];
   const params = query.type ? [query.type] : [];
   const add = (sql, ...values) => {
     conditions.push(sql);
     params.push(...values);
   };
-  if (query.du) add("f.date_entree >= ?", query.du);
-  if (query.au) add("f.date_entree <= ?", query.au);
-  if (query.compte) add(`(${COMPTE_SQL2} = ? OR (f.type = 'transfert' AND ${DEST_SQL} = ?))`, query.compte, query.compte);
+  if (query.du) add("e.date_entree >= ?", query.du);
+  if (query.au) add("e.date_entree <= ?", query.au);
+  if (query.compte) add(`(${COMPTE_SQL2} = ? OR (e.type = 'transfert' AND ${DEST_SQL} = ?))`, query.compte, query.compte);
   if (query.utilisateur) add(`${NOM_SQL} = ?`, query.utilisateur);
-  if (query.categorie === SANS_CATEGORIE) add("COALESCE(f.categorie, '') = ''");
-  else if (query.categorie) add("f.categorie = ?", query.categorie);
-  if (query.caisse === null) add("f.caisse_id IS NULL");
+  if (query.categorie === SANS_CATEGORIE) add("COALESCE(e.categorie, '') = ''");
+  else if (query.categorie) add("e.categorie = ?", query.categorie);
+  if (query.caisse === null) add("e.caisse_id IS NULL");
   else if (query.caisse) {
-    conditions.push("f.caisse_id = ?");
+    conditions.push("e.caisse_id = ?");
     params.push(query.caisse);
   }
   if (query.search) {
     const like2 = `%${query.search.replace(/[\\%_]/g, "\\$&")}%`;
-    add("(f.description LIKE ? OR f.categorie LIKE ? OR f.reference LIKE ?)", like2, like2, like2);
+    add("(e.description LIKE ? OR e.categorie LIKE ? OR e.reference LIKE ?)", like2, like2, like2);
   }
   const where = `WHERE ${conditions.join(" AND ")}`;
   const [[rows], [[sums]]] = await Promise.all([
     db.query(
-      `SELECT f.*, ${NOM_SQL} AS admin_nom ${FROM_SQL} ${where}
-       ORDER BY f.date_entree DESC, f.id DESC LIMIT ${Number(query.limit)} OFFSET ${Number(query.offset)}`,
+      `SELECT e.*, ${NOM_SQL} AS admin_nom, ${ENCAISSEMENT_SQL} AS encaissement ${FROM_SQL} ${where}
+       ORDER BY e.date_entree DESC, e.id DESC LIMIT ${Number(query.limit)} OFFSET ${Number(query.offset)}`,
       params
     ),
-    db.query(`SELECT COUNT(*) AS total, COALESCE(SUM(f.montant), 0) AS montant ${FROM_SQL} ${where}`, params)
+    db.query(`SELECT COUNT(*) AS total, COALESCE(SUM(e.montant), 0) AS montant ${FROM_SQL} ${where}`, params)
   ]);
   return {
-    items: rows.map((r) => ({ ...r, montant: Number(r.montant) })),
+    items: rows.map((r) => ({ ...r, montant: Number(r.montant), encaissement: !!r.encaissement })),
     total: Number(sums.total),
     montant: Number(sums.montant)
   };
@@ -11186,7 +11193,7 @@ async function listFinance(query) {
 async function getFinanceUtilisateurs() {
   await financeEntrieCols();
   const [rows] = await db.query(
-    `SELECT DISTINCT ${NOM_SQL} AS nom ${FROM_SQL} WHERE f.type != 'vente' AND ${NOM_SQL} IS NOT NULL ORDER BY nom`
+    `SELECT DISTINCT ${NOM_SQL} AS nom ${FROM_SQL} WHERE (e.type != 'vente' OR ${ENCAISSEMENT_SQL}) AND ${NOM_SQL} IS NOT NULL ORDER BY nom`
   );
   return rows.map((r) => String(r.nom));
 }
@@ -11279,7 +11286,7 @@ router10.get("/api/admin/finance", guarded2(isAdmin, async (req, res) => {
   ]);
   res.json({ ...list, stats, mois, utilisateurs, caisses, remises });
 }));
-var ONGLETS = ["ventes", "depenses", "remises", "clotures"];
+var ONGLETS = ["ventes", "rentrees", "depenses", "remises", "clotures"];
 function parseCaisse(session, value) {
   if (!isAdmin(session)) return session.id;
   if (value === "principale") return null;
@@ -11293,6 +11300,7 @@ router10.get("/api/admin/finance/caisse", guarded2(canUseCaisse, async (req, res
   const offset = Math.max(0, Math.trunc(Number(req.query.offset)) || 0);
   const list = async () => {
     if (onglet === "ventes") return listVentesCaisse(id, offset);
+    if (onglet === "rentrees") return listFinance({ type: "rentree", caisse: id, limit: PAGE, offset });
     if (onglet === "depenses") return listFinance({ type: "depense", caisse: id, limit: PAGE, offset });
     if (onglet === "remises") return listRemises(id, offset);
     const { clotures } = await getClotures(id);
@@ -11387,8 +11395,12 @@ router10.post("/api/admin/finance/clotures", guarded2(canUseCaisse, async (req, 
   emitAdminEvent("finance");
   res.status(201).json({ ok: true, id });
 }));
+async function refuseVente(id) {
+  if (await isVenteEntry(id)) throw new CreanceError("Ce paiement appartient \xE0 une vente. Corrigez-le depuis la vente.", 409);
+}
 router10.patch("/api/admin/finance/:id", guarded2(isAdmin, async (req, res) => {
   const body = req.body ?? {};
+  await refuseVente(Number(req.params.id));
   if (await isRemiseEntry(Number(req.params.id))) throw new CreanceError("Une remise re\xE7ue ne se modifie pas. Supprimez-la pour l'annuler.", 409);
   await updateFinanceEntry(Number(req.params.id), {
     ...body.mode_paiement !== void 0 && { mode_paiement: parseMode(body.mode_paiement) },
@@ -11400,6 +11412,7 @@ router10.patch("/api/admin/finance/:id", guarded2(isAdmin, async (req, res) => {
   res.json({ ok: true });
 }));
 router10.delete("/api/admin/finance/:id", guarded2(isAdmin, async (req, res) => {
+  await refuseVente(Number(req.params.id));
   await supprimerEcriture(Number(req.params.id));
   emitAdminEvent("finance");
   res.json({ ok: true });
