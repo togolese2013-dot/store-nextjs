@@ -9,6 +9,9 @@ import { Boutons, Erreur } from "@/components/admin/Fenetre";
 import PhotosProduit from "@/components/admin/PhotosProduit";
 import VariantesSaisie from "@/components/admin/VariantesSaisie";
 import VariantsManager from "@/components/admin/VariantsManager";
+import { sendJson } from "@/lib/send-json";
+import type { ProduitSimple } from "@/lib/accessoires";
+import AccessoiresProduit from "@/components/admin/AccessoiresProduit";
 import { creerVariantes, type VarianteSaisie } from "@/components/admin/variantes";
 import { AREA, INPUT, choice } from "@/components/admin/ui";
 
@@ -89,6 +92,7 @@ export default function ProductForm({ categories, marques = [], initial, version
   const [saving,        setSaving]        = useState(false);
   const [error,         setError]         = useState("");
 
+  const [accessoires,   setAccessoires]   = useState<ProduitSimple[] | null>(null); // null: untouched
   const hasVariants = isEdit ? variantsCount > 0 : variantes.length > 0;
 
   useEffect(() => {
@@ -132,11 +136,19 @@ export default function ProductForm({ categories, marques = [], initial, version
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { setError(data.error || "Le produit n'a pas été enregistré."); setSaving(false); return; }
+      let accessoiresManquants = false;
+      if (accessoires) {
+        const { error: refus } = await sendJson(`/api/admin/accessoires/${productId ?? data.id}`, "PUT", { ids: accessoires.map(a => a.id) });
+        if (refus && isEdit) { setError(`Produit enregistré, mais pas ses accessoires : ${refus}`); setSaving(false); return; }
+        accessoiresManquants = refus !== null;
+      }
       if (!isEdit && data.id && variantes.length > 0) {
         // The product exists from here on: the missing variants are added from its own page
         const failed = await creerVariantes(data.id, variantes);
         if (failed.length) { router.push(`/admin/products/${data.id}`); return; }
       }
+      // The product exists from here on: what is missing is added from its own page
+      if (accessoiresManquants) { router.push(`/admin/products/${data.id}`); return; }
       onSaved(productId ?? Number(data.id));
     } catch {
       setError("Erreur réseau : vérifiez le produit avant de recommencer.");
@@ -230,6 +242,10 @@ export default function ProductForm({ categories, marques = [], initial, version
           {externe ? null : isEdit
             ? <Partie title="Variantes" detail="Taille, couleur, modèle…"><VariantsManager productId={productId} onCountChange={setVariantsCount} /></Partie>
             : <VariantesSaisie variantes={variantes} onChange={setVariantes} onError={setError} />}
+
+          {complete && <Partie title="Accessoires compatibles" detail="Affichés sur le site et proposés pendant la vente">
+            <AccessoiresProduit productId={productId} value={accessoires} onChange={setAccessoires} />
+          </Partie>}
 
           {complete && <Partie title="Produit externe" detail="Récupéré chez un entrepôt à chaque commande">
             <div className="grid sm:grid-cols-2 gap-4">

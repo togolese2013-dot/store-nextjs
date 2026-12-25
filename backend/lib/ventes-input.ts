@@ -1,5 +1,6 @@
 import { CreanceError } from "@/lib/creances";
 import type { FactureItem } from "@/lib/admin-db";
+import { PACK_PRODUITS_MAX, type PackDemande } from "@/lib/packs-regles";
 import type { Etat, LigneRetour } from "@/lib/retours";
 import type { LigneDemandee, Paiement, VendeurActor } from "@/lib/vente-creation";
 import { isModeVente } from "@/lib/ventes-regles";
@@ -74,6 +75,27 @@ export function parseLignes(value: unknown): LigneDemandee[] {
     const produit_id = parseId(i.produit_id);
     if (!produit_id) throw new CreanceError("Un article n'est pas dans le stock : choisissez-le dans la liste.");
     return { produit_id, variant_id: parseId(i.variant_id), qty: parseQty(i.qty), prix: parseMontant(i.prix, "Prix") };
+  });
+}
+
+/** Products of a pack, on the sale screen or on the page of the packs. */
+export function parseComposants(value: unknown): PackDemande["composants"] {
+  const list = parseList(value).map(c => {
+    const produit_id = parseId(c.produit_id);
+    if (!produit_id) throw new CreanceError("Produit invalide.");
+    return { produit_id, variant_id: parseId(c.variant_id), qty: parseQty(c.qty) };
+  });
+  if (list.length > PACK_PRODUITS_MAX) throw new CreanceError(`Un pack contient ${PACK_PRODUITS_MAX} produits au plus.`);
+  return list;
+}
+
+/** Packs of a sale; none on the screens opened before they existed. */
+export function parsePacks(value: unknown): PackDemande[] {
+  if (value === undefined || (Array.isArray(value) && value.length === 0)) return [];
+  return parseList(value).map(p => {
+    const pack_id = parseId(p.pack_id);
+    if (!pack_id) throw new CreanceError("Pack invalide.");
+    return { pack_id, qty: parseQty(p.qty), prix: parseMontant(p.prix, "Prix"), composants: parseComposants(p.composants) };
   });
 }
 

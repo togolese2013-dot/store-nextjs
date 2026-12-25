@@ -1,13 +1,16 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { Check, Eye, Loader2, Package, Pencil, Search, UserCheck, UserX } from "lucide-react";
+import { Eye, Loader2, Package, Pencil, Search, UserCheck, UserX } from "lucide-react";
 import PageHeader from "@/components/admin/PageHeader";
+import EtatCommission from "@/components/admin/EtatCommission";
+import MoisNav from "@/components/admin/MoisNav";
+import type { LigneCommission } from "@/lib/commissions";
 import TabBar     from "@/components/admin/TabBar";
-import Fenetre, { Boutons, Chargement, Erreur } from "@/components/admin/Fenetre";
+import Fenetre, { Boutons, Chargement, Erreur, Flash } from "@/components/admin/Fenetre";
 import RowMenu, { ICON_BUTTON } from "@/components/admin/RowMenu";
-import { AMBER, GREEN, GREY, Tag } from "@/components/admin/VentesTable";
-import { EMPTY, INPUT, LABEL, PRIMARY, ROW_CARDS, SECONDARY, TABLE_BOX, TD, TH, TH_END, THEAD } from "@/components/admin/ui";
+import { GREEN, GREY, Tag } from "@/components/admin/VentesTable";
+import { CARD, EMPTY, INPUT, LABEL, ROW_CARDS, SECONDARY, TABLE_BOX, TD, TH, TH_END, THEAD } from "@/components/admin/ui";
 import { formatPrice } from "@/lib/utils";
 import { MOBILE_CARDS } from "./mobileCards";
 
@@ -21,31 +24,7 @@ interface Commercial {
   taux_commission:        number;
   actif:                  number;
   nb_produits:            number;
-  nb_ventes:              number;
-  total_commissions:      number;
-  commissions_en_attente: number;
   created_at:             string;
-}
-
-interface Commission {
-  id:               number;
-  commercial_id:    number;
-  commercial_nom:   string;
-  commercial_email: string;
-  facture_id:       number | null;
-  montant:          number;
-  statut:           "en_attente" | "paye";
-  note:             string | null;
-  created_at:       string;
-  paid_at:          string | null;
-}
-
-interface Stats {
-  commerciaux_actifs:      number;
-  ventes_total:            number;
-  commissions_total:       number;
-  commissions_payees:      number;
-  commissions_en_attente:  number;
 }
 
 interface Produit { id: number; nom: string }
@@ -172,6 +151,7 @@ function ProduitsModal({ commercial, onClose, onSaved }: {
           </label>
         ))}
       </div>
+      <p className="mb-3 text-[13px] text-slate-600">Un produit ajouté compte pour les ventes faites à partir de maintenant. Un produit retiré ne compte plus, même pour les mois pas encore validés.</p>
       {error && <Erreur message={error} />}
       <Boutons label="Enregistrer" saving={saving} disabled={loading} onClick={save} onClose={onClose} />
     </Fenetre>
@@ -202,11 +182,68 @@ function Chiffres({ items }: { items: { label: string; value: string | number }[
   );
 }
 
-export default function CommerciauxManager() {
+/** Commissions of a month: worked out from the paid sales, then validated and paid. */
+function Commissions({ moisActuel, admin }: { moisActuel: string; admin: boolean }) {
+  const [mois,  setMois]  = useState(moisActuel);
+  const [items, setItems] = useState<LigneCommission[] | null>(null);
+  const [error, setError] = useState("");
+  const [flash, setFlash] = useState("");
+
+  const load = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const res  = await fetch(`/api/admin/commerciaux/commissions?mois=${mois}`, { signal, cache: "no-store" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      setItems(data.items); setError("");
+    } catch (err) {
+      if (!signal?.aborted) setError((err as Error).message || "Les commissions n'ont pas pu être chargées.");
+    }
+  }, [mois]);
+  useEffect(() => {
+    const controller = new AbortController();
+    setItems(null);
+    load(controller.signal);
+    return () => controller.abort();
+  }, [load]);
+
+  const montants = (items ?? []).map(l => ({ montant: l.periode?.montant ?? l.montant, statut: l.periode?.statut }));
+  const total    = (list: typeof montants) => formatPrice(list.reduce((s, l) => s + l.montant, 0));
+
+  return (
+    <div className="space-y-4">
+      <Flash message={flash} />
+      <MoisNav mois={mois} max={moisActuel} onChange={setMois} />
+      {error && <Erreur message={error} onRetry={() => load()} />}
+      {!items ? !error && <Chargement /> : items.length === 0 ? <p className={EMPTY}>Aucun commercial</p> : (
+        <>
+          <Chiffres items={[
+            { label: "Commissions du mois", value: total(montants) },
+            { label: "Payées",              value: total(montants.filter(m => m.statut === "payee")) },
+            { label: "À payer",             value: total(montants.filter(m => m.statut !== "payee")) },
+          ]} />
+          <ul className="grid md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+            {items.map(l => (
+              <li key={l.id} className={`${CARD} min-w-0 p-5 text-sm`}>
+                <p className="font-bold text-slate-900 text-base break-words">{l.nom}</p>
+                <p className="mt-0.5 text-slate-600 tabular-nums">{l.ventes} vente{l.ventes > 1 ? "s" : ""} avec ses produits</p>
+                <EtatCommission ligne={l} mois={mois} clos={mois < moisActuel} admin={admin}
+                  onDone={message => { setFlash(message); setTimeout(() => setFlash(""), 3000); load(); }} />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <p className="text-[13px] text-slate-600">
+        Ventes de la boutique et du site entièrement payées dans le mois, moins les retours. Seuls comptent les produits attribués, à partir du jour où ils l&apos;ont été.
+      </p>
+    </div>
+  );
+}
+
+export default function CommerciauxManager({ moisActuel, admin }: { moisActuel: string; admin: boolean }) {
   const [tab,          setTab]          = useState<Tab>("commerciaux");
   const [commerciaux,  setCommerciaux]  = useState<Commercial[]>([]);
-  const [commissions,  setCommissions]  = useState<Commission[]>([]);
-  const [stats,        setStats]        = useState<Stats | null>(null);
+  const [error,        setError]        = useState("");
   const [loading,      setLoading]      = useState(true);
   const [search,       setSearch]       = useState("");
   const [formModal,    setFormModal]    = useState<Partial<Commercial> | null | false>(false);
@@ -215,14 +252,11 @@ export default function CommerciauxManager() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [cRes, cmRes, sRes] = await Promise.all([
-        fetch("/api/admin/commerciaux").then(r => r.json()),
-        fetch("/api/admin/commerciaux/commissions").then(r => r.json()),
-        fetch("/api/admin/commerciaux/stats").then(r => r.json()),
-      ]);
-      setCommerciaux(cRes.items ?? []);
-      setCommissions(cmRes.items ?? []);
-      setStats(sRes ?? null);
+      const res = await fetch("/api/admin/commerciaux");
+      if (!res.ok) throw new Error();
+      setCommerciaux((await res.json()).items); setError("");
+    } catch {
+      setError("Les commerciaux n'ont pas pu être chargés.");
     } finally {
       setLoading(false);
     }
@@ -239,11 +273,6 @@ export default function CommerciauxManager() {
     load();
   }
 
-  async function payerCommission(id: number) {
-    await fetch(`/api/admin/commerciaux/commissions/${id}`, { method: "PATCH" });
-    load();
-  }
-
   const filteredCommerciaux = commerciaux.filter(c =>
     c.nom.toLowerCase().includes(search.toLowerCase()) ||
     c.email.toLowerCase().includes(search.toLowerCase())
@@ -255,20 +284,13 @@ export default function CommerciauxManager() {
 
   const commerciauxTab = () => (
     <>
-      <Chiffres items={[
-        { label: "Commissions totales", value: formatPrice(stats?.commissions_total ?? 0) },
-        { label: "Commerciaux actifs",  value: stats?.commerciaux_actifs ?? 0 },
-        { label: "Ventes",              value: stats?.ventes_total ?? 0 },
-        { label: "Chiffre d'affaires",  value: formatPrice(0) },
-      ]} />
       {filteredCommerciaux.length === 0 ? <p className={EMPTY}>Aucun commercial trouvé</p> : (
         <div className={TABLE_BOX}>
           <table className={table}>
             <thead className={THEAD}>
               <tr>
                 <th scope="col" className={TH}>Commercial</th>
-                <th scope="col" className={TH_END}>Ventes</th>
-                <th scope="col" className={TH_END}>Commissions</th>
+                <th scope="col" className={TH_END}>Produits attribués</th>
                 <th scope="col" className={TH_END}>Taux</th>
                 <th scope="col" className={TH}>Statut</th>
                 <th scope="col" className={TH_END}>Actions</th>
@@ -278,8 +300,7 @@ export default function CommerciauxManager() {
               {filteredCommerciaux.map(c => (
                 <tr key={c.id} className={row}>
                   <td data-primary className={TD}><p className="font-semibold text-slate-900 break-words">{c.nom}</p><p className="text-[13px] text-slate-600 break-all">{c.email}</p></td>
-                  <td data-label="Ventes" className={`${TD} text-right tabular-nums text-slate-700`}>{c.nb_ventes}</td>
-                  <td data-label="Commissions" className={`${TD} text-right font-bold tabular-nums whitespace-nowrap text-slate-900`}>{formatPrice(c.total_commissions)}</td>
+                  <td data-label="Produits attribués" className={`${TD} text-right tabular-nums text-slate-700`}>{c.nb_produits}</td>
                   <td data-label="Taux" className={`${TD} text-right tabular-nums text-slate-700`}>{Number(c.taux_commission).toFixed(2)} %</td>
                   <td data-label="Statut" className={TD}><Tag label={c.actif ? "Actif" : "Inactif"} color={c.actif ? GREEN : GREY} /></td>
                   <td data-actions className="px-2 py-2">
@@ -292,44 +313,6 @@ export default function CommerciauxManager() {
                           : { label: "Activer", icon: UserCheck, run: () => toggleActif(c) },
                       ]} />
                     </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </>
-  );
-
-  const commissionsTab = () => (
-    <>
-      <Chiffres items={[
-        { label: "Total des commissions", value: formatPrice(stats?.commissions_total ?? 0) },
-        { label: "Payées",                value: formatPrice(stats?.commissions_payees ?? 0) },
-        { label: "En attente",            value: formatPrice(stats?.commissions_en_attente ?? 0) },
-      ]} />
-      {commissions.length === 0 ? <p className={EMPTY}>Aucune commission enregistrée</p> : (
-        <div className={TABLE_BOX}>
-          <table className={table}>
-            <thead className={THEAD}>
-              <tr>
-                <th scope="col" className={TH}>Commercial</th>
-                <th scope="col" className={TH}>Date</th>
-                <th scope="col" className={TH_END}>Montant</th>
-                <th scope="col" className={TH}>Statut</th>
-                <th scope="col" className={TH_END}>Actions</th>
-              </tr>
-            </thead>
-            <tbody className={body}>
-              {commissions.map(cm => (
-                <tr key={cm.id} className={row}>
-                  <td data-primary className={TD}><p className="font-semibold text-slate-900 break-words">{cm.commercial_nom}</p><p className="text-[13px] text-slate-600 break-all">{cm.commercial_email}</p></td>
-                  <td data-label="Date" className={`${TD} text-slate-600`}>{new Date(cm.created_at).toLocaleDateString("fr-FR")}</td>
-                  <td data-label="Montant" className={`${TD} text-right font-bold tabular-nums whitespace-nowrap text-slate-900`}>{formatPrice(cm.montant)}</td>
-                  <td data-label="Statut" className={TD}><Tag label={cm.statut === "paye" ? "Payée" : "En attente"} color={cm.statut === "paye" ? GREEN : AMBER} /></td>
-                  <td data-actions className={`${TD} text-right`}>
-                    {cm.statut === "en_attente" && <button type="button" onClick={() => payerCommission(cm.id)} className={`${PRIMARY} max-lg:w-full`}><Check className="w-4 h-4" /> Marquer payée</button>}
                   </td>
                 </tr>
               ))}
@@ -383,9 +366,10 @@ export default function CommerciauxManager() {
 
       <TabBar tabs={TABS} active={tab} onChange={k => { setTab(k as Tab); setSearch(""); }} />
 
-      {loading && !stats ? <Chargement /> : (
+      {error && <Erreur message={error} onRetry={load} />}
+      {tab === "commissions" ? <Commissions moisActuel={moisActuel} admin={admin} /> : loading && commerciaux.length === 0 ? <Chargement /> : (
         <div aria-busy={loading} className={`space-y-4 transition-opacity ${loading ? "opacity-50" : ""}`}>
-          {tab === "commerciaux" ? commerciauxTab() : tab === "commissions" ? commissionsTab() : accesTab()}
+          {tab === "commerciaux" ? commerciauxTab() : accesTab()}
         </div>
       )}
 

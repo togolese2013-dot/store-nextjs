@@ -8,5 +8,6 @@ export const dynamic  = "force-dynamic";
 export default async function CommerciauxPage() {
   const session = await getAdminSession();
   if (!session) redirect("/admin/login");
-  return <CommerciauxManager />;
+  // Togo is on UTC, like the server
+  return <CommerciauxManager moisActuel={new Date().toISOString().slice(0, 7)} admin={["super_admin", "admin"].includes(session.role)} />;
 }

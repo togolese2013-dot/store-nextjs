@@ -6,6 +6,8 @@ import { caisseOf } from "./caisse-acces";
 import { ensureVentesSchema, type Actor } from "./ventes";
 import { utiliserCoupon } from "./coupons";
 import { lockSolde, trouverClientPoints, utiliserPoints } from "./fidelite";
+import { lirePacksVendus } from "./packs";
+import { repartirPack, type Pack, type PackDemande } from "./packs-regles";
 import { utiliserDemande } from "./remises";
 import { depassePlafond, prixVente, REMISE_MAX_POURCENT, type ModeVente } from "./ventes-regles";
 
@@ -28,6 +30,7 @@ export interface VenteDemandee {
   client_tel:    string | null;
   livraison:     { adresse: string | null; contact: string | null; lien: string | null } | null;
   lignes:        LigneDemandee[];
+  packs:         PackDemande[];
   remise:        number; // typed by the seller, without the coupon
   coupon_code:   string | null;
   points:        number; // loyalty points used
@@ -56,21 +59,34 @@ interface LigneVente {
   catalogue:  number; // price of the day, promotion included
   externe:    boolean;
   cout:       number; // unit cost owed to the supplier of an external product
+  pack:       Pack | null; // sold inside this pack
 }
 
 const key = (l: { produit_id: number; variant_id?: number | null }) => `${l.produit_id}_${l.variant_id ?? 0}`;
 
-/** Price of the day of every line. The stock rows stay locked, always in the same order. */
-async function readLignes(
-  conn: mysql.PoolConnection, demandees: LigneDemandee[], prixDevis: Map<string, number> | null
-): Promise<LigneVente[]> {
-  // The same product on two lines must be checked against the stock as one
-  const merged = new Map<string, LigneDemandee>();
-  for (const l of demandees) {
+interface Unites { produit_id: number; variant_id: number | null; qty: number }
+
+/** One entry per product, in a constant order. */
+function regrouper<T extends Unites>(list: T[]): T[] {
+  const merged = new Map<string, T>();
+  for (const l of list) {
     const same = merged.get(key(l));
     merged.set(key(l), same ? { ...same, qty: same.qty + l.qty } : { ...l });
   }
-  const lignes     = [...merged.values()].sort((a, b) => a.produit_id - b.produit_id || (a.variant_id ?? 0) - (b.variant_id ?? 0));
+  return [...merged.values()].sort((a, b) => a.produit_id - b.produit_id || (a.variant_id ?? 0) - (b.variant_id ?? 0));
+}
+
+/** Price of the day of every line. The stock rows stay locked, always in the same order. */
+async function readLignes(
+  conn: mysql.PoolConnection, demandees: LigneDemandee[], packs: PackDemande[], prixDevis: Map<string, number> | null
+): Promise<LigneVente[]> {
+  const vendus     = await lirePacksVendus(conn, packs);
+  const simples    = regrouper(demandees);
+  // The same product on two lines, or in a pack, must be checked against the stock as one
+  const lignes     = regrouper<Unites>([
+    ...simples.map(({ produit_id, variant_id, qty }) => ({ produit_id, variant_id, qty })),
+    ...vendus.flatMap(({ pack, qty }) => pack.composants.map(c => ({ produit_id: c.produit_id, variant_id: c.variant_id, qty: c.qty * qty }))),
+  ]);
   const variantIds = lignes.flatMap(l => l.variant_id ?? []).sort((a, b) => a - b);
   const produitIds = [...new Set(lignes.map(l => l.produit_id))];
 
@@ -87,7 +103,7 @@ async function readLignes(
   const variantById = new Map(variants.map(v => [Number(v.id), v]));
   const stockById   = new Map(stocks.map(s => [Number(s.produit_id), Number(s.quantite)]));
 
-  return lignes.map(l => {
+  const articles = new Map(lignes.map(l => {
     const produit = produitById.get(l.produit_id);
     const variant = l.variant_id ? variantById.get(l.variant_id) : undefined;
     if (!produit || (l.variant_id && Number(variant?.produit_id) !== l.produit_id)) {
@@ -98,21 +114,32 @@ async function readLignes(
     const normal    = Number(variant && Number(variant.prix) > 0 ? variant.prix : produit.prix_unitaire);
     // Same prices as the list of the sale screen (getStockBoutiqueList)
     const catalogue = prixVente({ prix_unitaire: normal, remise: (variant ?? produit).remise });
-    const prix      = prixDevis?.get(key(l)) ?? catalogue;
-    if (Math.abs(prix - l.prix) > 0.01) {
-      throw new CreanceError(`Le prix de « ${nom} » a changé. Retirez l'article, puis ajoutez-le de nouveau.`, 409);
-    }
     const dispo = variant ? Number(variant.stock_boutique) : stockById.get(l.produit_id) ?? 0;
     if (!externe && dispo < l.qty) {
       throw new CreanceError(`Stock insuffisant pour « ${nom} » : ${Math.max(0, dispo)} disponible${dispo > 1 ? "s" : ""}, ${l.qty} demandé${l.qty > 1 ? "s" : ""}.`, 409);
     }
-    return {
+    return [key(l), {
       produit_id: l.produit_id, variant_id: l.variant_id, nom,
       reference:  String((variant && variant.reference_sku) || produit.reference || ""),
-      qty: l.qty, prix, normal, catalogue, externe,
+      normal, catalogue, externe,
       cout: produit.entrepot_id !== null ? Number(produit.prix_entrepot ?? 0) : 0,
-    };
-  });
+    }] as const;
+  }));
+
+  return [
+    ...simples.map((l): LigneVente => {
+      const article = articles.get(key(l))!;
+      const prix    = prixDevis?.get(key(l)) ?? article.catalogue;
+      if (Math.abs(prix - l.prix) > 0.01) {
+        throw new CreanceError(`Le prix de « ${article.nom} » a changé. Retirez l'article, puis ajoutez-le de nouveau.`, 409);
+      }
+      return { ...article, qty: l.qty, prix, pack: null };
+    }),
+    // The price of a pack was decided by the shop: it is the price of the day of its lines, not a discount of the seller
+    ...vendus.flatMap(({ pack, qty }) =>
+      repartirPack(pack.prix, pack.composants.map(c => ({ ...articles.get(key(c))!, qty: c.qty, valeur: articles.get(key(c))!.catalogue })), qty)
+        .map(({ composant: { valeur: _valeur, ...article }, prix, qty: unites }): LigneVente => ({ ...article, qty: unites, prix, catalogue: prix, pack }))),
+  ];
 }
 
 /** Prices agreed in a proforma. Locks it, so that it is turned into a sale only once. */
@@ -172,7 +199,7 @@ export async function insertVente(
     const [held] = await conn.execute<mysql.ResultSetHeader>("DELETE FROM ventes_attente WHERE id = ?", [data.attente_id]);
     if (held.affectedRows === 0) throw new CreanceError("Cette vente en attente a déjà été enregistrée ou supprimée.", 409);
   }
-  const lignes    = await readLignes(conn, data.lignes, data.devis_id ? await readDevis(conn, data.devis_id) : null);
+  const lignes    = await readLignes(conn, data.lignes, data.packs, data.devis_id ? await readDevis(conn, data.devis_id) : null);
   const sousTotal = lignes.reduce((s, l) => s + l.prix * l.qty, 0);
   const catalogue = lignes.reduce((s, l) => s + l.catalogue * l.qty, 0);
   if (data.remise > sousTotal) throw new CreanceError("La remise dépasse le sous-total.");
@@ -206,6 +233,7 @@ export async function insertVente(
       produit_id: l.produit_id, nom: l.nom, reference: l.reference, qty: l.qty, prix: l.prix, total: l.prix * l.qty,
       ...(l.variant_id ? { variant_id: l.variant_id } : {}),
       ...(l.prix < l.normal ? { prix_normal: l.normal } : {}),
+      ...(l.pack ? { pack_id: l.pack.id, pack: l.pack.nom } : {}),
     }))),
     sous_total:        sousTotal,
     // Everything taken off, so that subtotal - discount = total everywhere; the coupon and the points are shares of it
@@ -305,13 +333,14 @@ export async function onlyOnce<T extends { id: number; reference: string }>(
  */
 async function refuseIfChanged(saved: { id: number; reference: string }, data: VenteDemandee): Promise<void> {
   const [[row]] = await db.execute<mysql.RowDataPacket[]>("SELECT client_nom, total, items FROM factures WHERE id = ?", [saved.id]);
-  const items: LigneDemandee[] = typeof row.items === "string" ? JSON.parse(row.items) : row.items;
-  const count = (list: LigneDemandee[]) => {
+  const items: Unites[] = typeof row.items === "string" ? JSON.parse(row.items) : row.items;
+  const count = (list: Unites[]) => {
     const qty = new Map<string, number>();
     for (const l of list) qty.set(key(l), (qty.get(key(l)) ?? 0) + l.qty);
     return [...qty].sort().join();
   };
-  if (Number(row.total) !== data.total || row.client_nom !== data.client_nom.trim().toUpperCase() || count(items) !== count(data.lignes)) {
+  const envoyes = [...data.lignes, ...data.packs.flatMap(p => p.composants.map(c => ({ ...c, qty: c.qty * p.qty })))];
+  if (Number(row.total) !== data.total || row.client_nom !== data.client_nom.trim().toUpperCase() || count(items) !== count(envoyes)) {
     throw new CreanceError(`Une première version de cette vente est déjà enregistrée (${saved.reference}). Vérifiez-la dans Ventes.`, 409);
   }
 }

@@ -23,7 +23,7 @@ export default function ArticlesVente({ items, onChange }: { items: VenteArticle
             {item.variant_nom && <p className="text-[13px] text-slate-600">{item.variant_nom}</p>}
             <p className="mt-0.5 text-[13px] text-slate-600 tabular-nums">
               {/* A proforma keeps its own price, whatever the price of the day */}
-              {item.prix !== item.catalogue ? `${formatPrice(item.prix)}, au lieu de ${formatPrice(item.catalogue)}` : <PrixPromo prix={item.prix} normal={item.normal} tag />}
+              {item.prix !== item.catalogue ? `${formatPrice(item.prix)}, au lieu de ${formatPrice(item.catalogue)}` : <PrixPromo prix={item.prix} normal={item.normal} tag={!item.pack} />}
             </p>
           </div>
           <div className="max-sm:order-3 justify-self-start flex items-center rounded-[10px] bg-slate-200/70">

@@ -8,17 +8,19 @@ import type { BoutiqueStockItem } from "@/lib/admin-db";
 import { formatPoints, pointsGagnes, valeurPoints } from "@/lib/clients-regles";
 import { formatPrice } from "@/lib/utils";
 import {
-  actualiser, ajouterArticle, articleKey, calculer, FORM_VIDE, hasFullPhone, samePhone, trouverProduit, type Brouillon, type VenteArticle, type VenteForm,
+  actualiser, ajouterArticle, articleKey, calculer, FORM_VIDE, hasFullPhone, lignesVente, retirerDuStock, samePhone, stockDepasse, trouverProduit, type Brouillon, type VenteArticle, type VenteForm,
 } from "@/lib/vente-brouillon";
 import { preparerPage } from "@/lib/page-hors-ligne";
 import { garderVente, lireVentes, posterVente, retirerVente, suivreEnvois } from "@/lib/ventes-hors-ligne";
 import { depassePlafond, numeroProvisoire, prixVente } from "@/lib/ventes-regles";
+import AccessoiresProposes from "@/components/admin/AccessoiresProposes";
 import ArticlesVente from "@/components/admin/ArticlesVente";
 import ChampClient, { type ClientConnu } from "@/components/admin/ChampClient";
 import { dateInDays } from "@/components/admin/EcheancePicker";
 import FavorisVente, { FAVORIS_MAX } from "@/components/admin/FavorisVente";
 import { Flash } from "@/components/admin/Fenetre";
-import RechercheProduit, { useStockBoutique } from "@/components/admin/RechercheProduit";
+import RechercheProduit from "@/components/admin/RechercheProduit";
+import { useCatalogueVente } from "@/components/admin/useCatalogueVente";
 import type { ScanResult } from "@/components/admin/ScanProduits";
 import { CARD, COMPACT, INPUT, LABEL, SECONDARY } from "@/components/admin/ui";
 import { useAdminSSE } from "@/components/admin/useAdminSSE";
@@ -94,8 +96,8 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
 
   function changeItems(next: VenteArticle[]) { setItems(next); setError(""); }
 
-  /* ── Products of the shop ── */
-  const { stock, setStock, state: stockState, stockDu, load: loadStock } = useStockBoutique({ horsLigne: true });
+  /* ── Products and packs of the shop ── */
+  const { stock, setStock, catalogue, accessoires, state: stockState, stockDu, load: loadStock } = useCatalogueVente();
   const [favorisIds, setFavorisIds] = useState<string[]>([]);
   useEffect(() => {
     if (!SHOW_FAVORIS) return;
@@ -114,7 +116,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
   }
 
   function scanned(code: string): ScanResult {
-    const p = trouverProduit(stock, code);
+    const p = trouverProduit(catalogue, code);
     if (!p) return { ok: false, titre: "Produit introuvable", detail: "Étiquette inconnue ou produit épuisé." };
     const inCart = items.find(i => articleKey(i) === articleKey(p))?.qty ?? 0;
     if (inCart >= p.quantite) return { ok: false, titre: p.nom, detail: `Tout le stock est déjà dans la vente (${p.quantite}).` };
@@ -143,7 +145,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
   function reprendre(b: Brouillon, avisDebut: string[] = []) {
     reset();
     const next = { ...FORM_VIDE, ...b.form };
-    const { items: fresh, avis: changes } = actualiser(b, stock);
+    const { items: fresh, avis: changes } = actualiser(b, catalogue);
     setForm({ ...next, dateEcheance: next.dateEcheance || dateInDays(15) });
     setCodeCoupon(next.coupon?.code ?? "");
     setItems(fresh); setDevisId(b.devis_id); setAvis([...avisDebut, ...changes]);
@@ -267,6 +269,8 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
 
   function findError(): string {
     if (items.length === 0) return "Ajoutez au moins un article.";
+    const manque = stockDepasse(items, stock);
+    if (manque) return manque;
     if (remise > vente.sousTotal) return "La remise dépasse le sous-total.";
     // A code left in the field would be forgotten: the client expects it
     if (codeCoupon.trim() && codeCoupon.trim() !== form.coupon?.code) return "Appliquez le code coupon, ou effacez-le.";
@@ -289,7 +293,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
 
   function finish(id: number | null, reference: string) {
     if (id !== null) retirerVente(cle.current); // a sale made offline, corrected here
-    const lignes = items.map(i => ({ nom: i.nom, reference: i.reference, qty: i.qty, prix: i.prix, total: i.prix * i.qty, ...(i.prix < i.normal ? { prix_normal: i.normal } : {}) }));
+    const lignes = lignesVente(items);
     setDone({
       id, reference, date: venduLe.current ?? new Date().toISOString(), client_nom: form.clientNom.trim(), client_tel: form.clientTel, adresse: form.avecLivraison ? form.adresseLivraison : "",
       items: lignes, articles: lignes, sousTotal: vente.sousTotal, remise, coupon: form.coupon && { code: form.coupon.code, montant: vente.coupon }, points: vente.points > 0 ? { nombre: vente.points, montant: vente.pointsMontant } : null, total, paye: vente.paye, paiements: vente.paiements,
@@ -339,7 +343,10 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
       devis_id:          devisId ?? undefined,
       attente_id:        attenteId ?? undefined,
       vendu_le:          venduLe.current ?? undefined,
-      items: items.map(i => ({ produit_id: i.produit_id, variant_id: i.variant_id, qty: i.qty, prix: i.prix })),
+      items: items.filter(i => !i.pack).map(i => ({ produit_id: i.produit_id, variant_id: i.variant_id, qty: i.qty, prix: i.prix })),
+      packs: items.flatMap(i => i.pack ? [{
+        pack_id: i.pack.id, qty: i.qty, prix: i.prix, composants: i.pack.composants.map(({ produit_id, variant_id, qty }) => ({ produit_id, variant_id, qty })),
+      }] : []),
     };
 
     let failure = "";
@@ -366,8 +373,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
       else {
         try {
           garderVente({ vendeur, payload: { ...payload, note: form.note }, brouillon: { form, items, devis_id: null }, date: venduLe.current ?? new Date().toISOString(), erreur: null });
-          const vendus = new Map(items.map(i => [articleKey(i), i.qty]));
-          setStock(stock.map(p => (p.externe ? p : { ...p, quantite: p.quantite - (vendus.get(articleKey(p)) ?? 0) })));
+          setStock(retirerDuStock(stock, items));
           finish(null, numeroProvisoire(cle.current));
           return;
         } catch {
@@ -422,7 +428,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
         <section className={`${CARD} min-w-0 p-4 sm:p-5`}>
           <h2 className="max-sm:sr-only mb-3 text-[14px] font-bold text-slate-900">Articles</h2>
           <div className="flex gap-2">
-            <div className="flex-1 min-w-0"><RechercheProduit stock={stock} state={stockState} onRetry={loadStock} onChoose={addProduct} /></div>
+            <div className="flex-1 min-w-0"><RechercheProduit stock={catalogue} state={stockState} onRetry={loadStock} onChoose={addProduct} /></div>
             <button type="button" onClick={() => setScanning(true)} disabled={stock.length === 0} aria-label="Scanner" title="Scanner une étiquette" className={`${SECONDARY} shrink-0 max-sm:w-11 max-sm:!px-0`}>
               <ScanLine className="w-4 h-4" /> <span className="max-sm:hidden">Scanner</span>
             </button>
@@ -445,6 +451,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
           {items.length === 0
             ? <p className="py-8 text-center text-sm text-slate-600">Aucun article pour l&apos;instant.</p>
             : <div className="mt-1"><ArticlesVente items={items} onChange={changeItems} /></div>}
+          <AccessoiresProposes items={items} stock={stock} accessoires={accessoires} onChoose={addProduct} />
 
           <div className="pt-4 border-t border-slate-200">
             <div className="sm:ml-auto sm:max-w-[300px] space-y-2.5 text-sm">

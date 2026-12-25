@@ -1,3 +1,4 @@
+import type { PackArticle } from "./packs-regles";
 import { db } from "./db";
 import type mysql from "mysql2/promise";
 
@@ -2060,6 +2061,8 @@ export interface BoutiqueStockItem {
   entrepot_nom?: string;
   /** Kept by a supplier: `quantite` is then only a "can be sold" placeholder, not a real stock */
   externe:       boolean;
+  /** Sale screen only: this article is a pack, made of several products (see packs-regles.ts) */
+  pack?:         PackArticle;
 }
 
 export interface BoutiqueStats {
@@ -2377,6 +2380,7 @@ export interface FactureItem {
   produit_id?:  number;
   variant_id?:  number;
   entrepot_nom?: string;
+  pack?:        string; // name of the pack this line was sold in
   prix_normal?: number; // sold at a reduced price: the price without the promotion
   etat?:        "revendable" | "abime"; // returns only
 }

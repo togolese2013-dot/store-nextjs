@@ -1,5 +1,6 @@
 import type { BoutiqueStockItem } from "./admin-db";
 import { refusPoints, valeurPoints } from "./clients-regles";
+import { cleComposant, repartirPack, type PackArticle } from "./packs-regles";
 import { montantCoupon, prixVente, refusCoupon, type CouponRegle, type ModeVente } from "./ventes-regles";
 
 // State of the sale page. Also what is kept for a held sale or a sale made offline, so that
@@ -16,6 +17,7 @@ export interface VenteArticle {
   catalogue:    number; // price of the day, promotion included; differs from `prix` only for a proforma
   stock:        number;
   qty:          number;
+  pack?:        PackArticle; // several products sold at one price
 }
 
 export interface PaiementSaisi { mode: ModeVente; montant: string }
@@ -47,7 +49,42 @@ export const FORM_VIDE: VenteForm = {
   remise: "", coupon: null, points: "", motifRemise: "", note: "",
 };
 
-export const articleKey = (p: { produit_id: number; variant_id?: number }) => `${p.produit_id}_${p.variant_id ?? 0}`;
+export const articleKey = (p: { produit_id: number; variant_id?: number; pack?: { id: number } }) => (p.pack ? `pack_${p.pack.id}` : cleComposant(p));
+
+/** Products taken from the stock, those of the packs included, by articleKey. */
+export function unitesVendues(items: Pick<VenteArticle, "produit_id" | "variant_id" | "pack" | "qty">[]): Map<string, number> {
+  const unites = new Map<string, number>();
+  const add = (key: string, qty: number) => unites.set(key, (unites.get(key) ?? 0) + qty);
+  for (const i of items) {
+    if (i.pack) for (const c of i.pack.composants) add(cleComposant(c), c.qty * i.qty);
+    else add(articleKey(i), i.qty);
+  }
+  return unites;
+}
+
+/** Stock left once `items` are sold. */
+export function retirerDuStock(stock: BoutiqueStockItem[], items: Parameters<typeof unitesVendues>[0]): BoutiqueStockItem[] {
+  const vendus = unitesVendues(items);
+  return stock.map(p => (p.externe ? p : { ...p, quantite: p.quantite - (vendus.get(articleKey(p)) ?? 0) }));
+}
+
+/** The same product alone and in a pack may be more than what is left: says which one, or "". */
+export function stockDepasse(items: VenteArticle[], stock: BoutiqueStockItem[]): string {
+  const manque = retirerDuStock(stock, items).find(p => !p.externe && p.quantite < 0);
+  const dispo  = manque && stock.find(p => articleKey(p) === articleKey(manque))?.quantite;
+  return manque ? `Stock insuffisant pour « ${manque.nom}${manque.variant_nom ? ` — ${manque.variant_nom}` : ""} » : ${dispo} disponible${Number(dispo) > 1 ? "s" : ""}, packs compris.` : "";
+}
+
+/** Lines of the receipt: a pack is told product by product, exactly as the server saves it. */
+export function lignesVente(items: VenteArticle[]) {
+  const ligne = (l: { nom: string; reference: string; qty: number; prix: number; normal: number }, pack?: string) => ({
+    nom: l.nom, reference: l.reference, qty: l.qty, prix: l.prix, total: l.prix * l.qty,
+    ...(l.prix < l.normal ? { prix_normal: l.normal } : {}), ...(pack ? { pack } : {}),
+  });
+  return items.flatMap(i => i.pack
+    ? repartirPack(i.prix, i.pack.composants, i.qty).map(({ composant, prix, qty }) => ligne({ ...composant, prix, qty }, i.nom))
+    : [ligne(i)]);
+}
 
 /** Sale confirmations and reminders need a full 8-digit number. */
 export const hasFullPhone = (tel: string | null) => (tel ?? "").replace(/\D/g, "").length >= 8;
@@ -58,7 +95,7 @@ export const samePhone = (a: string | null, b: string | null) =>
 
 export const toArticle = (p: BoutiqueStockItem): VenteArticle => ({
   produit_id: p.produit_id, variant_id: p.variant_id ?? undefined, variant_nom: p.variant_nom ?? undefined, nom: p.nom, reference: p.reference,
-  prix: prixVente(p), catalogue: prixVente(p), normal: Number(p.prix_unitaire), stock: p.quantite, qty: 1,
+  prix: prixVente(p), catalogue: prixVente(p), normal: Number(p.prix_unitaire), stock: p.quantite, qty: 1, ...(p.pack ? { pack: p.pack } : {}),
 });
 
 export function ajouterArticle(items: VenteArticle[], p: BoutiqueStockItem): VenteArticle[] {

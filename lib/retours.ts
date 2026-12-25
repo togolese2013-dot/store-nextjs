@@ -219,7 +219,7 @@ async function insertRetour(conn: mysql.PoolConnection, venteId: number, data: R
   let echangeId: number | null = null;
   if (data.echange) {
     const vendu = await insertVente(conn, {
-      ...data.echange, points: 0,
+      ...data.echange, packs: [], points: 0,
       cle: null, client_nom: vente.client_nom, client_tel: vente.client_tel, livraison: null,
       paiements: data.echange.total > 0 ? [{ mode: data.mode, montant: data.echange.total }] : [],
       mode: data.mode, date_echeance: null, note: `Échange, retour ${reference}`, devis_id: null, attente_id: null, vendu_le: null,

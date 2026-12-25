@@ -7,7 +7,7 @@ import { formatPrice } from "@/lib/utils";
 import { garderStock, lireStock } from "@/lib/page-hors-ligne";
 import { articleKey, trouverProduit } from "@/lib/vente-brouillon";
 import { suivreEnvois } from "@/lib/ventes-hors-ligne";
-import { AMBER, Tag } from "@/components/admin/VentesTable";
+import { AMBER, GREEN, Tag } from "@/components/admin/VentesTable";
 import { INPUT } from "@/components/admin/ui";
 import PrixPromo from "@/components/admin/PrixPromo";
 import { prixVente } from "@/lib/ventes-regles";
@@ -120,13 +120,14 @@ export default function RechercheProduit({ stock, state, onRetry, onChoose, onHo
                 className="w-full px-3 py-2.5 flex items-start justify-between gap-3 rounded-[10px] text-left text-sm hover:bg-slate-100 focus:outline-none focus-visible:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
                 <span className="min-w-0">
                   <span className="block font-semibold text-slate-900 break-words leading-snug">{p.nom}</span>
-                  <span className="block mt-0.5 text-[13px] text-slate-600 break-words">{[p.variant_nom, p.reference].filter(Boolean).join(" · ")}</span>
+                  <span className="block mt-0.5 text-[13px] text-slate-600 break-words">{(p.pack ? [p.variant_nom] : [p.variant_nom, p.reference]).filter(Boolean).join(" · ")}</span>
+                  {p.pack && <Tag label="Pack" color={GREEN} />}
                   {p.entrepot_nom && <Tag label={`Ext. ${p.entrepot_nom}`} color={AMBER} />}
                 </span>
                 <span className="shrink-0 text-right">
                   <span className="block font-semibold text-slate-900 tabular-nums max-sm:[&_s]:block"><PrixPromo prix={prixVente(p)} normal={p.prix_unitaire} /></span>
                   <span className={`block mt-0.5 text-[13px] ${p.quantite <= 0 ? "text-red-700" : p.quantite <= 3 ? "text-amber-800" : "text-slate-600"}`}>
-                    {p.quantite <= 0 ? "Épuisé" : p.externe ? "Disponible" : `${p.quantite} en stock`}
+                    {p.quantite <= 0 ? "Épuisé" : p.externe ? "Disponible" : p.pack ? `${p.quantite} disponible${p.quantite > 1 ? "s" : ""}` : `${p.quantite} en stock`}
                   </span>
                 </span>
               </button>

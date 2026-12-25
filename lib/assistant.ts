@@ -5,7 +5,7 @@ import { db, formatPrice } from "./db";
 // Figures of the Assistant page. Everything here is computed from the database and read only;
 // Claude (backend/lib/daily-summary.ts) only puts these figures into words.
 
-const HISTORY_DAYS = 90; // sales looked at to estimate the pace of a product
+export const HISTORY_DAYS = 90; // sales looked at to estimate the pace of a product
 const ALERT_DAYS   = 30; // less stock than this many days: something to do
 const TARGET_DAYS  = 60; // a purchase brings the stock back to this many days
 const PERIOD_DAYS  = 30; // sales comparison and anomalies
@@ -49,7 +49,7 @@ export interface ResumeIA { jour: string; aujourdhui: boolean; resume: string; v
 
 // ─── Stock ────────────────────────────────────────────────────────────────────
 
-async function getPrevisions(): Promise<Pick<AssistantData, "acheter" | "transferer" | "sans_prevision">> {
+export async function getPrevisions(): Promise<Pick<AssistantData, "acheter" | "transferer" | "sans_prevision">> {
   // Cancelled sales give their units back. A product with variants holds its stock in them.
   const [rows] = await db.query<mysql.RowDataPacket[]>(
     `SELECT p.id, p.nom, s.unites, s.ventes,
@@ -145,8 +145,9 @@ async function getAnomalies(): Promise<Anomalie[]> {
 // ─── Sales ────────────────────────────────────────────────────────────────────
 
 // Same rule as the reports: a website order counts once delivered
-const VENTE_SQL = `f.statut <> 'annule' AND (COALESCE(f.source, '') <> 'site_order' OR EXISTS (
-  SELECT 1 FROM orders o WHERE o.id = f.order_id AND o.status = 'delivered'))
+export const VENTE_COMPTEE_SQL = `f.statut <> 'annule' AND (COALESCE(f.source, '') <> 'site_order' OR EXISTS (
+  SELECT 1 FROM orders o WHERE o.id = f.order_id AND o.status = 'delivered'))`;
+const VENTE_SQL = `${VENTE_COMPTEE_SQL}
   AND f.created_at >= NOW() - INTERVAL ${PERIOD_DAYS * 2} DAY`;
 const RECENT_SQL = `f.created_at >= NOW() - INTERVAL ${PERIOD_DAYS} DAY`;
 

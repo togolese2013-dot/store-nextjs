@@ -1,5 +1,6 @@
 import type { BoutiqueStockItem } from "./admin-db";
-import { articleKey } from "./vente-brouillon";
+import type { Pack } from "./packs-regles";
+import { retirerDuStock } from "./vente-brouillon";
 import { lireVentes } from "./ventes-hors-ligne";
 
 // What this device keeps to open the sale page without internet: the page with its files
@@ -7,7 +8,7 @@ import { lireVentes } from "./ventes-hors-ligne";
 // The sales waiting to be sent are elsewhere (ventes-hors-ligne.ts) and are never erased here.
 
 const PAGE_CACHE = "vente-hors-ligne-page", STOCK_CACHE = "vente-hors-ligne-stock"; // same name in sw-vente.js
-const PAGE = "/admin/ventes/nouvelle", STOCK = "/stock";
+const PAGE = "/admin/ventes/nouvelle", STOCK = "/stock", COMPLEMENTS = "/complements";
 
 const canCache = () => typeof window !== "undefined" && "caches" in window;
 
@@ -72,17 +73,25 @@ export async function lireStock(): Promise<{ date: string; items: BoutiqueStockI
     const saved = await (await caches.open(STOCK_CACHE)).match(STOCK);
     if (!saved) return null;
     const { date, items } = await saved.json() as { date: string; items: BoutiqueStockItem[] };
-    const vendus = new Map<string, number>();
-    for (const vente of lireVentes()) {
-      if (vente.erreur) continue; // to be corrected: its articles are chosen again
-      for (const i of vente.brouillon.items) vendus.set(articleKey(i), (vendus.get(articleKey(i)) ?? 0) + i.qty);
-    }
-    return {
-      date,
-      items: items
-        .map(p => (p.externe ? p : { ...p, quantite: p.quantite - (vendus.get(articleKey(p)) ?? 0) }))
-        .filter(p => p.externe || p.quantite > 0),
-    };
+    // Refused sales are to be corrected: their articles are chosen again
+    const vendus = lireVentes().filter(vente => !vente.erreur).flatMap(vente => vente.brouillon.items);
+    return { date, items: retirerDuStock(items, vendus).filter(p => p.externe || p.quantite > 0) };
+  } catch {
+    return null;
+  }
+}
+
+interface ComplementsGardes { packs: Pack[]; accessoires: Record<number, number[]> }
+
+export async function garderComplements(complements: ComplementsGardes): Promise<void> {
+  if (!canCache()) return;
+  await (await caches.open(STOCK_CACHE)).put(COMPLEMENTS, Response.json(complements));
+}
+
+export async function lireComplements(): Promise<ComplementsGardes | null> {
+  if (!canCache()) return null;
+  try {
+    return await (await (await caches.open(STOCK_CACHE)).match(COMPLEMENTS))?.json() ?? null;
   } catch {
     return null;
   }

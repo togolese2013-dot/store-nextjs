@@ -1,18 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, Pencil, Target } from "lucide-react";
+import { Pencil, Target } from "lucide-react";
+import EtatCommission from "@/components/admin/EtatCommission";
 import Fenetre, { Boutons, Chargement, Erreur, Flash } from "@/components/admin/Fenetre";
+import MoisNav, { moisEnLettres } from "@/components/admin/MoisNav";
 import PageHeader from "@/components/admin/PageHeader";
 import { CARD, EMPTY, INPUT, LABEL, SECONDARY } from "@/components/admin/ui";
 import { useAdminSSE } from "@/components/admin/useAdminSSE";
 import type { ObjectifVendeur } from "@/lib/objectifs";
 import { formatPrice } from "@/lib/utils";
-
-const decaler = (mois: string, n: number) => {
-  const [year, month] = mois.split("-").map(Number);
-  return new Date(Date.UTC(year, month - 1 + n, 1)).toISOString().slice(0, 7);
-};
 
 /** Sales, goal and commission of each seller. Sellers only receive their own line. */
 export default function ObjectifsManager({ moisActuel, admin }: { moisActuel: string; admin: boolean }) {
@@ -41,18 +38,17 @@ export default function ObjectifsManager({ moisActuel, admin }: { moisActuel: st
   const { subscribe } = useAdminSSE();
   useEffect(() => subscribe(e => { if (e.type === "vente") load(); }), [subscribe, load]);
 
-  const label = new Date(`${mois}-15`).toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+  function done(message: string) {
+    setFlash(message); setTimeout(() => setFlash(""), 3000); load();
+  }
+  const label = moisEnLettres(mois);
 
   return (
     <div className="space-y-5">
       <Flash message={flash} />
       <PageHeader title={admin ? "Objectifs" : "Mes objectifs"} />
 
-      <div className="flex items-center gap-2">
-        <button type="button" aria-label="Mois précédent" onClick={() => setMois(m => decaler(m, -1))} className={`${SECONDARY} w-11 !px-0`}><ChevronLeft className="w-5 h-5" /></button>
-        <p className="min-w-40 text-center font-semibold text-slate-900 first-letter:uppercase">{label}</p>
-        <button type="button" aria-label="Mois suivant" disabled={mois >= moisActuel} onClick={() => setMois(m => decaler(m, 1))} className={`${SECONDARY} w-11 !px-0`}><ChevronRight className="w-5 h-5" /></button>
-      </div>
+      <MoisNav mois={mois} max={moisActuel} onChange={setMois} />
 
       {error && <Erreur message={error} onRetry={() => load()} />}
       {!vendeurs ? !error && <Chargement /> : vendeurs.length === 0 ? (
@@ -76,19 +72,20 @@ export default function ObjectifsManager({ moisActuel, admin }: { moisActuel: st
                   <b className="font-semibold">{formatPrice(v.montant)}</b>{v.objectif > 0 ? ` sur ${formatPrice(v.objectif)}` : ", aucun objectif"}
                 </p>
                 <p className="mt-0.5 text-slate-600 tabular-nums">
-                  {v.ventes} vente{v.ventes > 1 ? "s" : ""}{v.taux > 0 && `, commission ${v.taux.toLocaleString("fr-FR")} % : `}{v.taux > 0 && <b className="font-semibold text-slate-900 whitespace-nowrap">{formatPrice(v.commission)}</b>}
+                  {v.ventes} vente{v.ventes > 1 ? "s" : ""}
                 </p>
+                {(v.taux > 0 || v.commission.periode) && <EtatCommission ligne={v.commission} mois={mois} clos={mois < moisActuel} admin={admin} onDone={done} />}
                 {admin && <button type="button" onClick={() => setEditing(v)} className={`${SECONDARY} mt-4 w-full`}><Pencil className="w-4 h-4" /> Modifier l&apos;objectif</button>}
               </li>
             );
           })}
         </ul>
       )}
-      <p className="text-[13px] text-slate-600">Ventes de la boutique, payées ou à crédit, moins les retours du mois. Les commandes du site ne comptent pas.</p>
+      <p className="text-[13px] text-slate-600">Ventes de la boutique, payées ou à crédit, moins les retours du mois. Les commandes du site ne comptent pas. La commission suit les ventes entièrement payées dans le mois.</p>
 
       {editing && (
         <Modifier vendeur={editing} mois={mois} label={label} onClose={() => setEditing(null)}
-          onSaved={() => { setEditing(null); setFlash("Objectif enregistré ✓"); setTimeout(() => setFlash(""), 3000); load(); }} />
+          onSaved={() => { setEditing(null); done("Objectif enregistré ✓"); }} />
       )}
     </div>
   );

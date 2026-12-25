@@ -231,6 +231,7 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
                           <p className="font-semibold text-slate-900 break-words leading-snug">{item.nom}</p>
                           <p className="mt-0.5 text-[13px] text-slate-600">{Math.abs(item.qty)} × {formatPrice(item.prix)}</p>
                           {item.etat && <Tag label={item.etat === "abime" ? "Abîmé" : "Remis en stock"} color={item.etat === "abime" ? RED : GREEN} />}
+                          {item.pack && <Tag label={`Pack ${item.pack}`} color={GREY} />}
                           {item.entrepot_nom && <Tag label={`Ext. ${item.entrepot_nom}`} color={AMBER} />}
                         </div>
                         <span className="shrink-0 font-semibold text-slate-900 tabular-nums">{formatPrice(item.total)}</span>
@@ -253,6 +254,7 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
                           <p className="font-semibold text-slate-900 break-words leading-snug">{item.nom}</p>
                           <p className="mt-0.5 text-[13px] text-slate-600">{item.reference}</p>
                           {item.etat && <Tag label={item.etat === "abime" ? "Abîmé" : "Remis en stock"} color={item.etat === "abime" ? RED : GREEN} />}
+                          {item.pack && <Tag label={`Pack ${item.pack}`} color={GREY} />}
                           {item.entrepot_nom && <Tag label={`Ext. ${item.entrepot_nom}`} color={AMBER} />}
                         </td>
                         <td className="px-5 py-3.5 text-right text-slate-600 tabular-nums whitespace-nowrap"><PrixPromo prix={item.prix} normal={item.prix_normal ?? item.prix} /></td>

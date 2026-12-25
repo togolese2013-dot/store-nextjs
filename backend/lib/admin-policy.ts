@@ -2,6 +2,7 @@ import express from "express";
 import type { Request, Response, NextFunction } from "express";
 import { isAllowed, type AccessRule } from "@/lib/admin-access";
 import { getSession } from "./auth";
+import { suivre } from "./journal";
 
 type Method = "get" | "post" | "put" | "patch" | "delete";
 
@@ -56,6 +57,9 @@ export const ADMIN_ROUTES: [Method, string, RouteRule][] = [
   ["get",    "/products/:id",                      PRODUCT_SCREENS],
   ["patch",  "/products/:id",                      PRODUCT_SCREENS],
   ["delete", "/products/:id",                      "own"],
+  ["get",    "/accessoires/produits",              PRODUCT_SCREENS],
+  ["get",    "/accessoires/:id",                   PRODUCT_SCREENS],
+  ["put",    "/accessoires/:id",                   PRODUCT_SCREENS],
   ["get",    "/schema/columns",                    PRODUCT_SCREENS],
   ["post",   "/schema/migrate",                    "own"],
   ["post",   "/upload",                            PRODUCT_SCREENS],
@@ -96,7 +100,7 @@ export const ADMIN_ROUTES: [Method, string, RouteRule][] = [
   ["post",   "/stock/pending/:id/approve",         "own"],
 
   // Physical shop
-  ["get",    "/stock-boutique",                    ["boutique:stock-boutique", "boutique:create_vente", "boutique:proforma"]],
+  ["get",    "/stock-boutique",                    ["boutique:stock-boutique", "boutique:create_vente", "boutique:proforma", "boutique:packs"]],
   ["get",    "/stock-boutique/entrees",            ["boutique:stock-boutique"]],
   ["post",   "/stock-boutique/mouvement",          "own"],
   ["get",    "/boutique-clients",                  ["boutique:boutique-clients", "boutique:boutique-segmentation", "boutique:create_vente", "boutique:whatsapp-campagne"]],
@@ -116,6 +120,11 @@ export const ADMIN_ROUTES: [Method, string, RouteRule][] = [
   ["get",    "/ventes/factures/:id/retour",        "own"],
   ["post",   "/ventes/factures/:id/retour",        "own"],
   ["get",    "/ventes/vendeurs",                   "own"],
+  ["get",    "/ventes/complements",                ["boutique:create_vente"]],
+  ["get",    "/packs",                             ["boutique:packs"]],
+  ["post",   "/packs",                             ["boutique:packs"]],
+  ["put",    "/packs/:id",                         ["boutique:packs"]],
+  ["delete", "/packs/:id",                         ["boutique:packs"]],
   ["get",    "/ventes/favoris",                    ["boutique:create_vente"]],
   ["get",    "/ventes/coupon",                     ["boutique:create_vente"]],
   ["get",    "/ventes/attente",                    ["boutique:create_vente"]],
@@ -166,9 +175,15 @@ export const ADMIN_ROUTES: [Method, string, RouteRule][] = [
   ["post",   "/livreur-inscriptions/:id/reject",   "admins"],
   ["get",    "/commerciaux",                       COMMERCIAUX],
   ["post",   "/commerciaux",                       COMMERCIAUX],
-  ["get",    "/commerciaux/stats",                 COMMERCIAUX],
   ["get",    "/commerciaux/commissions",           COMMERCIAUX],
-  ["patch",  "/commerciaux/commissions/:id",       COMMERCIAUX],
+  ["post",   "/commissions/valider",               "admins"],
+  ["post",   "/commissions/:id/payer",             "admins"],
+  ["delete", "/commissions/:id",                   "admins"],
+  ["get",    "/presence",                          ["boutique:presence"]],
+  ["post",   "/presence/arrivee",                  ["boutique:presence"]],
+  ["post",   "/presence/depart",                   ["boutique:presence"]],
+  ["put",    "/presence/jour",                     "admins"],
+  ["put",    "/presence/horaires",                 "admins"],
   ["patch",  "/commerciaux/:id",                   COMMERCIAUX],
   ["get",    "/commerciaux/:id/produits",          COMMERCIAUX],
   ["put",    "/commerciaux/:id/produits",          COMMERCIAUX],
@@ -240,6 +255,9 @@ export const ADMIN_ROUTES: [Method, string, RouteRule][] = [
   // Administration
   ["get",    "/settings",                          "admins"],
   ["post",   "/settings",                          "admins"],
+  ["get",    "/assistant/questions",               "admins"],
+  ["post",   "/assistant/questions",               "admins"],
+  ["get",    "/journal",                           "admins"],
   ["get",    "/security-logs",                     "own"],
   ["post",   "/backup",                            "own"],
   ["get",    "/backups",                           "own"],
@@ -258,13 +276,18 @@ export const ADMIN_ROUTES: [Method, string, RouteRule][] = [
   ["put",    "/team/:id/permissions",              "own"],
 ];
 
-async function enforce(rule: RouteRule, req: Request, res: Response, leave: () => void) {
-  if (rule === "own") return leave();
+async function enforce(action: string, rule: RouteRule, req: Request, res: Response, leave: () => void) {
+  // Every change that succeeds is noted in the history (see journal.ts)
+  const enter = async () => {
+    if (!/^(get|head|options) /.test(action)) await suivre(action, req, res);
+    leave();
+  };
+  if (rule === "own") return enter();
   try {
     const session = await getSession(req);
     if (!session) return res.status(401).json({ error: "Non autorisé." });
     if (!isAllowed(session, rule)) return res.status(403).json({ error: "Accès refusé." });
-    leave();
+    await enter();
   } catch (err) {
     console.error("[admin-policy]", err);
     res.status(500).json({ error: "Erreur serveur." });
@@ -275,10 +298,11 @@ const table = express.Router();
 for (const [method, path, rule] of ADMIN_ROUTES) {
   // "router" leaves this table, so only the first matching line is applied
   table[method](path, (req: Request, res: Response, next: NextFunction) =>
-    enforce(rule, req, res, () => next("router")));
+    enforce(`${method} ${path}`, rule, req, res, () => next("router")));
 }
 // Unknown route: closed to the team
-table.use((req: Request, res: Response, next: NextFunction) => enforce("admins", req, res, () => next("router")));
+table.use((req: Request, res: Response, next: NextFunction) =>
+  enforce(`${req.method.toLowerCase()} ${req.path}`, "admins", req, res, () => next("router")));
 
 /** To mount before the admin routes. */
 const adminPolicy = express.Router();

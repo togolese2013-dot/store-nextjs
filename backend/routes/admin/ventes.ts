@@ -15,7 +15,7 @@ import { normaliserCode } from "@/lib/coupons";
 import { creerVente } from "@/lib/vente-creation";
 import { creerRetour, previewRetour } from "@/lib/retours";
 import { isModeVente } from "@/lib/ventes-regles";
-import { actorOf, parseCle, parseId, parseLignes, parseLignesDevis, parseLignesRetour, parseMontant, parsePaiements, parsePoints, parseText, parseVenduLe } from "../../lib/ventes-input";
+import { actorOf, parseCle, parseId, parseLignes, parseLignesDevis, parseLignesRetour, parseMontant, parsePacks, parsePaiements, parsePoints, parseText, parseVenduLe } from "../../lib/ventes-input";
 import { annulerVente, encaisserCommande, previewAnnulation, supprimerVente } from "@/lib/ventes";
 import type { AdminPayload } from "../../lib/auth";
 import type { FactureFilters } from "@/lib/admin-db";
@@ -127,11 +127,12 @@ router.post("/api/admin/ventes/factures", async (req, res) => {
       throw new CreanceError("Le numéro WhatsApp du client est obligatoire (8 chiffres minimum).");
     }
     const total     = parseMontant(body.total, "Total");
-    const lignes    = parseLignes(body.items);
+    const packs     = parsePacks(body.packs);
+    const lignes    = packs.length > 0 && Array.isArray(body.items) && body.items.length === 0 ? [] : parseLignes(body.items);
     const paiements = parsePaiements(body, total);
     const paye      = paiements.reduce((sum, p) => sum + p.montant, 0);
     const vente     = await creerVente({
-      cle: parseCle(body.cle), client_nom, client_tel, lignes, paiements, total,
+      cle: parseCle(body.cle), client_nom, client_tel, lignes, packs, paiements, total,
       remise:        parseMontant(body.remise ?? 0, "Remise"),
       coupon_code:   normaliserCode(body.coupon_code) || null,
       points:        parsePoints(body.points),

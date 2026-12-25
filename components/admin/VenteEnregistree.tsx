@@ -17,7 +17,7 @@ export interface VenteFaite extends Recu {
   sousTotal: number;
   adresse:   string;
   paiements: { mode: ModeVente; montant: number }[];
-  articles:  { nom: string; reference: string; qty: number; prix: number; total: number; prix_normal?: number }[];
+  articles:  { nom: string; reference: string; qty: number; prix: number; total: number; prix_normal?: number; pack?: string }[];
 }
 
 /** Shown right after a sale: receipt, printing, next sale. */

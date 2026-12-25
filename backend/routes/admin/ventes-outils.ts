@@ -1,6 +1,6 @@
 import express from "express";
-import { getSession, type AdminPayload } from "../../lib/auth";
 import { emitAdminEvent } from "../../lib/admin-events";
+import { handle, parseMois, requireId } from "../../lib/handle";
 import { actorOf, parseId, parseMontant, parseText } from "../../lib/ventes-input";
 import { lireCoupon, normaliserCode } from "@/lib/coupons";
 import { CreanceError } from "@/lib/creances";
@@ -13,27 +13,6 @@ import { listAttente, mettreEnAttente, supprimerAttente } from "@/lib/ventes-att
 // Who may call what is set in lib/admin-policy.ts.
 
 const router = express.Router();
-
-/** Answers with what `run` returns; every failure ends in a response, never in a crash. */
-function handle(run: (req: express.Request, session: AdminPayload) => Promise<unknown>) {
-  return async (req: express.Request, res: express.Response) => {
-    try {
-      const session = await getSession(req);
-      if (!session) return res.status(401).json({ error: "Non autorisé." });
-      res.json((await run(req, session)) ?? { ok: true });
-    } catch (err) {
-      if (err instanceof CreanceError) return res.status(err.status).json({ error: err.message });
-      console.error("[ventes-outils]", err);
-      res.status(500).json({ error: "Erreur serveur." });
-    }
-  };
-}
-
-function requireId(value: unknown): number {
-  const id = parseId(value);
-  if (!id) throw new CreanceError("Identifiant invalide.");
-  return id;
-}
 
 router.get("/api/admin/ventes/favoris", handle(async () => ({ items: await getFavoris() })));
 
@@ -83,11 +62,6 @@ router.patch("/api/admin/ventes/remises/:id", handle(async (req, session) => {
 }));
 
 // ── Goals ─────────────────────────────────────────────────────────────────
-function parseMois(value: unknown): string {
-  if (typeof value !== "string" || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(value)) throw new CreanceError("Mois invalide.");
-  return value;
-}
-
 router.get("/api/admin/ventes/objectifs", handle(async (req, session) => {
   const { id, compte, admin } = actorOf(session);
   return { items: await getObjectifs(parseMois(req.query.mois), admin || !id || !compte ? undefined : { id, compte }) };

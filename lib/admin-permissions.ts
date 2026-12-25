@@ -57,6 +57,8 @@ export const ADMIN_MODULES: Record<ModuleKey, ModuleDef> = {
       { id: "retour_vente",          label: "Faire un retour ou un échange" },
       { id: "objectifs",             label: "Mes objectifs" },
       { id: "stock_ajustement",      label: "Ajuster le stock boutique" },
+      { id: "packs",                 label: "Packs" },
+      { id: "presence",              label: "Noter sa présence" },
     ],
   },
   store: {

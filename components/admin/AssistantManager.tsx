@@ -1,7 +1,9 @@
 import Link from "next/link";
-import { AlertTriangle, ChevronRight, Package, ShoppingCart, TrendingDown, TrendingUp } from "lucide-react";
+import { AlertTriangle, CalendarRange, ChevronRight, Package, ShoppingCart, TrendingDown, TrendingUp } from "lucide-react";
 import { evolution, resumeCalcule, type AssistantData, type ResumeIA } from "@/lib/assistant";
+import type { Fourchette, PrevisionVentes } from "@/lib/prevision-ventes";
 import { formatPrice } from "@/lib/utils";
+import QuestionsAssistant from "@/components/admin/QuestionsAssistant";
 
 const MAX_LINES = 8;
 
@@ -65,7 +67,27 @@ function tendance(d: AssistantData): string {
   return ca === 0 ? "Stables sur 30 jours" : `En ${ca > 0 ? "hausse" : "baisse"} de ${Math.abs(ca)} % sur 30 jours`;
 }
 
-export default function AssistantManager({ data: d, resume }: { data: AssistantData; resume: ResumeIA | null }) {
+const entre = (f: Fourchette) => `Entre ${formatPrice(f.bas)} et ${formatPrice(f.haut)}`;
+
+function Prevision({ p }: { p: PrevisionVentes }) {
+  const lignes: Line[] = [
+    ...(p.mois ? [{ key: "mois", title: formatPrice(p.mois.prevu), detail: `À la fin du mois. ${entre(p.mois)}. Déjà vendu : ${formatPrice(p.mois.realise)}` }] : []),
+    ...(p.trente ? [{ key: "trente", title: formatPrice(p.trente.prevu), detail: `Sur les 30 prochains jours. ${entre(p.trente)}` }] : []),
+    { key: "dernier", title: formatPrice(p.mois_dernier), detail: "Vendu le mois dernier" },
+  ];
+  return (
+    <Section icon={CalendarRange} title="Prévision" summary={p.mois ? `${formatPrice(p.mois.prevu)} à la fin du mois` : "Pas encore assez de ventes"}>
+      <Lines lines={lignes} />
+      <p className="text-xs text-slate-500">
+        {p.mois || p.trente
+          ? `Moyenne des mêmes jours de la semaine sur 8 semaines. ${p.ecart !== null ? `Refaite sur le passé (${p.essais} fois), cette méthode s'est trompée de ${p.ecart} % en général sur 30 jours.` : "Historique trop court pour mesurer l'erreur sur 30 jours."}`
+          : `${count(p.jours, "jour")} d'historique : il en faut environ 4 mois pour prévoir et mesurer l'erreur.`}
+      </p>
+    </Section>
+  );
+}
+
+export default function AssistantManager({ data: d, resume, prevision }: { data: AssistantData; resume: ResumeIA | null; prevision: PrevisionVentes }) {
   const stock = [
     d.acheter.length    && `${d.acheter.length} à racheter`,
     d.transferer.length && `${d.transferer.length} à transférer du magasin`,
@@ -87,7 +109,11 @@ export default function AssistantManager({ data: d, resume }: { data: AssistantD
         <p className="mt-1.5 text-base font-semibold leading-relaxed">{resume?.resume ?? resumeCalcule(d)}</p>
       </div>
 
+      <QuestionsAssistant />
+
       <div className="bg-white rounded-[12px] shadow-sm">
+        <Prevision p={prevision} />
+
         <Section icon={Package} title="Stock" summary={stock || "Rien d'urgent"}>
           <Lines title="Bientôt épuisés, magasin compris" lines={d.acheter.map(p => (
             { key: p.produit_id, title: p.nom, detail: `Reste ${jours(p.jours)} de stock`, href: `/admin/products/${p.produit_id}` }))} />

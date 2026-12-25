@@ -50,6 +50,8 @@ const PAGE_RULES: Record<string, PageRule> = {
   "ventes":                { title: "Ventes",                rule: "signed_in" },
   "ventes/nouvelle":       { title: "Créer une vente",       rule: ["boutique:create_vente"] },
   "objectifs":             { title: "Objectifs",             rule: ["boutique:objectifs"] },
+  "packs":                 { title: "Packs",                 rule: ["boutique:packs"] },
+  "presence":              { title: "Présence",              rule: ["boutique:presence"] },
   "finance":               { title: "Finance",               rule: "signed_in" },
   "creances":              { title: "Créances",              rule: "signed_in" },
   "whatsapp-campagne":     { title: "Campagnes WhatsApp",    rule: "signed_in" },
@@ -88,6 +90,7 @@ const PAGE_RULES: Record<string, PageRule> = {
   "tendances":             { title: "Tendances ventes",      rule: ["admin:tendances"] },
   "assistant":             { title: "Assistant IA",          rule: "admins" },
   "settings":              { title: "Réglages",              rule: "admins" },
+  "journal":               { title: "Historique",            rule: "admins" },
   "users":                 { title: "Utilisateurs",          rule: "super_admin" },
 };
 

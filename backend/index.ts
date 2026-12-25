@@ -51,6 +51,17 @@ import mobileMoneyRoutes    from "./routes/mobile-money";
 import { ensureAdminUsersCols, ensureUtilisateursCols, ensureOrderLivreurCols, ensureLivraisonCols, ensureTokenVersionCols, ensureIndexes, fixPendingMmOrders, ensureStockApprovalColumns } from "@/lib/admin-db";
 import adminSecurityLogsRoutes from "./routes/admin/security-logs";
 import { ensureSecurityLogsTable } from "./lib/security-log";
+import adminAssistantRoutes from "./routes/admin/assistant";
+import adminCommissionsRoutes from "./routes/admin/commissions";
+import adminPresenceRoutes from "./routes/admin/presence";
+import { ensureCommissionsSchema } from "@/lib/commissions";
+import { ensurePresenceSchema } from "@/lib/presence";
+import adminPacksRoutes from "./routes/admin/packs";
+import { ensurePacksSchema } from "@/lib/packs";
+import adminJournalRoutes from "./routes/admin/journal";
+import adminAccessoiresRoutes from "./routes/admin/accessoires";
+import { ensureAccessoiresSchema } from "@/lib/accessoires";
+import { startJournal } from "./lib/journal";
 import adminRapportsRoutes  from "./routes/admin/rapports";
 import adminTendancesRoutes        from "./routes/admin/tendances";
 import adminPerfProduitsRoutes     from "./routes/admin/performance-produits";
@@ -204,6 +215,12 @@ app.use(adminPaymentPlansRoutes);
 app.use(adminVerificationsRoutes);
 app.use(adminCommerciauxRoutes);
 app.use(adminSecurityLogsRoutes);
+app.use(adminJournalRoutes);
+app.use(adminPacksRoutes);
+app.use(adminCommissionsRoutes);
+app.use(adminPresenceRoutes);
+app.use(adminAssistantRoutes);
+app.use(adminAccessoiresRoutes);
 app.use(adminRapportsRoutes);
 app.use(adminTendancesRoutes);
 app.use(adminPerfProduitsRoutes);
@@ -324,6 +341,12 @@ try {
     console.log("[backend] clients schema OK");
   } catch (e) {
     console.error("[backend] clients schema failed:", e);
+  }
+  try {
+    await Promise.all([startJournal(), ensureAccessoiresSchema(), ensureCommissionsSchema(), ensurePresenceSchema(), ensurePacksSchema()]);
+    console.log("[backend] journal, accessories, commissions, attendance and packs schema OK");
+  } catch (e) {
+    console.error("[backend] journal, accessories, commissions, attendance or packs schema failed:", e);
   }
   startReviewNotifier();
   startDailySummary().catch(e => console.error("[daily-summary] startup error:", e));

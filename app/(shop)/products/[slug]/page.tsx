@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { finalPrice, formatPrice } from "@/lib/utils";
 import type { Product } from "@/lib/utils";
 import { apiGet } from "@/lib/api";
-import { getRelatedProductsWithDetails } from "@/lib/related-products";
+import { getAccessoiresDuSite } from "@/lib/accessoires";
 import ProductCard from "@/components/ProductCard";
 import AddToCartButton from "@/components/AddToCartButton";
 import { type Variant } from "@/components/ProductVariantSelector";
@@ -186,8 +186,8 @@ export default async function ProductPage({ params }: PageProps) {
         .catch(() => [])
     : [];
 
-  /* Recommended products (manually linked) */
-  const recommended = await getRelatedProductsWithDetails(product.id).catch(() => []);
+  /* Accessories chosen in the admin */
+  const accessoires = await getAccessoiresDuSite(product.id).catch(() => []);
 
   /* Build RecentItem for tracker */
   const recentItem = {
@@ -482,8 +482,8 @@ export default async function ProductPage({ params }: PageProps) {
           </section>
         )}
 
-        {/* ── Recommended products ── */}
-        {recommended.length > 0 && (
+        {/* ── Accessories ── */}
+        {accessoires.length > 0 && (
           <section className="mt-8 bg-gradient-to-br from-amber-50 to-orange-50 rounded-3xl border border-amber-100 shadow-sm overflow-hidden">
             {/* Section header */}
             <div className="flex items-center gap-3 px-6 sm:px-8 lg:px-10 py-5 border-b border-amber-100">
@@ -492,16 +492,16 @@ export default async function ProductPage({ params }: PageProps) {
               </div>
               <div>
                 <p className="text-[10px] font-bold uppercase tracking-widest text-amber-500 mb-0.5">
-                  Sélection pour vous
+                  À prendre avec
                 </p>
                 <h2 className="font-display text-lg font-800 text-slate-900 leading-tight">
-                  Vous aimerez aussi
+                  Accessoires compatibles
                 </h2>
               </div>
             </div>
             <div className="p-6 sm:p-8 lg:p-10">
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 lg:gap-5">
-                {recommended.map(p => <ProductCard key={p.id} product={p} floatingCart />)}
+                {accessoires.map(p => <ProductCard key={p.id} product={p} floatingCart />)}
               </div>
             </div>
           </section>

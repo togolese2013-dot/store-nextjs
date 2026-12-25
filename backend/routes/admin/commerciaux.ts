@@ -1,6 +1,9 @@
 import express from "express";
 import { db } from "@/lib/db";
 import { getSession } from "../../lib/auth";
+import { handle, parseMois, requireId } from "../../lib/handle";
+import { ensureCommissionsSchema, getCommissionsCommerciaux } from "@/lib/commissions";
+import { CreanceError, inTransaction } from "@/lib/creances";
 import type mysql from "mysql2/promise";
 
 const router = express.Router();
@@ -51,38 +54,11 @@ router.get("/api/admin/commerciaux", async (req, res) => {
     const [rows] = await pool.execute<mysql.RowDataPacket[]>(`
       SELECT
         c.*,
-        COUNT(DISTINCT cp.produit_id)                                                  AS nb_produits,
-        COUNT(DISTINCT cm.id)                                                          AS nb_ventes,
-        COALESCE(SUM(cm.montant), 0)                                                   AS total_commissions,
-        COALESCE(SUM(CASE WHEN cm.statut = 'en_attente' THEN cm.montant ELSE 0 END),0) AS commissions_en_attente
+        (SELECT COUNT(*) FROM commercial_produits cp WHERE cp.commercial_id = c.id) AS nb_produits
       FROM commerciaux c
-      LEFT JOIN commercial_produits cp ON cp.commercial_id = c.id
-      LEFT JOIN commissions          cm ON cm.commercial_id = c.id
-      GROUP BY c.id
       ORDER BY c.nom ASC
     `);
     res.json({ items: rows });
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur" });
-  }
-});
-
-// ─── GET /api/admin/commerciaux/stats ────────────────────────────────────────
-router.get("/api/admin/commerciaux/stats", async (req, res) => {
-  const session = await getSession(req);
-  if (!session) return res.status(401).json({ error: "Non autorisé." });
-  try {
-    const [[stats]] = await pool.execute<mysql.RowDataPacket[]>(`
-      SELECT
-        COUNT(DISTINCT CASE WHEN c.actif = 1 THEN c.id END)                            AS commerciaux_actifs,
-        COUNT(DISTINCT cm.id)                                                           AS ventes_total,
-        COALESCE(SUM(cm.montant), 0)                                                   AS commissions_total,
-        COALESCE(SUM(CASE WHEN cm.statut = 'paye'       THEN cm.montant ELSE 0 END),0) AS commissions_payees,
-        COALESCE(SUM(CASE WHEN cm.statut = 'en_attente' THEN cm.montant ELSE 0 END),0) AS commissions_en_attente
-      FROM commerciaux c
-      LEFT JOIN commissions cm ON cm.commercial_id = c.id
-    `);
-    res.json(stats ?? {});
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur" });
   }
@@ -122,36 +98,8 @@ router.patch("/api/admin/commerciaux/:id", async (req, res) => {
 });
 
 // ─── GET /api/admin/commerciaux/commissions ───────────────────────────────────
-router.get("/api/admin/commerciaux/commissions", async (req, res) => {
-  const session = await getSession(req);
-  if (!session) return res.status(401).json({ error: "Non autorisé." });
-  try {
-    const [rows] = await pool.execute<mysql.RowDataPacket[]>(`
-      SELECT cm.*, c.nom AS commercial_nom, c.email AS commercial_email
-      FROM commissions cm
-      JOIN commerciaux c ON c.id = cm.commercial_id
-      ORDER BY cm.created_at DESC
-    `);
-    res.json({ items: rows });
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur" });
-  }
-});
-
-// ─── PATCH /api/admin/commerciaux/commissions/:id ────────────────────────────
-router.patch("/api/admin/commerciaux/commissions/:id", async (req, res) => {
-  const session = await getSession(req);
-  if (!session) return res.status(401).json({ error: "Non autorisé." });
-  try {
-    await pool.execute(
-      "UPDATE commissions SET statut='paye', paid_at=NOW() WHERE id=?",
-      [req.params.id]
-    );
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur" });
-  }
-});
+// Validated and paid in routes/admin/commissions.ts
+router.get("/api/admin/commerciaux/commissions", handle(async req => ({ items: await getCommissionsCommerciaux(parseMois(req.query.mois)) })));
 
 // ─── GET /api/admin/commerciaux/:id/produits ─────────────────────────────────
 router.get("/api/admin/commerciaux/:id/produits", async (req, res) => {
@@ -172,20 +120,18 @@ router.get("/api/admin/commerciaux/:id/produits", async (req, res) => {
 });
 
 // ─── PUT /api/admin/commerciaux/:id/produits ─────────────────────────────────
-router.put("/api/admin/commerciaux/:id/produits", async (req, res) => {
-  const session = await getSession(req);
-  if (!session) return res.status(401).json({ error: "Non autorisé." });
-  const { produit_ids } = req.body as { produit_ids: number[] };
-  try {
-    await pool.execute("DELETE FROM commercial_produits WHERE commercial_id = ?", [req.params.id]);
-    if (Array.isArray(produit_ids) && produit_ids.length > 0) {
-      const values = produit_ids.map(pid => [Number(req.params.id), Number(pid)]);
-      await pool.query("INSERT INTO commercial_produits (commercial_id, produit_id) VALUES ?", [values]);
-    }
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur" });
-  }
-});
+router.put("/api/admin/commerciaux/:id/produits", handle(async req => {
+  const id = requireId(req.params.id);
+  if (!Array.isArray(req.body?.produit_ids)) throw new CreanceError("Liste de produits invalide.");
+  const wanted = [...new Set<number>(req.body.produit_ids.map(requireId))];
+  await ensureCommissionsSchema();
+  await inTransaction(async conn => {
+    const [[commercial]] = await conn.execute<mysql.RowDataPacket[]>("SELECT id FROM commerciaux WHERE id = ? FOR UPDATE", [id]);
+    if (!commercial) throw new CreanceError("Ce commercial n'existe plus.", 404);
+    // Products kept keep their date: only the sales made since then give a commission
+    await conn.query(`DELETE FROM commercial_produits WHERE commercial_id = ?${wanted.length ? " AND produit_id NOT IN (?)" : ""}`, [id, wanted]);
+    if (wanted.length) await conn.query("INSERT IGNORE INTO commercial_produits (commercial_id, produit_id) VALUES ?", [wanted.map(p => [id, p])]);
+  });
+}));
 
 export default router;
