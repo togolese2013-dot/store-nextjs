@@ -1,4 +1,5 @@
 import express from "express";
+import { verifierMeta } from "../lib/meta-signature";
 import { db } from "@/lib/db";
 import { getSetting } from "@/lib/admin-db";
 import { updateRelanceStatut } from "@/lib/creances";
@@ -43,7 +44,7 @@ router.get("/api/webhooks/whatsapp", async (req, res) => {
 });
 
 /* ── Réception messages entrants ───────────────────────────────────────── */
-router.post("/api/webhooks/whatsapp", async (req, res) => {
+router.post("/api/webhooks/whatsapp", verifierMeta, async (req, res) => {
   res.sendStatus(200); // acknowledge immediately — Meta retries if not 200 fast
 
   try {

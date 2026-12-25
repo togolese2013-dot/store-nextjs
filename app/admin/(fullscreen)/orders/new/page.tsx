@@ -1,12 +1,15 @@
 import { getDeliveryZones } from "@/lib/admin-db";
+import { isOrigine } from "@/lib/origines";
 import CreateOrderForm from "@/components/admin/CreateOrderForm";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 
 export const metadata = { title: "Nouvelle commande" };
 
-export default async function NewOrderPage() {
-  const zones = await getDeliveryZones(false);
+interface PageProps { searchParams: Promise<{ nom?: string; telephone?: string; origine?: string }> }
+
+export default async function NewOrderPage({ searchParams }: PageProps) {
+  const [zones, { nom, telephone, origine }] = await Promise.all([getDeliveryZones(false), searchParams]);
 
   return (
     <div className="space-y-6">
@@ -21,7 +24,7 @@ export default async function NewOrderPage() {
         </div>
       </div>
 
-      <CreateOrderForm zones={zones} />
+      <CreateOrderForm zones={zones} client={{ nom: nom ?? "", telephone: telephone ?? "" }} origine={isOrigine(origine) ? origine : undefined} />
     </div>
   );
 }

@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Activity, Archive, BarChart2, BellRing, Boxes, Building2, Check, CheckCircle2, ChevronsUpDown, Clock, CreditCard,
+  Activity, Archive, BarChart2, BellRing, Boxes, Building2, Check, CheckCircle2, ChevronsUpDown, CircleUser, Clock, CreditCard,
   DollarSign, FilePlus, FileText, FolderOpen, Gift, Globe, HandCoins, History, Image,
   LayoutGrid, Link2, LogOut, Mail, MapPin, Megaphone, MessageCircle, MoreVertical,
   Package, PackageSearch, Palette, PieChart, Settings, Share2, ShieldCheck, ShoppingCart,
   Sparkles, Star, Store, Tag, Target, Ticket, TrendingUp, Truck, UserCheck, Users,
   Warehouse, X,
 } from "lucide-react";
+import { quitterAppareil } from "@/lib/notifications-appareil";
 import { effacerPage } from "@/lib/page-hors-ligne";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AdminPermissions, ModuleKey } from "@/lib/admin-permissions";
@@ -272,6 +273,7 @@ function SidebarContent({ nom, role, poste, permissions, waUnread, onClose }: Co
   }
 
   async function logout() {
+    await quitterAppareil(); // while still signed in
     await fetch("/api/admin/auth/logout", { method: "POST" }).catch(() => {});
     await effacerPage();
     window.location.href = "/admin/login";
@@ -340,6 +342,9 @@ function SidebarContent({ nom, role, poste, permissions, waUnread, onClose }: Co
       <div className="relative m-3 mt-0 pt-2 border-t border-white/20" ref={accountRef}>
         {popover === "account" && (
           <div className={`${POPOVER} bottom-full mb-1.5`}>
+            <Link href="/admin/compte" onClick={leave} className={`${ROW} h-11 ${OPTION_IDLE}`}>
+              <CircleUser className="w-[18px] h-[18px]" /> Mon compte
+            </Link>
             <Link href="/" target="_blank" onClick={leave} className={`${ROW} h-11 ${OPTION_IDLE}`}>
               <Globe className="w-[18px] h-[18px]" /> Voir le site
             </Link>

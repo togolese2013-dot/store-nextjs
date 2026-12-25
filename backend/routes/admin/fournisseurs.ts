@@ -4,8 +4,10 @@ import { emitAdminEvent } from "../../lib/admin-events";
 import {
   listFournisseurs, createFournisseur, updateFournisseur, deleteFournisseur,
   listAchats, countAchats, getAchatStats, createAchat, getAchatById,
-  updateAchat, deleteAchat, recevoirAchat,
+  updateAchat, deleteAchat,
 } from "@/lib/admin-db";
+import { CreanceError } from "@/lib/creances";
+import { lireReception, recevoirAchat, type Arrivage } from "@/lib/receptions";
 
 const router = express.Router();
 
@@ -63,15 +65,29 @@ router.post("/api/admin/achats", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé." });
   try {
-    const { fournisseur_id, reference, date_achat, statut, note, transport, items } = req.body;
+    const { fournisseur_id, reference, date_achat, note, transport, items } = req.body;
     if (!date_achat)    return res.status(400).json({ error: "La date est obligatoire." });
     if (!items?.length) return res.status(400).json({ error: "Au moins un article est requis." });
-    const id = await createAchat({ fournisseur_id: fournisseur_id ?? null, reference: reference || undefined, date_achat, statut: statut ?? "en_attente", note: note ?? null, transport: transport ?? null, items });
+    const id = await createAchat({ fournisseur_id: fournisseur_id ?? null, reference: reference || undefined, date_achat, note: note ?? null, transport: transport ?? null, items });
     emitAdminEvent("achat");
     res.status(201).json({ ok: true, id });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
   }
+});
+
+const entier = (value: unknown) => Number.isInteger(value) && Number(value) >= 0 ? Number(value) : null;
+
+function lireArrivages(value: unknown): Arrivage[] | null {
+  if (!Array.isArray(value)) return null;
+  const lignes = value.map((l: Record<string, unknown>) => ({ id: entier(l?.id), variant_id: Number(l?.variant_id) || null, recue: entier(l?.recue), abimee: entier(l?.abimee) }));
+  return lignes.every(l => l.id !== null && l.recue !== null && l.abimee !== null) ? lignes as Arrivage[] : null;
+}
+
+router.get("/api/admin/achats/:id/reception", async (req, res) => {
+  const session = await getSession(req);
+  if (!session) return res.status(401).json({ error: "Non autorisé." });
+  res.json({ lignes: await lireReception(Number(req.params.id)) });
 });
 
 router.get("/api/admin/achats/:id", async (req, res) => {
@@ -88,12 +104,19 @@ router.patch("/api/admin/achats/:id", async (req, res) => {
   try {
     const id = Number(req.params.id);
     if (req.body.action === "recevoir") {
-      await recevoirAchat(id);
-    } else {
-      await updateAchat(id, req.body);
+      const lignes = lireArrivages(req.body.lignes);
+      if (!lignes) return res.status(400).json({ error: "Une quantité reçue est invalide." });
+      const { reference, details, termine } = await recevoirAchat(id, lignes, req.body.clore === true, Number(session.id));
+      res.locals.journal = { cible: reference, details: [...details, termine ? "Réception terminée" : "Reçu en partie"] };
+      emitAdminEvent("stock");
+      emitAdminEvent("achat");
+      return res.json({ ok: true, termine });
     }
+    await updateAchat(id, req.body);
+    emitAdminEvent("achat");
     res.json({ ok: true });
   } catch (err) {
+    if (err instanceof CreanceError) return res.status(err.status).json({ error: err.message });
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });

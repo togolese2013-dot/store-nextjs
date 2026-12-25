@@ -5,8 +5,10 @@ import { useRouter } from "next/navigation";
 import type { AdminUser, Utilisateur, Permission } from "@/lib/admin-db";
 import type { AdminPermissions, ModuleKey } from "@/lib/admin-permissions";
 import { ADMIN_MODULES } from "@/lib/admin-permissions";
+import { sendJson } from "@/lib/send-json";
+import { Confirmation } from "@/components/admin/Fenetre";
 import {
-  X, Pencil, Trash2, Loader2, ShieldCheck, Eye, EyeOff,
+  KeyRound, X, Pencil, Trash2, Loader2, ShieldCheck, Eye, EyeOff,
   Crown, UserCircle2, ChevronDown, ChevronUp, Users, Package,
   ShoppingBag, Settings, BarChart2, RefreshCw,
 } from "lucide-react";
@@ -725,11 +727,14 @@ export default function UsersManager({
   initialUtilisateurs,
   allPermissions,
   teamModules,
+  doubleAuth,
 }: {
   adminUsers:           AdminUser[];
   initialUtilisateurs:  Utilisateur[];
   allPermissions:       Permission[];
   teamModules:          Record<number, string[]>;
+  /** "admin_3" for each account that has double authentication */
+  doubleAuth:           string[];
 }) {
   const router = useRouter();
   const [tab,        setTab]        = useState<Tab>("admin-accounts");
@@ -747,6 +752,8 @@ export default function UsersManager({
   const [deleteTeam,  setDeleteTeam]  = useState<Utilisateur | null>(null);
   const [permsTeam,   setPermsTeam]   = useState<Utilisateur | null>(null);
   const [togglingT,   setTogglingT]   = useState<number | null>(null);
+
+  const [reset, setReset] = useState<{ nom: string; url: string } | null>(null);
 
   void allPermissions; void teamModules;
 
@@ -902,6 +909,13 @@ export default function UsersManager({
                       Accès
                     </button>
                   )}
+                  {doubleAuth.includes(`admin_${u.id}`) && (
+                    <button onClick={() => setReset({ nom: u.nom, url: `/api/admin/users/${u.id}/double-auth` })}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-amber-700 hover:bg-amber-50 transition-colors"
+                      title="Réinitialiser la double authentification" aria-label="Réinitialiser la double authentification">
+                      <KeyRound className="w-4 h-4" />
+                    </button>
+                  )}
                   <button onClick={() => setEditAdmin(u)}
                     className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
                     title="Modifier"
@@ -989,6 +1003,13 @@ export default function UsersManager({
                       Accès
                     </button>
                   )}
+                  {doubleAuth.includes(`staff_${u.id}`) && (
+                    <button onClick={() => setReset({ nom: u.nom, url: `/api/admin/team/${u.id}/double-auth` })}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-amber-700 hover:bg-amber-50 transition-colors"
+                      title="Réinitialiser la double authentification" aria-label="Réinitialiser la double authentification">
+                      <KeyRound className="w-4 h-4" />
+                    </button>
+                  )}
                   <button onClick={() => setEditTeam(u)}
                     className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors" title="Modifier">
                     <Pencil className="w-4 h-4" />
@@ -1005,6 +1026,17 @@ export default function UsersManager({
       )}
 
       {/* ── Modals ── */}
+      {reset && (
+        <Confirmation title="Réinitialiser la double authentification" subtitle={reset.nom} actionLabel="Réinitialiser" danger
+          message="À faire si cette personne a perdu son téléphone et ses codes de secours. Seul le mot de passe sera demandé jusqu'à une nouvelle activation."
+          onConfirm={async () => {
+            const { error } = await sendJson(reset.url, "DELETE");
+            if (error) return error;
+            setReset(null); router.refresh();
+            return null;
+          }}
+          onClose={() => setReset(null)} />
+      )}
       {showCreate  && <AdminUserFormModal user={null}       onClose={() => setShowCreate(false)} />}
       {editAdmin   && <AdminUserFormModal user={editAdmin}  onClose={() => setEditAdmin(null)} />}
       {permsAdmin  && <AdminPermissionsModal user={permsAdmin} onClose={() => setPermsAdmin(null)} />}

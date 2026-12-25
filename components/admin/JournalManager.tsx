@@ -1,14 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { History } from "lucide-react";
+import { History, Loader2, ShieldCheck } from "lucide-react";
 import type { Personne } from "@/lib/journal";
+import type { EtatChaine } from "@/lib/journal-chaine";
 import { DOMAINES, type LigneJournal } from "@/lib/journal-regles";
 import { Champ, Liste } from "@/components/admin/Champ";
 import { Chargement, Erreur } from "@/components/admin/Fenetre";
 import PageHeader from "@/components/admin/PageHeader";
 import Pagination from "@/components/admin/Pagination";
-import { CARD, EMPTY, INPUT } from "@/components/admin/ui";
+import { CARD, EMPTY, INPUT, SECONDARY } from "@/components/admin/ui";
 
 interface Data { items: LigneJournal[]; total: number; limit: number; personnes: Personne[] }
 
@@ -98,7 +99,45 @@ export default function JournalManager() {
           <Pagination offset={offset} limit={data.limit} total={data.total} label="actions" loading={loading} onChange={setOffset} />
         </div>
       )}
-      <p className="text-[13px] text-slate-600">Gardé 12 mois. Les mots de passe ne sont jamais notés.</p>
+      <Verification />
+    </div>
+  );
+}
+
+/** Checks that no line was changed or removed since it was written. */
+function Verification() {
+  const [etat,    setEtat]    = useState<EtatChaine | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error,   setError]   = useState("");
+
+  async function verifier() {
+    setLoading(true); setError(""); setEtat(null);
+    try {
+      const res  = await fetch("/api/admin/journal/verification", { cache: "no-store" });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error);
+      setEtat(body);
+    } catch (err) {
+      setError((err as Error).message || "La vérification n'a pas abouti.");
+    }
+    setLoading(false);
+  }
+
+  return (
+    <div className={`${CARD} p-4 space-y-3`}>
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="flex-1 min-w-56 text-[13px] text-slate-600">Rien n&apos;est effacé. Les mots de passe ne sont jamais notés.</p>
+        <button type="button" onClick={verifier} disabled={loading} className={SECONDARY}>
+          {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />} Vérifier l&apos;historique
+        </button>
+      </div>
+      {error && <Erreur message={error} />}
+      {etat && (etat.rupture ? (
+        <Erreur message={`Une ligne a été modifiée ou supprimée vers le ${jour(etat.rupture.date)} à ${heure(etat.rupture.date)}. Comparez avec une sauvegarde.`} />
+      ) : (
+        <p role="status" className="text-sm font-semibold text-emerald-800">Aucune modification : {etat.lignes.toLocaleString("fr-FR")} lignes vérifiées.</p>
+      ))}
+      {etat && !etat.verrou && <p className="text-sm text-amber-800">Le verrou de la base n&apos;est pas encore posé : une modification serait vue ici, mais pas empêchée.</p>}
     </div>
   );
 }

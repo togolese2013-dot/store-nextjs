@@ -47,3 +47,31 @@ self.addEventListener("fetch", event => {
     event.respondWith(kept(url.pathname).then(file => file || fetch(request)));
   }
 });
+
+// ── Notifications (sent by backend/lib/notifications.ts) ─────────────────────
+self.addEventListener("push", event => {
+  let message = {};
+  try { message = event.data?.json() ?? {}; } catch { /* shown without its text */ }
+  event.waitUntil(self.registration.showNotification(message.titre || "Togolese Shop", {
+    body: message.texte || "",
+    icon: "/icons/icon-192.png",
+    badge: "/icons/icon-192.png",
+    tag: message.tag || undefined,
+    renotify: Boolean(message.tag),
+    data: { url: message.url },
+  }));
+});
+
+self.addEventListener("notificationclick", event => {
+  event.notification.close();
+  const url = new URL(event.notification.data?.url || "/admin", self.location.origin);
+  if (url.origin !== self.location.origin || !url.pathname.startsWith("/admin")) return;
+  event.waitUntil((async () => {
+    const pages = await self.clients.matchAll({ type: "window" });
+    // A sale being typed must not be replaced
+    const libre = pages.find(p => !new URL(p.url).pathname.startsWith(PAGE));
+    if (!libre) return self.clients.openWindow(url.href);
+    await libre.focus();
+    return libre.navigate(url.href);
+  })());
+});

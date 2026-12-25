@@ -3,7 +3,8 @@ import { getSession } from "../../lib/auth";
 import { emitAdminEvent } from "../../lib/admin-events";
 import { hasPageAccess } from "@/lib/admin-permissions";
 import { getProducts, getProductCount, getProductStatusCounts, getCategories, db, produitCols, invalidateProduitColsCache } from "@/lib/db";
-import { getStockStats } from "@/lib/admin-db";
+import { getStockBoutiqueList, getStockStats } from "@/lib/admin-db";
+import { prixVente } from "@/lib/ventes-regles";
 import type mysql from "mysql2/promise";
 
 const router = express.Router();
@@ -317,8 +318,11 @@ router.get("/api/admin/products/search", async (req, res) => {
   if (!session) return res.status(401).json({ error: "Non autorisé." });
   const q     = (req.query.q as string) || "";
   const limit = Math.min(50, Number(req.query.limit) || 20);
-  const products = await getProducts({ search: q, limit, includeInactive: false });
-  res.json({ products });
+  // Same rows as the sale screen: one per variant, price of the day and stock of the shop
+  const { items } = await getStockBoutiqueList({ search: q, limit });
+  res.json({ products: items.map(i => ({
+    id: i.produit_id, variantId: i.variant_id ?? null, nom: i.nom, reference: i.reference, prix_unitaire: prixVente(i), stock: i.externe ? null : i.quantite,
+  })) });
 });
 
 router.get("/api/admin/products/:id", async (req, res) => {

@@ -32,10 +32,22 @@ const CRM: AccessRule            = ["crm:crm"];
 export const ADMIN_ROUTES: [Method, string, RouteRule][] = [
   // Signing in and out, own password
   ["post",   "/auth/login",                        "own"],
+  ["post",   "/auth/login/code",                   "own"],
   ["post",   "/auth/logout",                       "own"],
   ["post",   "/auth/refresh",                      "own"],
   ["get",    "/auth/me",                           "own"],
   ["patch",  "/auth/change-password",              "own"],
+
+  // Own devices, choices and double authentication
+  ["get",    "/compte/double-auth",                "signed_in"],
+  ["post",   "/compte/double-auth/preparer",       "signed_in"],
+  ["post",   "/compte/double-auth/activer",        "signed_in"],
+  ["delete", "/compte/double-auth",                "signed_in"],
+  ["get",    "/notifications",                     "signed_in"],
+  ["put",    "/notifications",                     "signed_in"],
+  ["post",   "/notifications/appareil",            "signed_in"],
+  ["delete", "/notifications/appareil",            "signed_in"],
+  ["post",   "/notifications/essai",               "signed_in"],
 
   // Live updates (filtered per account in the route)
   ["get",    "/sse",                               "own"],
@@ -83,6 +95,7 @@ export const ADMIN_ROUTES: [Method, string, RouteRule][] = [
   ["get",    "/achats",                            ACHATS],
   ["post",   "/achats",                            ACHATS],
   ["get",    "/achats/:id",                        ACHATS],
+  ["get",    "/achats/:id/reception",              ACHATS],
   ["patch",  "/achats/:id",                        ACHATS],
   ["delete", "/achats/:id",                        ACHATS],
 
@@ -258,6 +271,7 @@ export const ADMIN_ROUTES: [Method, string, RouteRule][] = [
   ["get",    "/assistant/questions",               "admins"],
   ["post",   "/assistant/questions",               "admins"],
   ["get",    "/journal",                           "admins"],
+  ["get",    "/journal/verification",              "admins"],
   ["get",    "/security-logs",                     "own"],
   ["post",   "/backup",                            "own"],
   ["get",    "/backups",                           "own"],
@@ -266,12 +280,14 @@ export const ADMIN_ROUTES: [Method, string, RouteRule][] = [
   ["post",   "/users",                             "own"],
   ["patch",  "/users/:id",                         "own"],
   ["delete", "/users/:id",                         "own"],
+  ["delete", "/users/:id/double-auth",             "own"],
   ["get",    "/users/:id/permissions",             "own"],
   ["put",    "/users/:id/permissions",             "own"],
   ["get",    "/team",                              "own"],
   ["post",   "/team",                              "own"],
   ["patch",  "/team/:id",                          "own"],
   ["delete", "/team/:id",                          "own"],
+  ["delete", "/team/:id/double-auth",              "own"],
   ["get",    "/team/:id/permissions",              "own"],
   ["put",    "/team/:id/permissions",              "own"],
 ];

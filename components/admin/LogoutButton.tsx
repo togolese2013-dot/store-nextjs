@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Loader2, LogOut } from "lucide-react";
+import { quitterAppareil } from "@/lib/notifications-appareil";
 import { effacerPage } from "@/lib/page-hors-ligne";
 
 export default function LogoutButton() {
@@ -11,6 +12,7 @@ export default function LogoutButton() {
   async function logout() {
     setBusy(true); setError(false);
     try {
+      await quitterAppareil(); // while still signed in
       const res = await fetch("/api/admin/auth/logout", { method: "POST", credentials: "include" });
       if (!res.ok) throw new Error(`Logout failed: ${res.status}`);
       await effacerPage();

@@ -6,6 +6,7 @@ import { CheckCircle2, Clock, Eye, PackageCheck, Pencil, ShoppingCart, Trash2, T
 import type { Achat, Fournisseur } from "@/lib/admin-db";
 import { sendJson } from "@/lib/send-json";
 import { formatPrice } from "@/lib/utils";
+import ReceptionAchat from "@/components/admin/ReceptionAchat";
 import { AchatDetail, AchatForm, TRANSPORTS, frDay, statutAchat, type AchatProduct } from "@/components/admin/AchatWindows";
 import { Confirmation, Erreur, Flash } from "@/components/admin/Fenetre";
 import PageHeader from "@/components/admin/PageHeader";
@@ -50,7 +51,7 @@ export default function AchatsManager({ achats, total, stats, fournisseurs, prod
     <div className="flex items-center justify-end gap-0.5">
       <button type="button" onClick={() => setWindow({ kind: "view", achat: a })} aria-label={`Voir ${a.reference}`} title="Voir" className={ICON_BUTTON}><Eye className="w-4 h-4" /></button>
       <RowMenu name={a.reference} overline={a.reference} title={a.fournisseur_nom ?? "Sans fournisseur"} amount={montant(a)} actions={[
-        ...(a.statut === "en_attente" ? [{ label: "Valider la réception", icon: PackageCheck, run: () => setWindow({ kind: "receive", achat: a }) }] : []),
+        ...(a.statut === "en_attente" ? [{ label: "Recevoir", icon: PackageCheck, run: () => setWindow({ kind: "receive", achat: a }) }] : []),
         { label: "Modifier", icon: Pencil, run: () => setWindow({ kind: "edit", achat: a }) },
         { label: "Supprimer", icon: Trash2, run: () => setWindow({ kind: "delete", achat: a }), danger: true },
       ]} />
@@ -82,7 +83,7 @@ export default function AchatsManager({ achats, total, stats, fournisseurs, prod
             <div className="lg:hidden grid md:grid-cols-2 gap-2">
               {achats.map(a => (
                 <div key={a.id} className={`min-w-0 ${CARD} p-3.5`}>
-                  <div className="flex items-center justify-between gap-2 text-xs text-slate-600"><span className="min-w-0 break-words">{[frDay(a.date_achat), a.reference].join(" · ")}</span><Tag {...statutAchat(a.statut)} /></div>
+                  <div className="flex items-center justify-between gap-2 text-xs text-slate-600"><span className="min-w-0 break-words">{[frDay(a.date_achat), a.reference].join(" · ")}</span><Tag {...statutAchat(a)} /></div>
                   <div className="mt-2 flex items-baseline justify-between gap-3">
                     <span className="min-w-0 break-words leading-snug font-semibold text-slate-900">{a.fournisseur_nom ?? "Sans fournisseur"}</span>
                     <span className="shrink-0 text-lg font-bold text-slate-900 tabular-nums">{montant(a)}</span>
@@ -108,7 +109,7 @@ export default function AchatsManager({ achats, total, stats, fournisseurs, prod
                       <td className={TD}><p className="text-slate-900">{a.reference}</p><p className="text-[13px] text-slate-600">{transport(a)}</p></td>
                       <td className={`${TD} font-semibold text-slate-900 break-words`}>{a.fournisseur_nom ?? "—"}</td>
                       <td className={`${TD} text-right font-bold text-slate-900 tabular-nums whitespace-nowrap`}>{montant(a)}</td>
-                      <td className={TD}><Tag {...statutAchat(a.statut)} /></td>
+                      <td className={TD}><Tag {...statutAchat(a)} /></td>
                       <td className="px-2 py-2">{actions(a)}</td>
                     </tr>
                   ))}
@@ -125,15 +126,7 @@ export default function AchatsManager({ achats, total, stats, fournisseurs, prod
       {(window?.kind === "new" || window?.kind === "edit") && (
         <AchatForm achat={window.kind === "edit" ? window.achat : null} fournisseurs={fournisseurs} products={products} onClose={close} onSaved={() => saved("Achat enregistré ✓")} />
       )}
-      {window?.kind === "receive" && (
-        <Confirmation title="Valider la réception" subtitle={window.achat.reference} message="Les quantités sont ajoutées au stock du magasin." actionLabel="Valider" onClose={close}
-          onConfirm={async () => {
-            const { error } = await sendJson(`/api/admin/achats/${window.achat.id}`, "PATCH", { action: "recevoir" });
-            if (error) return error;
-            saved("Achat reçu, stock mis à jour ✓");
-            return null;
-          }} />
-      )}
+      {window?.kind === "receive" && <ReceptionAchat achat={window.achat} onClose={close} onSaved={saved} />}
       {window?.kind === "delete" && (
         <Confirmation title="Supprimer l'achat" subtitle={window.achat.reference} actionLabel="Supprimer" danger onClose={close}
           message={window.achat.statut === "recu" ? "Le stock déjà reçu ne change pas. L'achat ne pourra pas être récupéré." : "Il ne pourra pas être récupéré."}

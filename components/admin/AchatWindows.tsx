@@ -14,7 +14,7 @@ import { AREA, INPUT, PRIMARY, SECONDARY } from "@/components/admin/ui";
 
 export interface AchatProduct { id: number; nom: string; reference: string; stock_magasin: number; stock_boutique: number }
 
-export const statutAchat = (statut: string) => statut === "recu" ? { label: "Reçu", color: GREEN } : statut === "en_attente" ? { label: "En attente", color: AMBER } : { label: statut, color: GREY };
+export const statutAchat = ({ statut, partiel }: Pick<Achat, "statut" | "partiel">) => partiel ? { label: "Reçu en partie", color: AMBER } : statut === "recu" ? { label: "Reçu", color: GREEN } : statut === "en_attente" ? { label: "En attente", color: AMBER } : { label: String(statut), color: GREY };
 export const TRANSPORTS: Record<string, string> = { avion: "Avion", bateau: "Bateau" };
 
 /** Day of a purchase, "2026-04-14": the database may give a text or a Date. */
@@ -51,7 +51,7 @@ export function AchatDetail({ achat, onClose }: { achat: Achat; onClose: () => v
   return (
     <Fenetre title={`Achat ${achat.reference}`} onClose={onClose}>
       <div className="space-y-4">
-        <Tag {...statutAchat(achat.statut)} />
+        <Tag {...statutAchat(achat)} />
         <dl className="space-y-1.5 text-sm">
           {infos.map(([label, value]) => <div key={label} className="flex justify-between gap-4"><dt className="text-slate-600">{label}</dt><dd className="min-w-0 text-right font-semibold text-slate-900 break-words">{value}</dd></div>)}
         </dl>
@@ -60,7 +60,7 @@ export function AchatDetail({ achat, onClose }: { achat: Achat; onClose: () => v
           <ul className="divide-y divide-slate-100 border-y border-slate-200">
             {items.map(item => (
               <li key={item.id} className="flex items-baseline justify-between gap-4 py-2.5 text-sm">
-                <span className="min-w-0"><span className="block font-semibold text-slate-900 break-words">{item.designation}</span><span className="text-xs text-slate-600 tabular-nums">{item.quantite} × {formatPrice(Number(item.prix_unitaire))}</span></span>
+                <span className="min-w-0"><span className="block font-semibold text-slate-900 break-words">{item.designation}</span><span className="text-xs text-slate-600 tabular-nums">{item.quantite} × {formatPrice(Number(item.prix_unitaire))}</span>{item.quantite_recue != null && <span className="block text-xs text-slate-600 tabular-nums">{item.quantite_recue} reçu{item.quantite_recue > 1 ? "s" : ""}{item.quantite_abimee ? `, ${item.quantite_abimee} abîmé${item.quantite_abimee > 1 ? "s" : ""}` : ""}</span>}</span>
                 <span className="shrink-0 font-semibold text-slate-900 tabular-nums">{formatPrice(item.quantite * item.prix_unitaire)}</span>
               </li>
             ))}
@@ -104,6 +104,8 @@ export function AchatForm({ achat, fournisseurs: initialFournisseurs, products, 
     if (items?.length) setLignes(items.map(i => ({ ...nouvelleLigne(), produit_id: i.produit_id, designation: i.designation, quantite: String(i.quantite), prix: String(Number(i.prix_unitaire)) })));
   }, [items]);
 
+  // Counted lines stay as they are
+  const commencee = Boolean(items?.some(i => i.quantite_recue || i.quantite_abimee));
   const options: Option[] = products.map(p => ({ key: String(p.id), id: p.id, nom: p.nom, reference: p.reference, detail: `Magasin ${p.stock_magasin} · Boutique ${p.stock_boutique}` }));
   const update = (key: number, patch: Partial<Ligne>) => setLignes(list => list.map(l => l.key === key ? { ...l, ...patch } : l));
   const total  = lignes.reduce((sum, l) => sum + (Number(l.quantite) || 0) * (Number(l.prix) || 0), 0);
@@ -134,8 +136,7 @@ export function AchatForm({ achat, fournisseurs: initialFournisseurs, products, 
       date_achat:     form.date,
       transport:      form.transport || null,
       note:           form.note.trim() || null,
-      ...(achat ? {} : { statut: "en_attente" }),
-      items: filled.map(l => ({ produit_id: l.produit_id, designation: l.designation.trim(), quantite: Number(l.quantite), prix_unitaire: Number(l.prix) || 0 })),
+      ...(commencee ? {} : { items: filled.map(l => ({ produit_id: l.produit_id, designation: l.designation.trim(), quantite: Number(l.quantite), prix_unitaire: Number(l.prix) || 0 })) }),
     });
     if (failure) { setError(failure); setSaving(false); return; }
     onSaved();
@@ -174,9 +175,10 @@ export function AchatForm({ achat, fournisseurs: initialFournisseurs, products, 
             <Champ label="Note" detail="facultatif"><textarea value={form.note} rows={2} onChange={e => setForm({ ...form, note: e.target.value })} className={AREA} /></Champ>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-2" inert={commencee}>
             <h3 className="text-base font-bold text-slate-900">Articles</h3>
-            {achat?.statut === "recu" && <p className="text-sm text-slate-600">Achat déjà reçu : changer les quantités ici ne change pas le stock.</p>}
+            {commencee && <p className="text-sm text-slate-600">La réception a commencé : les articles ne changent plus.</p>}
+            {achat?.statut === "recu" && !commencee && <p className="text-sm text-slate-600">Achat déjà reçu : changer les quantités ici ne change pas le stock.</p>}
             {lignes.map((l, i) => {
               const produit = products.find(p => p.id === l.produit_id);
               return (

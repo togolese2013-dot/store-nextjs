@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react";
 import { effacerPage } from "@/lib/page-hors-ligne";
-import { LABEL, PRIMARY } from "@/components/admin/ui";
+import { LABEL, PRIMARY, SECONDARY } from "@/components/admin/ui";
 
 const HOME = "/admin";
 /** Private areas the middleware can send back to this page */
@@ -34,16 +34,20 @@ export default function AdminLoginPage() {
   const [showPw,   setShowPw]   = useState(false);
   const [loading,  setLoading]  = useState(false);
   const [error,    setError]    = useState("");
+  /** Asked after the password, for the accounts with double authentication */
+  const [codeStep, setCodeStep] = useState(false);
+  const [code,     setCode]     = useState("");
+  const [remember, setRemember] = useState(true);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(""); setLoading(true);
     try {
-      const res  = await fetch("/api/admin/auth/login", {
+      const res  = await fetch(codeStep ? "/api/admin/auth/login/code" : "/api/admin/auth/login", {
         method:  "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body:    JSON.stringify({ username, password }),
+        body:    JSON.stringify(codeStep ? { code, reconnaitre: remember } : { username, password }),
       });
       const contentType = res.headers.get("content-type") ?? "";
       const data = contentType.includes("application/json")
@@ -51,7 +55,12 @@ export default function AdminLoginPage() {
         : { error: "Service indisponible. Réessayez dans un instant." };
       if (!res.ok) {
         setError(data.error || "Identifiants incorrects");
+        if (data.recommencer) setCodeStep(false);
         setLoading(false);
+        return;
+      }
+      if (data.code_requis) {
+        setCodeStep(true); setCode(""); setPassword(""); setLoading(false);
         return;
       }
       await effacerPage(); // kept by the previous account of this device
@@ -78,6 +87,21 @@ export default function AdminLoginPage() {
         )}
 
         <form onSubmit={handleSubmit} className="space-y-5">
+          {codeStep ? <>
+            <div>
+              <label htmlFor="code" className={LABEL}>Code à 6 chiffres</label>
+              <input
+                id="code" value={code} onChange={e => setCode(e.target.value)}
+                required autoFocus autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false} maxLength={20}
+                className={FIELD}
+              />
+              <p className="mt-1.5 text-xs text-slate-600">Dans votre application d&apos;authentification, ou un code de secours.</p>
+            </div>
+            <label className="flex items-center gap-3 min-h-11 text-sm text-slate-700">
+              <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} className="w-5 h-5 accent-emerald-700" />
+              Ne plus demander sur cet appareil pendant 30 jours
+            </label>
+          </> : <>
           <div>
             <label htmlFor="username" className={LABEL}>Nom d&apos;utilisateur</label>
             <input
@@ -106,14 +130,19 @@ export default function AdminLoginPage() {
             </div>
           </div>
 
+          </>}
+
           <button type="submit" disabled={loading} className={`${PRIMARY} w-full`}>
             {loading && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
-            {loading ? "Connexion en cours…" : "Se connecter"}
+            {loading ? "Connexion en cours…" : codeStep ? "Valider" : "Se connecter"}
           </button>
+          {codeStep && (
+            <button type="button" onClick={() => { setCodeStep(false); setError(""); }} className={`${SECONDARY} w-full`}>Retour</button>
+          )}
         </form>
 
         <p className="mt-6 text-center text-sm text-slate-600">
-          Mot de passe oublié ? Contactez l&apos;administrateur.
+          {codeStep ? "Téléphone perdu ? Un super administrateur peut réinitialiser votre accès." : <>Mot de passe oublié ? Contactez l&apos;administrateur.</>}
         </p>
       </div>
     </main>

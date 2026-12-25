@@ -1,5 +1,8 @@
 import type { PackArticle } from "./packs-regles";
+import type { Origine } from "./origines";
 import { db } from "./db";
+import { CreanceError } from "./creances";
+import { ensureReceptionsSchema } from "./receptions";
 import type mysql from "mysql2/promise";
 
 // Each ensure* function runs at most once per process — eliminates per-request DDL overhead
@@ -1106,13 +1109,14 @@ export interface Order {
   coupon_code:       string | null;
   coupon_remise:     number | null;
   ref_code:          string | null;
+  origine:           Origine;
   created_at:        string;
 }
 
 export async function listOrders(limit = 50, offset = 0): Promise<Order[]> {
   const [rows] = await db.query<mysql.RowDataPacket[]>(
     `SELECT id, reference, nom, telephone, adresse, zone_livraison, delivery_fee,
-            items, subtotal, total, status, statut_paiement,
+            items, subtotal, total, status, statut_paiement, origine,
             livreur_id, livraison_statut, created_at, updated_at
      FROM orders ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`
   );
@@ -1126,7 +1130,7 @@ export async function countOrders(): Promise<number> {
   return Number(rows[0]?.cnt ?? 0);
 }
 
-async function ensureOrderLifecycleCols() {
+export async function ensureOrderLifecycleCols() {
   const pool = db as mysql.Pool;
   for (const ddl of [
     "ALTER TABLE orders ADD COLUMN stock_boutique_deducted TINYINT(1) NOT NULL DEFAULT 0",
@@ -1141,17 +1145,6 @@ async function ensureOrderLifecycleCols() {
       const code = (err as { code?: string }).code;
       if (code !== "ER_DUP_FIELDNAME" && code !== "ER_NO_SUCH_TABLE") throw err;
     }
-  }
-}
-
-export async function updateOrderStatus(id: number, status: string) {
-  if (status === "delivered") {
-    await db.execute(
-      "UPDATE orders SET status = ?, delivered_at = NOW() WHERE id = ?",
-      [status, id]
-    );
-  } else {
-    await db.execute("UPDATE orders SET status = ? WHERE id = ?", [status, id]);
   }
 }
 
@@ -1277,38 +1270,11 @@ export async function getOrderById(id: number): Promise<Order | null> {
             note, items, subtotal, total, status, statut_paiement, payment_mode,
             mm_transaction_ref, lien_localisation, coupon_code, coupon_remise, ref_code,
             livreur_id, livraison_statut, stock_boutique_deducted, finance_entry_id,
-            vente_facture_id, created_at, updated_at
+            vente_facture_id, origine, created_at, updated_at
      FROM orders WHERE id = ? LIMIT 1`,
     [id]
   );
   return (rows[0] as Order) ?? null;
-}
-
-export async function createOrder(data: {
-  nom: string;
-  telephone: string;
-  adresse: string;
-  zone_livraison: string;
-  delivery_fee: number;
-  note: string;
-  items: Array<{ id: number; nom: string; reference: string; prix_unitaire?: number; prix?: number; qty: number; total: number }>;
-  subtotal: number;
-  total: number;
-}): Promise<number> {
-  await ensureOrderLifecycleCols();
-  // Generate reference CMD-YYYYMMDD-XXXX
-  const now = new Date();
-  const dateStr = now.toISOString().slice(0, 10).replace(/-/g, "");
-  const rand = Math.floor(1000 + Math.random() * 9000);
-  const reference = `CMD-${dateStr}-${rand}`;
-
-  const [result] = await db.execute<mysql.ResultSetHeader>(
-    `INSERT INTO orders (reference, nom, telephone, adresse, zone_livraison, delivery_fee, note, items, subtotal, total, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
-    [reference, data.nom, data.telephone, data.adresse, data.zone_livraison,
-     data.delivery_fee, data.note, JSON.stringify(data.items), data.subtotal, data.total]
-  );
-  return result.insertId;
 }
 
 export function parseOrderItems(items: unknown): Array<{
@@ -1426,77 +1392,6 @@ async function createOrderVente(
   }
 
   return { factureId, created, nom: String(order.nom ?? ""), telephone: String(order.telephone ?? "") };
-}
-
-export async function applyOrderDeliveredEffects(orderId: number, actor?: string): Promise<void> {
-  await ensureOrderLifecycleCols();
-  await ensureBoutiqueStockPopulated();
-  const conn = await db.getConnection();
-  try {
-    await conn.beginTransaction();
-    const [rows] = await conn.execute<mysql.RowDataPacket[]>(
-      `SELECT id, reference, items, stock_boutique_deducted
-       FROM orders WHERE id = ? FOR UPDATE`,
-      [orderId]
-    );
-    const order = rows[0];
-    if (!order || Number(order.stock_boutique_deducted ?? 0) === 1) {
-      await conn.commit();
-      return;
-    }
-
-    const items = parseOrderItems(order.items);
-    for (const item of items) {
-      const produitId = Number(item.id ?? item.produit_id ?? 0);
-      const qty = Number(item.qty ?? item.quantite ?? 1);
-      if (!produitId || qty <= 0) continue;
-
-      const [stockRows] = await conn.execute<mysql.RowDataPacket[]>(
-        "SELECT quantite FROM boutique_stock WHERE produit_id = ? LIMIT 1", [produitId]
-      );
-      const dispo = Number(stockRows[0]?.quantite ?? 0);
-      if (dispo < qty) {
-        throw new Error(`Stock boutique insuffisant pour "${item.nom ?? item.reference ?? produitId}" (dispo: ${dispo}, demandé: ${qty})`);
-      }
-    }
-
-    for (const item of items) {
-      const produitId = Number(item.id ?? item.produit_id ?? 0);
-      const qty = Number(item.qty ?? item.quantite ?? 1);
-      if (!produitId || qty <= 0) continue;
-
-      await conn.execute(
-        "UPDATE boutique_stock SET quantite = GREATEST(0, quantite - ?), updated_at = NOW() WHERE produit_id = ?",
-        [qty, produitId]
-      );
-      await conn.execute(
-        `INSERT INTO boutique_mouvements (produit_id, type, quantite, motif, ref_commande, admin_id)
-         VALUES (?,?,?,?,?,NULL)`,
-        [produitId, "sortie", qty, "Commande site livrée", order.reference]
-      );
-      try {
-        await conn.execute(
-          `UPDATE produits p
-           JOIN boutique_stock bs ON bs.produit_id = p.id
-           SET p.stock_boutique = bs.quantite
-           WHERE p.id = ?`,
-          [produitId]
-        );
-      } catch { /* stock_boutique column may not exist */ }
-    }
-
-    await conn.execute("UPDATE orders SET stock_boutique_deducted = 1 WHERE id = ?", [orderId]);
-    await conn.execute(
-      "INSERT INTO order_events (order_id, status, note, created_by) VALUES (?,?,?,?)",
-      [orderId, "stock_boutique", "Stock boutique décrémenté automatiquement", actor ?? ""]
-    );
-    await conn.commit();
-  } catch (err) {
-    await conn.rollback();
-    throw err;
-  } finally {
-    conn.release();
-  }
 }
 
 /* ─── Order Events (timeline) ─── */
@@ -2103,7 +1998,7 @@ async function getProduitColsAdmin() {
   };
 }
 
-async function ensureBoutiqueStockPopulated(): Promise<void> {
+export async function ensureBoutiqueStockPopulated(): Promise<void> {
   return runOnce("boutique_stock", async () => {
   // Create table if missing
   await db.execute(`
@@ -2841,14 +2736,13 @@ export async function markTrancheUnpaid(trancheId: number): Promise<void> {
   }
 }
 
-export async function cancelPaymentPlan(planId: number): Promise<void> {
+/** Returns the order of the plan, to be cancelled too. */
+export async function cancelPaymentPlan(planId: number): Promise<number | null> {
   await db.execute(`UPDATE payment_plans SET statut='annule' WHERE id=?`, [planId]);
   const [pRow] = await db.execute<mysql.RowDataPacket[]>(
     `SELECT order_id FROM payment_plans WHERE id=? LIMIT 1`, [planId]
   );
-  if (pRow[0]?.order_id) {
-    await db.execute(`UPDATE orders SET status='annulée' WHERE id=?`, [pRow[0].order_id]);
-  }
+  return pRow[0]?.order_id ? Number(pRow[0].order_id) : null;
 }
 
 export async function updateDevisStatut(id: number, statut: Devis["statut"]): Promise<boolean> {
@@ -3320,6 +3214,8 @@ export interface Achat {
   montant_total:  number;
   notes:          string | null;
   transport?:     "avion" | "bateau" | null;
+  /** Some articles are here, others are still expected */
+  partiel?:       number;
 }
 
 export interface AchatItem {
@@ -3330,11 +3226,16 @@ export interface AchatItem {
   designation:   string;
   quantite:      number;
   prix_unitaire: number;
+  /** null: received before the lines were counted */
+  quantite_recue:  number | null;
+  quantite_abimee: number | null;
 }
 
 export async function listAchats(limit = 50, offset = 0): Promise<Achat[]> {
+  await ensureReceptionsSchema();
   const [rows] = await db.query<mysql.RowDataPacket[]>(
-    `SELECT a.*, f.nom AS fournisseur_nom
+    `SELECT a.*, f.nom AS fournisseur_nom,
+            a.statut = 'en_attente' AND EXISTS (SELECT 1 FROM achat_items ai WHERE ai.achat_id = a.id AND (ai.quantite_recue > 0 OR ai.quantite_abimee > 0)) AS partiel
      FROM achats a
      LEFT JOIN fournisseurs f ON f.id = a.fournisseur_id
      ORDER BY a.date_achat DESC, a.id DESC
@@ -3381,7 +3282,6 @@ export async function createAchat(data: {
   fournisseur_id: number | null;
   reference?:     string;
   date_achat:     string;
-  statut:         string;
   note:           string | null;
   transport?:     string | null;
   items: Array<{ produit_id: number | null; designation: string; quantite: number; prix_unitaire: number }>;
@@ -3413,7 +3313,7 @@ export async function createAchat(data: {
     }
     const achatCols  = ["fournisseur_id","reference","date_achat","statut","montant_total","notes"];
     const achatVals: (string | number | null)[] = [
-      data.fournisseur_id ?? null, reference, data.date_achat, data.statut, montant_total, data.note ?? null,
+      data.fournisseur_id ?? null, reference, data.date_achat, "en_attente", montant_total, data.note ?? null,
     ];
     if (hasTransport) { achatCols.push("transport"); achatVals.push(data.transport ?? null); }
     const [res] = await conn.execute<mysql.ResultSetHeader>(
@@ -3437,10 +3337,6 @@ export async function createAchat(data: {
   } finally {
     conn.release();
   }
-}
-
-export async function updateAchatStatut(id: number, statut: string) {
-  await db.execute("UPDATE achats SET statut = ? WHERE id = ?", [statut, id]);
 }
 
 export async function deleteAchat(id: number) {
@@ -3478,6 +3374,10 @@ export async function updateAchat(id: number, data: {
       const montant_total = data.items.reduce((s, i) => s + i.quantite * i.prix_unitaire, 0);
       sets.push("montant_total = ?");
       vals.push(montant_total);
+      // Replacing the lines would lose what was already counted
+      const [[commencee]] = await conn.execute<mysql.RowDataPacket[]>(
+        "SELECT COUNT(*) AS n FROM achat_items WHERE achat_id = ? AND (quantite_recue > 0 OR quantite_abimee > 0)", [id]);
+      if (Number(commencee.n) > 0) throw new CreanceError("La réception a commencé : les articles ne peuvent plus être modifiés.", 409);
       await conn.execute("DELETE FROM achat_items WHERE achat_id = ?", [id]);
       if (data.items.length > 0) {
         const placeholders = data.items.map(() => "(?,?,?,?,?)").join(",");
@@ -3491,35 +3391,6 @@ export async function updateAchat(id: number, data: {
     if (sets.length) {
       vals.push(id);
       await conn.execute(`UPDATE achats SET ${sets.join(", ")} WHERE id = ?`, vals);
-    }
-    await conn.commit();
-  } catch (err) {
-    await conn.rollback();
-    throw err;
-  } finally {
-    conn.release();
-  }
-}
-
-export async function recevoirAchat(id: number) {
-  const conn = await db.getConnection();
-  try {
-    await conn.beginTransaction();
-    const [rows] = await conn.execute<mysql.RowDataPacket[]>("SELECT statut FROM achats WHERE id = ?", [id]);
-    if (!rows[0]) throw new Error("Achat introuvable.");
-    if (rows[0].statut !== "en_attente") throw new Error("Cet achat n'est pas en attente.");
-    await conn.execute("UPDATE achats SET statut = 'recu' WHERE id = ?", [id]);
-    const [items] = await conn.execute<mysql.RowDataPacket[]>(
-      "SELECT produit_id, quantite FROM achat_items WHERE achat_id = ? AND produit_id IS NOT NULL", [id]
-    );
-    if ((items as mysql.RowDataPacket[]).length > 0) {
-      const cases = (items as mysql.RowDataPacket[]).map(() => "WHEN id = ? THEN COALESCE(stock_magasin, 0) + ?").join(" ");
-      const ids   = (items as mysql.RowDataPacket[]).map(i => i.produit_id);
-      const vals  = (items as mysql.RowDataPacket[]).flatMap(i => [i.produit_id, i.quantite]);
-      await conn.execute(
-        `UPDATE produits SET stock_magasin = CASE ${cases} END WHERE id IN (${ids.map(() => "?").join(",")})`,
-        [...vals, ...ids]
-      );
     }
     await conn.commit();
   } catch (err) {

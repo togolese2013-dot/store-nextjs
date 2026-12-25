@@ -61,11 +61,14 @@ import { ensurePacksSchema } from "@/lib/packs";
 import adminJournalRoutes from "./routes/admin/journal";
 import adminAccessoiresRoutes from "./routes/admin/accessoires";
 import { ensureAccessoiresSchema } from "@/lib/accessoires";
-import { startJournal } from "./lib/journal";
+import { ensureCommandesSchema } from "@/lib/commandes";
+import { ensureJournalSchema } from "@/lib/journal";
+import { ensureReceptionsSchema } from "@/lib/receptions";
 import adminRapportsRoutes  from "./routes/admin/rapports";
 import adminTendancesRoutes        from "./routes/admin/tendances";
 import adminPerfProduitsRoutes     from "./routes/admin/performance-produits";
 import adminWhatsappInboxRoutes, { ensureWaMessagesCols } from "./routes/admin/whatsapp-inbox";
+import { garderCorps } from "./lib/meta-signature";
 import waWebhookRoutes, { ensureWaMessagesTable } from "./routes/whatsapp-webhook";
 import analyticsRoutes       from "./routes/analytics";
 import referralsRoutes       from "./routes/referrals";
@@ -77,7 +80,11 @@ import adminWaCampagneRoutes     from "./routes/admin/whatsapp-campagne";
 import adminLivreurInscriptionsRoutes from "./routes/admin/livreur-inscriptions";
 import adminEntrepotsRoutes, { ensureEntrepotsTable } from "./routes/admin/entrepots";
 import adminTombolaRoutes from "./routes/admin/tombola";
-import adminBackupRoutes   from "./routes/admin/backup";
+import adminBackupRoutes, { startSauvegardes } from "./routes/admin/backup";
+import adminCompteRoutes from "./routes/admin/compte";
+import { ensureDoubleAuthSchema } from "@/lib/double-auth";
+import adminNotificationsRoutes from "./routes/admin/notifications";
+import { startNotifications } from "./lib/notifications";
 import { startReviewNotifier } from "./lib/review-notifier";
 import { startDailySummary } from "./lib/daily-summary";
 
@@ -159,6 +166,7 @@ const loginLimiter = rateLimit({
   legacyHeaders:    false,
   message:          { error: "Trop de tentatives. Réessayez dans 15 minutes." },
   keyGenerator:     (req) => ipKeyGenerator(req.ip ?? "unknown"),
+  skip:             (req) => req.path === "/code", // needs the password first, and has its own lock
 });
 app.use("/api/admin/auth/login", loginLimiter);
 
@@ -183,7 +191,7 @@ const reviewsLimiter = rateLimit({
 });
 app.use("/api/reviews", reviewsLimiter);
 
-app.use(express.json({ limit: "15mb" }));        // 15mb — allows base64 payment screenshots (~10mb image = ~14mb b64)
+app.use(express.json({ limit: "15mb", verify: garderCorps }));        // 15mb — allows base64 payment screenshots (~10mb image = ~14mb b64)
 app.use(express.urlencoded({ extended: true, limit: "15mb" }));
 app.use(cookieParser());
 
@@ -242,6 +250,8 @@ app.use(adminLivreurInscriptionsRoutes);
 app.use(adminEntrepotsRoutes);
 app.use(adminTombolaRoutes);
 app.use(adminBackupRoutes);
+app.use(adminNotificationsRoutes);
+app.use(adminCompteRoutes);
 
 app.get("/", (_req, res) => {
   res.json({ status: "ok", service: "togolese-shop-backend" });
@@ -331,6 +341,13 @@ try {
     console.error("[backend] ensureVentesSchema failed:", e);
   }
   try {
+    await ensureCommandesSchema();
+    await ensureReceptionsSchema();
+    console.log("[backend] commandes schema OK");
+  } catch (e) {
+    console.error("[backend] ensureCommandesSchema failed:", e);
+  }
+  try {
     await ensureCaissesSchema(); // includes the closings schema
     console.log("[backend] caisses schema OK");
   } catch (e) {
@@ -343,11 +360,13 @@ try {
     console.error("[backend] clients schema failed:", e);
   }
   try {
-    await Promise.all([startJournal(), ensureAccessoiresSchema(), ensureCommissionsSchema(), ensurePresenceSchema(), ensurePacksSchema()]);
+    await Promise.all([ensureJournalSchema(), ensureAccessoiresSchema(), ensureCommissionsSchema(), ensurePresenceSchema(), ensurePacksSchema(), ensureDoubleAuthSchema()]);
     console.log("[backend] journal, accessories, commissions, attendance and packs schema OK");
   } catch (e) {
     console.error("[backend] journal, accessories, commissions, attendance or packs schema failed:", e);
   }
+  startNotifications().catch(e => console.error("[notifications] startup error:", e));
+  startSauvegardes().catch(e => console.error("[backup] startup error:", e));
   startReviewNotifier();
   startDailySummary().catch(e => console.error("[daily-summary] startup error:", e));
   // Fix old MM orders where payment was confirmed but order status stayed pending

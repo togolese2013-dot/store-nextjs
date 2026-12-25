@@ -8,8 +8,6 @@ import { finalPrice, formatPrice } from "@/lib/utils";
 import type { Product } from "@/lib/utils";
 import { useCart } from "@/context/CartContext";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "";
-
 function resolveImg(src: string | null): string | null {
   if (!src) return null;
   if (src.startsWith("http")) return src;
@@ -80,7 +78,7 @@ export default function CartSuggestions({ excludeIds = [] }: { excludeIds?: numb
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`${API_BASE}/api/products?limit=8`)
+    fetch("/api/products?limit=8")
       .then(r => r.json())
       .then(json => {
         if (cancelled) return;

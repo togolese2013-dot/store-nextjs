@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { ORIGINE_COOKIE } from "@/lib/origines";
 import { useCart } from "@/context/CartContext";
 import { calcPrice } from "@/context/CartContext";
 import { formatPrice } from "@/lib/utils";
@@ -151,6 +152,7 @@ export default function CheckoutPage() {
   const submittingRef = useRef(false); // sync guard against double-submit
   const [errors,       setErrors]       = useState<Partial<Form & { telephone: string; reference: string }>>({});
   const [submitError,  setSubmitError]  = useState("");
+  const [manquant,     setManquant]     = useState(""); // article that is no longer in stock
   const [orderedItems, setOrderedItems] = useState<typeof items>([]);
   const [orderedTotal, setOrderedTotal] = useState(0);
   const [orderRef,     setOrderRef]     = useState("");
@@ -210,6 +212,21 @@ export default function CheckoutPage() {
       .catch(() => {});
   }, []);
 
+
+  // Said before the customer pays, not after
+  const articles = JSON.stringify(selectedItems.map(i => ({ id: i.id, variantId: i.variantId, qty: i.qty })));
+  useEffect(() => {
+    if (!isHydrated || submitted || articles === "[]") return;
+    let stale = false;
+    fetch("/api/orders/stock", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: `{"items":${articles}}`,
+    })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (!stale) setManquant(d?.manquant ?? ""); })
+      .catch(() => {}); // checked again when the order is sent
+    return () => { stale = true; };
+  }, [isHydrated, submitted, articles]);
 
   useEffect(() => {
     const match = document.cookie?.match?.(/ts_ref=([^;]+)/);
@@ -381,6 +398,7 @@ export default function CheckoutPage() {
           ref_code:          refCode ?? undefined,
           coupon_code:       coupon?.code ?? undefined,
           coupon_remise:     couponDiscount > 0 ? couponDiscount : undefined,
+          origine:           document.cookie.match(new RegExp(`${ORIGINE_COOKIE}=([^;]+)`))?.[1],
           payment_mode:      payMode === "flooz" ? "moov_direct" : payMode === "yas" ? "yas_direct" : payMode === "echelonne" && nbTranches > 0 ? `${nbTranches}x` : "comptant",
           nb_tranches:       nbTranches > 0 ? nbTranches : undefined,
           mm_screenshot_b64: mmScreenshotPayload,
@@ -1196,15 +1214,15 @@ export default function CheckoutPage() {
                   <span className="font-display font-800 text-2xl text-brand-900">{formatPrice(grandTotal)}</span>
                 </div>
 
-                {submitError && (
+                {(submitError || manquant) && (
                   <div className="mb-4 px-4 py-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm font-medium">
-                    {submitError}
+                    {submitError || <>{manquant} <Link href="/cart" className="underline">Modifier le panier</Link></>}
                   </div>
                 )}
 
                 <button
                   type="submit"
-                  disabled={loading}
+                  disabled={loading || Boolean(manquant)}
                   className="w-full flex items-center justify-center gap-2.5 py-4 rounded-2xl bg-brand-900 text-white font-bold text-base hover:bg-brand-800 transition-all disabled:opacity-60"
                 >
                   {loading

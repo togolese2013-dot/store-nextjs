@@ -1,6 +1,9 @@
 import express from "express";
 import bcrypt from "bcryptjs";
 import { getSession } from "../../lib/auth";
+import { notifier, retirerAppareils } from "../../lib/notifications";
+import { logSecurityEvent } from "../../lib/security-log";
+import { oublierAppareils, retirerDoubleAuth } from "@/lib/double-auth";
 import {
   listAdminUsers, createAdminUser, updateAdminUser,
   updateAdminPassword, deleteAdminUser, getAdminByUsername, getAdminById,
@@ -93,6 +96,7 @@ router.patch("/api/admin/users/:id", async (req, res) => {
     if (password) {
       const hash = await bcrypt.hash(String(password), 12);
       await updateAdminPassword(targetId, hash);
+      await oublier("admin", targetId);
     }
 
     // Non-super_admin can only change their own password
@@ -130,6 +134,32 @@ router.delete("/api/admin/users/:id", async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });
   }
 });
+
+/** For somebody who lost both the phone and the recovery codes. Never for oneself. */
+function reinitialiser(compte: "admin" | "staff") {
+  return async (req: express.Request, res: express.Response) => {
+    const session = await requireSuperAdmin(req, res);
+    if (!session) return;
+    try {
+      const id   = Number(req.params.id);
+      const user = compte === "admin" ? await getAdminById(id) : await getUtilisateurById(id);
+      if (!user) return res.status(404).json({ error: "Compte introuvable." });
+      if (compte === "admin" && id === session.id) return res.status(400).json({ error: "Demandez à un autre super administrateur." });
+      if (!await retirerDoubleAuth({ compte, id })) return res.status(409).json({ error: "La double authentification n'est pas active sur ce compte." });
+      logSecurityEvent("double_auth_reset", user.username ?? user.nom, "", undefined, `by=${session.username}`);
+      notifier("securite", { titre: "Double authentification réinitialisée", texte: `${session.nom} l'a retirée du compte de ${user.nom}.`, url: "/admin/journal", tag: "double-auth" });
+      res.json({ ok: true });
+    } catch (err) {
+      console.error("[users] double auth", err);
+      res.status(500).json({ error: "Erreur serveur." });
+    }
+  };
+}
+router.delete("/api/admin/users/:id/double-auth", reinitialiser("admin"));
+router.delete("/api/admin/team/:id/double-auth",  reinitialiser("staff"));
+
+/** After a password chosen for somebody: known devices ask for the code again, and stop receiving notifications. */
+const oublier = (compte: "admin" | "staff", id: number) => Promise.all([oublierAppareils({ compte, id }), retirerAppareils({ compte, id })]);
 
 // Permissions routes for admin_users
 router.get("/api/admin/users/:id/permissions", async (req, res) => {
@@ -199,6 +229,7 @@ router.patch("/api/admin/team/:id", async (req, res) => {
     if (rest.actif     !== undefined) data.actif     = Number(rest.actif);
     if (motDePasse)                   data.motDePasse = await bcrypt.hash(String(motDePasse), 12);
     await updateUtilisateur(Number(req.params.id), data);
+    if (motDePasse) await oublier("staff", Number(req.params.id));
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });

@@ -7,21 +7,25 @@ export default function LivreurLoginPage() {
   const [password, setPassword] = useState("");
   const [loading,  setLoading]  = useState(false);
   const [error,    setError]    = useState("");
+  const [codeStep, setCodeStep] = useState(false); // double authentication: the code takes the place of the password
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
     setError("");
     try {
-      const res = await fetch("/api/admin/auth/login", {
+      const res = await fetch(codeStep ? "/api/admin/auth/login/code" : "/api/admin/auth/login", {
         method:      "POST",
         headers:     { "Content-Type": "application/json" },
         credentials: "include",
-        body:        JSON.stringify({ username: nom, password }),
+        body:        JSON.stringify(codeStep ? { code: password, reconnaitre: true } : { username: nom, password }),
       });
       const data = await res.json();
       if (!res.ok) {
         setError(data.error ?? "Identifiants incorrects.");
+        if (data.recommencer) { setCodeStep(false); setPassword(""); }
+      } else if (data.code_requis) {
+        setCodeStep(true); setPassword("");
       } else {
         // On subdomain: redirect to / (middleware rewrites to /livreur)
         // On main site: redirect to /livreur
@@ -90,15 +94,16 @@ export default function LivreurLoginPage() {
 
             <div>
               <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "var(--lv-ink-500)", marginBottom: 6 }}>
-                Mot de passe
+                {codeStep ? "Code à 6 chiffres de l'application" : "Mot de passe"}
               </label>
               <input
-                type="password"
+                key={codeStep ? "code" : "password"}
+                type={codeStep ? "text" : "password"}
                 value={password}
                 onChange={e => setPassword(e.target.value)}
-                placeholder="••••••••"
+                placeholder={codeStep ? "" : "••••••••"}
                 required
-                autoComplete="current-password"
+                autoComplete={codeStep ? "one-time-code" : "current-password"}
                 style={{
                   width: "100%", padding: "11px 14px",
                   borderRadius: 12, border: "1px solid var(--lv-ink-200)",

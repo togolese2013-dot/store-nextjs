@@ -20,6 +20,9 @@ export function handle(run: (req: express.Request, session: AdminPayload, res: e
   };
 }
 
+/** Administrators and team members are in two tables, where the same number may exist. */
+export const personneOf = (session: AdminPayload) => ({ compte: session.role === "staff" ? "staff" as const : "admin" as const, id: Number(session.id) });
+
 export function requireId(value: unknown): number {
   const id = parseId(value);
   if (!id) throw new CreanceError("Identifiant invalide.");

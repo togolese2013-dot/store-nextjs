@@ -9,7 +9,14 @@ import {
   getAdminById, getUtilisateurById,
 } from "@/lib/admin-db";
 import { db } from "@/lib/db";
-import { signToken, getSession, setAuthCookie, clearAuthCookie } from "../../lib/auth";
+import {
+  signToken, getSession, setAuthCookie, clearAuthCookie, setChallengeCookie, readChallengeCookie, clearChallengeCookie,
+  setDeviceCookie, readDeviceCookie, type AdminPayload,
+} from "../../lib/auth";
+import { personneOf } from "../../lib/handle";
+import { notifier, retirerAppareils } from "../../lib/notifications";
+import { attemptsLeft, isLocked, lockedMessage, MAX_ATTEMPTS, recordFailure, resetLock } from "../../lib/verrou";
+import { appareilReconnu, etatDoubleAuth, oublierAppareils, reconnaitreAppareil, verifierCode } from "@/lib/double-auth";
 import { logSecurityEvent } from "../../lib/security-log";
 import type { AdminPermissions } from "@/lib/admin-permissions";
 import type mysql from "mysql2/promise";
@@ -24,49 +31,28 @@ function getIp(req: express.Request): string {
 
 const router = express.Router();
 
-/* ── Account lockout — in-memory ─────────────────────────────────────────── */
-const MAX_ATTEMPTS  = 5;
-const LOCKOUT_MS    = 15 * 60 * 1000; // 15 minutes
-
-interface LockEntry { attempts: number; lockedUntil: number | null }
-const lockMap = new Map<string, LockEntry>();
-
-// Purge expired entries every hour to avoid memory leaks
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, entry] of lockMap) {
-    if (entry.lockedUntil && entry.lockedUntil < now) lockMap.delete(key);
+/* ── End of the sign-in ──────────────────────────────────────────────────── */
+/** `slug`: the name typed, as noted among the sign-ins. Asks for a code first when the account wants one. */
+async function finishLogin(req: express.Request, res: express.Response, slug: string, payload: AdminPayload) {
+  const personne = personneOf(payload);
+  if ((await etatDoubleAuth(personne)).active && !(await appareilReconnu(personne, readDeviceCookie(req, personne)))) {
+    await setChallengeCookie(res, slug, payload);
+    return res.json({ ok: true, code_requis: true });
   }
-}, 60 * 60 * 1000);
-
-function isLocked(slug: string): { locked: boolean; minutesLeft: number } {
-  const entry = lockMap.get(slug);
-  if (!entry?.lockedUntil) return { locked: false, minutesLeft: 0 };
-  const now = Date.now();
-  if (entry.lockedUntil > now) {
-    return { locked: true, minutesLeft: Math.ceil((entry.lockedUntil - now) / 60000) };
-  }
-  lockMap.delete(slug); // lock expired — clear
-  return { locked: false, minutesLeft: 0 };
+  return openSession(req, res, slug, payload);
 }
 
-function recordFailure(slug: string): number {
-  const entry = lockMap.get(slug) ?? { attempts: 0, lockedUntil: null };
-  entry.attempts += 1;
-  if (entry.attempts >= MAX_ATTEMPTS) {
-    entry.lockedUntil = Date.now() + LOCKOUT_MS;
-  }
-  lockMap.set(slug, entry);
-  return entry.attempts;
+async function openSession(req: express.Request, res: express.Response, slug: string, payload: AdminPayload) {
+  if (payload.role !== "staff") await updateAdminLastLogin(payload.id);
+  setAuthCookie(res, await signToken(payload));
+  logSecurityEvent("login_success", slug, getIp(req), req.headers["user-agent"], `role=${payload.role}`);
+  return res.json({ ok: true, nom: payload.nom, role: payload.role, poste: payload.poste, must_change_password: payload.must_change_password });
 }
 
-function resetLock(slug: string) {
-  lockMap.delete(slug);
-}
-
-function attemptsLeft(slug: string): number {
-  const entry = lockMap.get(slug);
-  return Math.max(0, MAX_ATTEMPTS - (entry?.attempts ?? 0));
+/** One notification per lock, and only for accounts that exist. */
+function tellLocked(attempts: number, nom: string) {
+  if (attempts !== MAX_ATTEMPTS) return;
+  notifier("securite", { titre: "Compte bloqué 15 minutes", texte: `${MAX_ATTEMPTS} essais refusés pour le compte de ${nom}.`, url: "/admin/journal", tag: "compte-bloque" });
 }
 
 /* ── Login ────────────────────────────────────────────────────────────────── */
@@ -84,7 +70,7 @@ router.post("/api/admin/auth/login", async (req, res) => {
     if (lock.locked) {
       logSecurityEvent("login_locked", slug, getIp(req), req.headers["user-agent"]);
       return res.status(429).json({
-        error: `Compte temporairement verrouillé. Réessayez dans ${lock.minutesLeft} minute${lock.minutesLeft > 1 ? "s" : ""}.`,
+        error: lockedMessage(lock.minutesLeft),
       });
     }
 
@@ -117,6 +103,7 @@ router.post("/api/admin/auth/login", async (req, res) => {
         const validTeam = await bcrypt.compare(password, teamMember.mot_de_passe);
         if (!validTeam) {
           const attempts = recordFailure(slug);
+          tellLocked(attempts, teamMember.nom);
           const remaining = Math.max(0, MAX_ATTEMPTS - attempts);
           logSecurityEvent("login_failure", slug, getIp(req), req.headers["user-agent"], `attempts=${attempts}`);
           const msg = remaining > 0
@@ -133,7 +120,7 @@ router.post("/api/admin/auth/login", async (req, res) => {
 
         const mustChange = Boolean((teamMember as unknown as { must_change_password?: number }).must_change_password);
         const tokenVersion = await getTokenVersion("utilisateurs", teamMember.id);
-        const token = await signToken({
+        return await finishLogin(req, res, slug, {
           id:                  teamMember.id,
           username:            teamMember.username ?? slug,
           email:               teamMember.email,
@@ -144,9 +131,6 @@ router.post("/api/admin/auth/login", async (req, res) => {
           must_change_password: mustChange,
           token_version:       tokenVersion,
         });
-        setAuthCookie(res, token);
-        logSecurityEvent("login_success", slug, getIp(req), req.headers["user-agent"], "role=staff");
-        return res.json({ ok: true, nom: teamMember.nom, role: "staff", poste: teamMember.poste, must_change_password: mustChange });
       }
       recordFailure(slug);
       logSecurityEvent("login_failure", slug, getIp(req), req.headers["user-agent"], "user_not_found");
@@ -156,6 +140,7 @@ router.post("/api/admin/auth/login", async (req, res) => {
     const valid = await bcrypt.compare(password, user.password_hash);
     if (!valid) {
       const attempts = recordFailure(slug);
+      tellLocked(attempts, user.nom);
       const remaining = Math.max(0, MAX_ATTEMPTS - attempts);
       logSecurityEvent("login_failure", slug, getIp(req), req.headers["user-agent"], `attempts=${attempts}`);
       const msg = remaining > 0
@@ -173,7 +158,7 @@ router.post("/api/admin/auth/login", async (req, res) => {
 
     const mustChange = Boolean(user.must_change_password);
     const tokenVersion = await getTokenVersion("admin_users", user.id);
-    const token = await signToken({
+    return await finishLogin(req, res, slug, {
       id:                  user.id,
       username:            user.username,
       email:               user.email,
@@ -184,12 +169,41 @@ router.post("/api/admin/auth/login", async (req, res) => {
       must_change_password: mustChange,
       token_version:       tokenVersion,
     });
-    await updateAdminLastLogin(user.id);
-    setAuthCookie(res, token);
-    logSecurityEvent("login_success", slug, getIp(req), req.headers["user-agent"], `role=${user.role}`);
-    return res.json({ ok: true, nom: user.nom, role: user.role, must_change_password: mustChange });
   } catch (err) {
     console.error("[admin login]", err);
+    return res.status(500).json({ error: "Erreur serveur." });
+  }
+});
+
+/** Second step, for the accounts with double authentication. */
+router.post("/api/admin/auth/login/code", async (req, res) => {
+  try {
+    const challenge = await readChallengeCookie(req);
+    if (!challenge) return res.status(401).json({ error: "Trop de temps a passé. Entrez de nouveau votre mot de passe.", recommencer: true });
+    const { slug, payload } = challenge;
+    const personne = personneOf(payload);
+    const key  = `code:${personne.compte}:${personne.id}`;
+    const lock = isLocked(key);
+    if (lock.locked) return res.status(429).json({ error: lockedMessage(lock.minutesLeft) });
+
+    // Counted before the check, so that tries sent together are counted too
+    const attempts = recordFailure(key);
+    const moyen = await verifierCode(personne, req.body?.code);
+    if (!moyen) {
+      logSecurityEvent("code_failure", slug, getIp(req), req.headers["user-agent"], `attempts=${attempts}`);
+      tellLocked(attempts, payload.nom);
+      return res.status(401).json({ error: attempts < MAX_ATTEMPTS ? "Code incorrect ou déjà utilisé." : "Compte verrouillé pour 15 minutes." });
+    }
+    resetLock(key);
+    if (moyen === "secours") {
+      logSecurityEvent("code_recovery", slug, getIp(req), req.headers["user-agent"]);
+      notifier("securite", { titre: "Code de secours utilisé", texte: `${payload.nom} s'est connecté avec un code de secours.`, url: "/admin/journal", tag: "secours" });
+    }
+    if (req.body?.reconnaitre === true) setDeviceCookie(res, personne, await reconnaitreAppareil(personne));
+    clearChallengeCookie(res);
+    return await openSession(req, res, slug, payload);
+  } catch (err) {
+    console.error("[admin login code]", err);
     return res.status(500).json({ error: "Erreur serveur." });
   }
 });
@@ -237,6 +251,7 @@ router.patch("/api/admin/auth/change-password", async (req, res) => {
     const table = session.role === "staff" ? "utilisateurs" : "admin_users";
     await incrementTokenVersion(table, Number(session.id));
     const newVersion = await getTokenVersion(table, Number(session.id));
+    await Promise.all([retirerAppareils(personneOf(session)), oublierAppareils(personneOf(session))]);
 
     // Re-issue JWT with must_change_password: false and new token_version
     const permissions = session.permissions ?? null;

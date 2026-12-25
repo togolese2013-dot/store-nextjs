@@ -4,6 +4,7 @@ const STATUS_MAP: Record<string, { label: string; cls: string }> = {
   shipped:   { label: "Expédiée",   cls: "bg-purple-100 text-purple-700" },
   delivered: { label: "Livrée",     cls: "bg-green-100 text-green-700" },
   cancelled: { label: "Annulée",    cls: "bg-red-100 text-red-700" },
+  plan_paiement: { label: "Paiement en plusieurs fois", cls: "bg-violet-100 text-violet-700" },
 };
 
 export default function OrderStatusBadge({

@@ -1,15 +1,17 @@
 import express from "express";
 import { getSession, sessionCan } from "../../lib/auth";
 import { emitAdminEvent } from "../../lib/admin-events";
+import { personneOf } from "../../lib/handle";
 import { sendWaDeliveryConfirmation } from "../../lib/whatsapp";
 import { db } from "@/lib/db";
 import type mysql from "mysql2/promise";
 import {
-  listOrders, countOrders, createOrder, addOrderEvent,
-  updateOrderStatus, updateOrderFields, getOrderById,
-  applyOrderDeliveredEffects, ensureOrderVente, invalidateVentesStats,
+  listOrders, countOrders, addOrderEvent,
+  updateOrderFields, getOrderById, ensureOrderVente, invalidateVentesStats,
 } from "@/lib/admin-db";
+import { changerArticles, changerStatut, creerCommande, reserverCommande } from "@/lib/commandes";
 import { CreanceError } from "@/lib/creances";
+import { isOrigine } from "@/lib/origines";
 import { settleOrder, supprimerCommande } from "@/lib/ventes";
 
 let _paymentColReady = false;
@@ -23,6 +25,24 @@ async function ensurePaymentColumn() {
     if ((err as { code?: string }).code !== "ER_DUP_FIELDNAME") throw err;
   }
   _paymentColReady = true;
+}
+
+/** The stock movements only know the accounts of the administrators. */
+const adminId = (session: { id: unknown; role: string }) => session.role === "staff" ? null : Number(session.id) || null;
+
+/** Articles as they are kept: the product is always known by `id`. null when one is invalid. */
+function lireItems(value: unknown) {
+  if (!Array.isArray(value) || value.length === 0) return null;
+  const items = value.map((i: Record<string, unknown>) => {
+    const qty = Number(i.qty), prix = Number(i.prix_unitaire);
+    const id  = Number(i.id ?? i.produit_id ?? i.product_id) || null;
+    const variantId = Number(i.variantId ?? i.variant_id) || null;
+    return {
+      ...(id ? { id } : {}), ...(variantId ? { variantId } : {}),
+      nom: String(i.nom ?? "").slice(0, 255), reference: String(i.reference ?? "").slice(0, 100), qty, prix_unitaire: prix, total: qty * prix,
+    };
+  });
+  return items.every(i => i.nom && Number.isInteger(i.qty) && i.qty > 0 && Number.isFinite(i.prix_unitaire) && i.prix_unitaire >= 0) ? items : null;
 }
 
 const router = express.Router();
@@ -40,24 +60,37 @@ router.get("/api/admin/orders", async (req, res) => {
 router.post("/api/admin/orders", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé." });
-  const { nom, telephone, adresse, zone_livraison, delivery_fee, note, items } = req.body;
-  if (!telephone?.trim() || !items?.length) {
+  const { nom, telephone, adresse, zone_livraison, delivery_fee, note, lien_localisation, origine } = req.body;
+  if (!telephone?.trim() || !req.body.items?.length) {
     return res.status(400).json({ error: "Téléphone et articles requis." });
   }
-  const subtotal = items.reduce((s: number, i: { total: number }) => s + i.total, 0);
+  if (!isOrigine(origine)) return res.status(400).json({ error: "Choisissez l'origine de la commande." });
+  const items = lireItems(req.body.items);
+  if (!items) return res.status(400).json({ error: "Un article est invalide." });
+  const subtotal = items.reduce((s, i) => s + i.total, 0);
   const total    = subtotal + Number(delivery_fee ?? 0);
-  const id = await createOrder({ nom, telephone, adresse, zone_livraison, delivery_fee: Number(delivery_fee ?? 0), note, items, subtotal, total });
+  let id: number, reference: string;
+  try {
+    ({ id, reference } = await creerCommande({
+      nom: nom ?? "", telephone, adresse: adresse ?? "", zone_livraison: zone_livraison ?? "", delivery_fee: Number(delivery_fee ?? 0), note: note ?? "", items, subtotal, total, origine,
+    }, adminId(session)));
+  } catch (err) {
+    if (err instanceof CreanceError) return res.status(err.status).json({ error: err.message });
+    throw err;
+  }
+  if (lien_localisation) await updateOrderFields(id, { lien_localisation: String(lien_localisation).slice(0, 500) });
   await addOrderEvent(id, "pending", "Commande créée par l'admin", session.nom);
 
   const [rows] = await (db as mysql.Pool).execute<mysql.RowDataPacket[]>(
-    "SELECT reference, created_at FROM orders WHERE id = ? LIMIT 1", [id]
+    "SELECT created_at FROM orders WHERE id = ? LIMIT 1", [id]
   );
   emitAdminEvent("commande", {
     id,
-    reference:  rows[0]?.reference  ?? `CMD-${id}`,
+    reference,
     nom:        nom                 ?? "",
     total,
     created_at: String(rows[0]?.created_at ?? new Date().toISOString().slice(0, 19).replace("T", " ")),
+    auteur:     personneOf(session),
   });
   res.json({ success: true, id });
 });
@@ -111,6 +144,7 @@ router.patch("/api/admin/orders/:id", async (req, res) => {
     if (isDelivery) {
       // Settled first: if it fails, the order stays to deliver and the admin can retry
       try {
+        await reserverCommande(id, adminId(session));
         await ensureOrderVente(id, actor);
         await settleOrder(id, actor);
       } catch (e) {
@@ -119,7 +153,12 @@ router.patch("/api/admin/orders/:id", async (req, res) => {
         return res.status(500).json({ error: "La caisse n'a pas pu être mise à jour : livraison non validée. Réessayez." });
       }
     }
-    await updateOrderStatus(id, status);
+    try {
+      await changerStatut(id, status, adminId(session));
+    } catch (e) {
+      if (e instanceof CreanceError) return res.status(e.status).json({ error: e.message });
+      throw e;
+    }
     await addOrderEvent(id, status, note ?? "", session.nom);
 
     /* PAUSE LIVRAISON — livraison auto désactivée, gestion locale uniquement
@@ -162,7 +201,6 @@ router.patch("/api/admin/orders/:id", async (req, res) => {
     await ensureOrderVente(id, actor).catch(e => console.error("[orders] ensureOrderVente failed:", e));
 
     if (isDelivery) {
-      await applyOrderDeliveredEffects(id, session.nom).catch(e => console.error("[orders] applyDelivered failed:", e));
       emitAdminEvent("finance");
       emitAdminEvent("vente");
       // WhatsApp delivery confirmation
@@ -181,8 +219,8 @@ router.patch("/api/admin/orders/:id", async (req, res) => {
           total:          Number(orderRow.total ?? 0),
         }).catch(() => {});
       }
-      emitAdminEvent("stock");
     }
+    emitAdminEvent("stock");
     emitAdminEvent("commande");
     return res.json({ ok: true });
   }
@@ -211,7 +249,7 @@ router.patch("/api/admin/orders/:id", async (req, res) => {
   if (req.body.field === "confirm_mm") {
     try {
       await ensurePaymentColumn();
-      await updateOrderStatus(id, "confirmed");
+      await changerStatut(id, "confirmed", adminId(session));
       await updateOrderFields(id, { statut_paiement: "paye" });
       const actor = { id: typeof session.id === "number" ? session.id : undefined, nom: session.nom };
       await ensureOrderVente(id, actor).catch(e => console.error("[orders] ensureOrderVente confirm_mm:", e));
@@ -228,6 +266,7 @@ router.patch("/api/admin/orders/:id", async (req, res) => {
       emitAdminEvent("vente");
       return res.json({ ok: true });
     } catch (err) {
+      if (err instanceof CreanceError) return res.status(err.status).json({ error: err.message });
       console.error("[orders] confirm_mm failed:", err);
       return res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
     }
@@ -235,20 +274,28 @@ router.patch("/api/admin/orders/:id", async (req, res) => {
 
   /* ── Full order update ── */
   if (req.body.field === "update") {
-    const { nom, telephone, adresse, zone_livraison, note, delivery_fee, items, lien_localisation } = req.body;
-    const parsedItems  = Array.isArray(items) ? items : [];
-    const subtotal     = parsedItems.reduce((s: number, i: { total: number }) => s + i.total, 0);
+    const { nom, telephone, adresse, zone_livraison, note, delivery_fee, lien_localisation } = req.body;
+    const items = lireItems(req.body.items);
+    if (!items) return res.status(400).json({ error: "Un article est invalide." });
+    const subtotal     = items.reduce((s, i) => s + i.total, 0);
     const deliveryFee  = Number(delivery_fee ?? 0);
     const total        = subtotal + deliveryFee;
+    try {
+      await changerArticles(id, items, adminId(session));
+    } catch (e) {
+      if (e instanceof CreanceError) return res.status(e.status).json({ error: e.message });
+      throw e;
+    }
     await updateOrderFields(id, {
       nom, telephone, adresse, zone_livraison, note,
       delivery_fee: deliveryFee,
       subtotal,
       total,
-      items: JSON.stringify(parsedItems),
       lien_localisation: lien_localisation ?? null,
     });
     await addOrderEvent(id, "modifiée", "Commande modifiée par l'admin", session.nom);
+    emitAdminEvent("stock");
+    emitAdminEvent("commande");
     return res.json({ ok: true });
   }
 
@@ -262,7 +309,9 @@ router.delete("/api/admin/orders/:id", async (req, res) => {
     return res.status(403).json({ error: "Accès refusé." });
   }
   try {
-    await supprimerCommande(Number(req.params.id));
+    await supprimerCommande(Number(req.params.id), { id: adminId(session), nom: session.nom });
+    emitAdminEvent("stock");
+    emitAdminEvent("commande");
     emitAdminEvent("finance");
     emitAdminEvent("vente");
     res.json({ ok: true });

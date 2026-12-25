@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { ORIGINES, type Origine } from "@/lib/origines";
 import { formatPrice } from "@/lib/utils";
 import OrderStatusBadge from "./OrderStatusBadge";
 
@@ -13,6 +14,7 @@ interface OrderRow {
   total:          number;
   status:         string;
   created_at:     string;
+  origine?:       Origine;
 }
 
 export default function OrdersTableBody({ orders }: { orders: OrderRow[] }) {
@@ -34,6 +36,7 @@ export default function OrdersTableBody({ orders }: { orders: OrderRow[] }) {
           <td data-label="Client" className="px-3 sm:px-4 py-3">
             <p className="font-semibold text-slate-900 text-xs sm:text-sm">{order.nom || "—"}</p>
             <p className="text-xs text-slate-400">{order.telephone}</p>
+            {order.origine && order.origine !== "site" && <p className="text-xs font-semibold text-emerald-800">{ORIGINES[order.origine]}</p>}
           </td>
           <td data-label="Zone" className="px-3 py-3 text-slate-500 text-xs">
             {order.zone_livraison}

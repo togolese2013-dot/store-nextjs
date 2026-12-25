@@ -5,6 +5,7 @@ import {
 } from "./admin-db";
 import type { FinanceEntry, LivraisonAdmin } from "./admin-db";
 import { caisseOf } from "./caisse-acces";
+import { rendreArticles } from "./commandes";
 import { rendreCoupon } from "./coupons";
 import { CreanceError, PAYE_SQL, ensureCreancesSchema, inTransaction, keepOlderDeposit } from "./creances";
 
@@ -412,7 +413,7 @@ async function missingByMode(conn: mysql.PoolConnection, id: number, entries: Ca
 
 async function lockOrder(conn: mysql.PoolConnection, id: number): Promise<mysql.RowDataPacket | undefined> {
   const [rows] = await conn.execute<mysql.RowDataPacket[]>(
-    `SELECT id, reference, items, subtotal, coupon_remise, payment_mode, status, finance_entry_id, vente_facture_id
+    `SELECT id, reference, items, subtotal, coupon_remise, payment_mode, status, stock_boutique_deducted, finance_entry_id, vente_facture_id
      FROM orders WHERE id = ? FOR UPDATE`, [id]
   );
   return rows[0];
@@ -519,7 +520,7 @@ export async function encaisserCommande(
 }
 
 /** Removes an order with its sale, its delivery and all its cash entries, early payments included. */
-export async function supprimerCommande(id: number): Promise<void> {
+export async function supprimerCommande(id: number, actor: Actor): Promise<void> {
   await ensureVentesSchema();
   await inTransaction(async conn => {
     const order = await lockOrder(conn, id);
@@ -539,6 +540,8 @@ export async function supprimerCommande(id: number): Promise<void> {
       "DELETE FROM finance_entries WHERE id = ? OR INSTR(description, CONVERT(? USING utf8mb4)) > 0",
       [order.finance_entry_id ?? 0, order.reference]
     );
+    // What was delivered has left the shop; the rest goes back on the shelves
+    if (order.status !== "delivered") await rendreArticles(conn, order, actor.id);
     await conn.execute("DELETE FROM livraisons_ventes WHERE order_id = ?", [id]);
     await conn.execute("DELETE FROM order_events WHERE order_id = ?", [id]);
     await conn.execute("DELETE FROM orders WHERE id = ?", [id]);

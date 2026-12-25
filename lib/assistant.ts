@@ -62,7 +62,7 @@ export async function getPrevisions(): Promise<Pick<AssistantData, "acheter" | "
               SUM(IF(type = 'sortie', quantite, -quantite)) AS unites,
               SUM(IF(type = 'sortie', 1, -1))               AS ventes
        FROM boutique_mouvements
-       WHERE (type = 'sortie' OR (type = 'entree' AND motif IN ('Annulation vente', 'Retour client')))
+       WHERE (type = 'sortie' OR (type = 'entree' AND motif IN ('Annulation vente', 'Annulation commande', 'Retour client')))
          AND created_at >= NOW() - INTERVAL ? DAY
        GROUP BY produit_id
      ) s ON s.produit_id = p.id

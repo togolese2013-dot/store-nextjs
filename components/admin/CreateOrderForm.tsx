@@ -3,6 +3,7 @@
 import { useState, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Search, Plus, Minus, Trash2, ShoppingCart, Loader2, User, Phone, MapPin, MessageSquare, Link2 } from "lucide-react";
+import { ORIGINES, type Origine } from "@/lib/origines";
 import { formatPrice } from "@/lib/utils";
 import { MOBILE_CARDS } from "./mobileCards";
 
@@ -17,11 +18,13 @@ interface Product {
   nom: string;
   reference: string;
   prix_unitaire: number;
-  stock_magasin: number;
+  variantId: number | null;
+  stock: number | null; // null: kept by a supplier
 }
 
 interface OrderItem {
-  product_id: number;
+  id: number;
+  variantId: number | null;
   nom: string;
   reference: string;
   qty: number;
@@ -37,14 +40,18 @@ interface DeliveryZone {
 
 interface Props {
   zones: DeliveryZone[];
+  /** Customer of the conversation the order comes from */
+  client?: { nom: string; telephone: string };
+  origine?: Origine;
 }
 
-export default function CreateOrderForm({ zones }: Props) {
+export default function CreateOrderForm({ zones, client, origine: origineConnue }: Props) {
   const router = useRouter();
 
   // Client fields
-  const [nom, setNom]                           = useState("");
-  const [telephone, setTelephone]               = useState("");
+  const [nom, setNom]                           = useState(client?.nom ?? "");
+  const [telephone, setTelephone]               = useState(client?.telephone ?? "");
+  const [origine, setOrigine]                   = useState<Origine | "">(origineConnue ?? "");
   const [adresse, setAdresse]                   = useState("");
   const [lienLocalisation, setLienLocalisation] = useState("");
   const [note, setNote]                         = useState("");
@@ -113,13 +120,13 @@ export default function CreateOrderForm({ zones }: Props) {
 
   function addProduct(p: Product) {
     setItems(prev => {
-      const idx = prev.findIndex(i => i.product_id === p.id);
+      const idx = prev.findIndex(i => i.id === p.id && i.variantId === p.variantId);
       if (idx >= 0) {
         const next = [...prev];
         next[idx] = { ...next[idx], qty: next[idx].qty + 1, total: (next[idx].qty + 1) * next[idx].prix_unitaire };
         return next;
       }
-      return [...prev, { product_id: p.id, nom: p.nom, reference: p.reference, qty: 1, prix_unitaire: p.prix_unitaire, total: p.prix_unitaire }];
+      return [...prev, { id: p.id, variantId: p.variantId, nom: p.nom, reference: p.reference, qty: 1, prix_unitaire: p.prix_unitaire, total: p.prix_unitaire }];
     });
     setQuery("");
     setResults([]);
@@ -143,6 +150,7 @@ export default function CreateOrderForm({ zones }: Props) {
     e.preventDefault();
     if (!telephone.trim()) { setError("Le téléphone est requis."); return; }
     if (items.length === 0) { setError("Ajoutez au moins un article."); return; }
+    if (!origine) { setError("Choisissez l'origine de la commande."); return; }
     setError("");
     setSubmitting(true);
     try {
@@ -155,9 +163,8 @@ export default function CreateOrderForm({ zones }: Props) {
           zone_livraison: zoneLivraison,
           delivery_fee: deliveryFee,
           note,
-          items: items.map(({ product_id, nom, reference, qty, prix_unitaire, total }) => ({
-            product_id, nom, reference, qty, prix_unitaire, total,
-          })),
+          origine,
+          items,
         }),
       });
       const json = await res.json();
@@ -195,14 +202,14 @@ export default function CreateOrderForm({ zones }: Props) {
               <div className="absolute z-20 w-full mt-1 bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden">
                 {results.map(p => (
                   <button
-                    key={p.id}
+                    key={`${p.id}_${p.variantId ?? 0}`}
                     type="button"
                     onClick={() => addProduct(p)}
                     className="w-full flex items-center justify-between px-4 py-3 hover:bg-brand-50 text-left transition-colors"
                   >
                     <div>
                       <p className="font-semibold text-sm text-slate-800">{p.nom}</p>
-                      <p className="text-xs text-slate-400">{p.reference} · stock: {p.stock_magasin}</p>
+                      <p className="text-xs text-slate-400">{p.reference} · {p.stock === null ? "chez le fournisseur" : `stock boutique : ${p.stock}`}</p>
                     </div>
                     <span className="font-display font-700 text-brand-600 text-sm">{formatPrice(p.prix_unitaire)}</span>
                   </button>
@@ -226,7 +233,7 @@ export default function CreateOrderForm({ zones }: Props) {
                 </thead>
                 <tbody className="divide-y divide-slate-50">
                   {items.map((item, idx) => (
-                    <tr key={item.product_id} className="hover:bg-slate-50 transition-colors">
+                    <tr key={`${item.id}_${item.variantId ?? 0}`} className="hover:bg-slate-50 transition-colors">
                       <td data-primary className="py-2.5">
                         <p className="font-semibold text-slate-800">{item.nom}</p>
                         <p className="text-xs text-slate-400">{item.reference}</p>
@@ -295,6 +302,14 @@ export default function CreateOrderForm({ zones }: Props) {
               <input value={telephone} onChange={e => setTelephone(e.target.value)} type="tel" placeholder="+228 XX XX XX XX"
                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-brand-400" />
             </div>
+          </div>
+          <div>
+            <label htmlFor="origine" className="block text-xs font-semibold text-slate-500 mb-1">Origine *</label>
+            <select id="origine" value={origine} onChange={e => setOrigine(e.target.value as Origine | "")}
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-brand-400 bg-white">
+              <option value="">Choisir…</option>
+              {Object.entries(ORIGINES).filter(([value]) => value !== "site").map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-500 mb-1">Zone de livraison</label>

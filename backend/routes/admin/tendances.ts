@@ -1,6 +1,8 @@
 import express from "express";
 import { getSession } from "../../lib/auth";
 import { db as pool } from "@/lib/db";
+import { ensureCommandesSchema } from "@/lib/commandes";
+import { isOrigine, ORIGINES } from "@/lib/origines";
 import mysql from "mysql2/promise";
 
 const router = express.Router();
@@ -183,6 +185,23 @@ router.get("/api/admin/tendances", async (req, res) => {
       pourcentage: Math.round((Number(r.montant) / totalMeth) * 1000) / 10,
     }));
 
+    // ── Ventes par origine (site, réseaux, boutique) ──────────────────────────
+    await ensureCommandesSchema();
+    const [origRows] = await pool.execute<mysql.RowDataPacket[]>(
+      `SELECT COALESCE(_so.origine, 'boutique') AS provenance,
+              COUNT(IF(f.retour_de IS NULL, 1, NULL)) AS nb_ventes, COALESCE(SUM(f.total), 0) AS ca
+       FROM factures f
+       ${SITE_JOIN}
+       WHERE YEAR(f.created_at) = ? AND f.statut != 'annule'
+         AND ${SITE_COND}
+       GROUP BY provenance
+       ORDER BY ca DESC`,
+      [annee]
+    );
+    const origines = origRows.map(r => ({
+      origine: isOrigine(r.provenance) ? ORIGINES[r.provenance] : "En boutique", nb_ventes: Number(r.nb_ventes), ca: Math.round(Number(r.ca)),
+    }));
+
     // ── Comparaison année précédente ──────────────────────────────────────────
     const [compRows] = await pool.execute<mysql.RowDataPacket[]>(
       `SELECT YEAR(f.created_at) AS annee, MONTH(f.created_at) AS mois,
@@ -210,7 +229,7 @@ router.get("/api/admin/tendances", async (req, res) => {
       annee_precedente: MOIS_LABELS.map((_, i) => caByYearMonth[prevAnnee]?.[i + 1]  ?? 0),
     };
 
-    res.json({ stats, evolution, details, top_produits: topProduits, methodes_paiement: methodesPaiement, comparaison });
+    res.json({ stats, evolution, details, top_produits: topProduits, methodes_paiement: methodesPaiement, origines, comparaison });
   } catch (err) {
     console.error("[tendances]", err);
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur" });

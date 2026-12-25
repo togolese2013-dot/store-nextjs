@@ -4,11 +4,12 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
-  ChevronLeft, Send, RefreshCw, Trash2, X,
+  ShoppingCart,  ChevronLeft, Send, RefreshCw, Trash2, X,
   Image as ImageIcon, Mic, Square,
 } from "lucide-react";
 import { Confirmation, Erreur } from "@/components/admin/Fenetre";
-import { AREA, INPUT } from "@/components/admin/ui";
+import { usePeutCommander } from "@/components/admin/CommandesWhatsapp";
+import { AREA, INPUT, SECONDARY } from "@/components/admin/ui";
 
 const ICON = "shrink-0 w-11 h-11 inline-flex items-center justify-center rounded-[10px] transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600";
 const GREY_ICON  = `${ICON} bg-slate-200/70 text-slate-700 hover:bg-slate-200`;
@@ -137,6 +138,7 @@ function VoiceButton({ onSend, onError, sending }: { onSend: (blob: Blob, mime: 
 export default function WhatsappChatPage() {
   const params  = useParams();
   const router  = useRouter();
+  const peutCommander = usePeutCommander();
   const phone   = decodeURIComponent(String(params.telefono));
 
   const [messages,  setMessages]  = useState<Message[]>([]);
@@ -268,6 +270,11 @@ export default function WhatsappChatPage() {
           <h1 className="text-lg font-bold text-slate-900 leading-tight truncate">{displayName}</h1>
           {contactName && <p className="text-sm text-slate-600">{phone}</p>}
         </div>
+        {peutCommander && (
+          <Link href={`/admin/orders/new?${new URLSearchParams({ origine: "whatsapp", telephone: phone, nom: contactName ?? "" })}`} title="Créer une commande" className={`${SECONDARY} shrink-0`}>
+            <ShoppingCart className="w-4 h-4" /> Commande
+          </Link>
+        )}
         <button type="button" aria-label="Actualiser" title="Actualiser" onClick={() => load(true)} className={GREY_ICON}><RefreshCw className="w-4 h-4" /></button>
         <button type="button" aria-label="Supprimer la conversation" title="Supprimer" onClick={() => setShowDelete(true)} className={`${ICON} text-red-700 hover:bg-red-50`}><Trash2 className="w-4 h-4" /></button>
       </div>

@@ -2,6 +2,7 @@ import { jwtVerify, SignJWT } from "jose";
 import type { Request, Response } from "express";
 import { hasPageAccess, type AdminPermissions, type ModuleKey } from "@/lib/admin-permissions";
 import { getTokenVersion } from "@/lib/admin-db";
+import { APPAREIL_JOURS, cleDerivee } from "@/lib/double-auth";
 
 export type { AdminPermissions };
 
@@ -100,16 +101,12 @@ export function sessionCan(session: AdminPayload, module: ModuleKey, page: strin
   return isAdminRole(session) || hasPageAccess(session.role, session.permissions, module, page);
 }
 
+const cookieOptions = () => ({
+  httpOnly: true, sameSite: "lax" as const, domain: cookieDomain(), secure: process.env.NODE_ENV === "production",
+});
+
 export function setAuthCookie(res: Response, token: string) {
-  const domain = cookieDomain();
-  res.cookie(COOKIE_NAME, token, {
-    httpOnly: true,
-    sameSite: "lax",
-    maxAge:   TTL * 1000,
-    path:     "/",
-    domain,
-    secure:   process.env.NODE_ENV === "production",
-  });
+  res.cookie(COOKIE_NAME, token, { ...cookieOptions(), path: "/", maxAge: TTL * 1000 });
 }
 
 export function clearAuthCookie(res: Response) {
@@ -119,3 +116,36 @@ export function clearAuthCookie(res: Response) {
     secure: process.env.NODE_ENV === "production",
   });
 }
+
+// ── Double authentication ────────────────────────────────────────────────────
+// Between the password and the code. Signed with another key: it can never be taken for a session.
+const LOGIN_PATH = "/api/admin/auth/login";
+const CHALLENGE_COOKIE = "ts_admin_code";
+const CHALLENGE_S = 5 * 60;
+
+export async function setChallengeCookie(res: Response, slug: string, payload: AdminPayload) {
+  const token = await new SignJWT({ slug, payload }).setProtectedHeader({ alg: "HS256" }).setIssuedAt()
+    .setExpirationTime(`${CHALLENGE_S}s`).sign(cleDerivee("login-code"));
+  res.cookie(CHALLENGE_COOKIE, token, { ...cookieOptions(), path: LOGIN_PATH, maxAge: CHALLENGE_S * 1000 });
+}
+
+export async function readChallengeCookie(req: Request): Promise<{ slug: string; payload: AdminPayload } | null> {
+  try {
+    const { payload } = await jwtVerify(req.cookies?.[CHALLENGE_COOKIE] ?? "", cleDerivee("login-code"));
+    return payload as unknown as { slug: string; payload: AdminPayload };
+  } catch {
+    return null;
+  }
+}
+
+export function clearChallengeCookie(res: Response) {
+  res.clearCookie(CHALLENGE_COOKIE, { ...cookieOptions(), path: LOGIN_PATH });
+}
+
+const deviceCookie = (p: { compte: string; id: number }) => `ts_admin_appareil_${p.compte}_${p.id}`;
+
+export function setDeviceCookie(res: Response, personne: { compte: string; id: number }, jeton: string) {
+  res.cookie(deviceCookie(personne), jeton, { ...cookieOptions(), path: LOGIN_PATH, maxAge: APPAREIL_JOURS * 864e5 });
+}
+
+export const readDeviceCookie = (req: Request, personne: { compte: string; id: number }): unknown => req.cookies?.[deviceCookie(personne)];

@@ -1,8 +1,10 @@
 import { db } from "@/lib/db";
+import { ajouterLigne, couper, preparerChaine } from "@/lib/journal-chaine";
 import type mysql from "mysql2/promise";
 
-export async function ensureSecurityLogsTable() {
-  await db.execute(`
+let schemaReady: Promise<void> | null = null;
+export function ensureSecurityLogsTable(): Promise<void> {
+  schemaReady ??= db.execute(`
     CREATE TABLE IF NOT EXISTS security_logs (
       id          INT AUTO_INCREMENT PRIMARY KEY,
       action      VARCHAR(50)  NOT NULL,
@@ -15,7 +17,8 @@ export async function ensureSecurityLogsTable() {
       INDEX idx_action   (action),
       INDEX idx_created  (created_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  `);
+  `).then(() => preparerChaine("security_logs")).catch(err => { schemaReady = null; throw err; });
+  return schemaReady;
 }
 
 export type SecurityAction =
@@ -23,7 +26,13 @@ export type SecurityAction =
   | "login_failure"
   | "login_locked"
   | "logout"
-  | "password_change";
+  | "password_change"
+  | "code_failure"
+  | "code_recovery"
+  | "double_auth_on"
+  | "double_auth_codes"
+  | "double_auth_off"
+  | "double_auth_reset";
 
 export async function logSecurityEvent(
   action:     SecurityAction,
@@ -33,12 +42,12 @@ export async function logSecurityEvent(
   details?:   string,
 ) {
   try {
-    await db.execute(
-      "INSERT INTO security_logs (action, username, ip, user_agent, details) VALUES (?, ?, ?, ?, ?)",
-      [action, username, ip, userAgent ?? null, details ?? null]
-    );
-  } catch {
-    // Never let logging crash the app
+    await ensureSecurityLogsTable();
+    await ajouterLigne("security_logs", {
+      action, username: couper(username, 100), ip: couper(ip, 45), user_agent: userAgent ? couper(userAgent, 255) : null, details: details ?? null,
+    });
+  } catch (err) {
+    console.error("[security-log]", action, err); // never lets logging crash the app
   }
 }
 

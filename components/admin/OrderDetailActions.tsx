@@ -9,6 +9,8 @@ import {
 } from "lucide-react";
 
 interface OrderItem {
+  id?:           number;
+  variantId?:    number | null;
   nom:           string;
   reference?:    string;
   qty:           number;
@@ -17,9 +19,8 @@ interface OrderItem {
 }
 
 interface Product {
-  id: number; nom: string; reference: string;
-  prix?: number; prix_unitaire?: number;
-  stock?: number; stock_boutique?: number; stock_magasin?: number;
+  id: number; variantId: number | null; nom: string; reference: string;
+  prix_unitaire: number; stock: number | null; // null: kept by a supplier
 }
 
 interface Order {
@@ -169,21 +170,20 @@ function EditModal({ order, onClose }: { order: Order; onClose: () => void }) {
       try {
         const r = await fetch(`/api/admin/products/search?q=${encodeURIComponent(q)}`);
         const j = await r.json();
-        setResults(j.products ?? j.data ?? []);
+        setResults(j.products ?? []);
       } finally { setSearching(false); }
     }, 300);
   }, []);
 
   function addProduct(p: Product) {
     setItems(prev => {
-      const idx = prev.findIndex(i => (i as unknown as { product_id?: number }).product_id === p.id || i.nom === p.nom);
+      const idx = prev.findIndex(i => i.id ? i.id === p.id && (i.variantId ?? null) === p.variantId : i.nom === p.nom);
       if (idx >= 0) {
         const next = [...prev];
         next[idx] = { ...next[idx], qty: next[idx].qty + 1, total: (next[idx].qty + 1) * next[idx].prix_unitaire };
         return next;
       }
-      const pu = Number(p.prix_unitaire ?? p.prix ?? 0);
-      return [...prev, { nom: p.nom, reference: p.reference, qty: 1, prix_unitaire: pu, total: pu } as OrderItem];
+      return [...prev, { id: p.id, variantId: p.variantId, nom: p.nom, reference: p.reference, qty: 1, prix_unitaire: p.prix_unitaire, total: p.prix_unitaire }];
     });
     setQuery(""); setResults([]);
   }
@@ -216,11 +216,11 @@ function EditModal({ order, onClose }: { order: Order; onClose: () => void }) {
         body:    JSON.stringify({ field: "update", nom, telephone, adresse, zone_livraison: zone, note, lien_localisation: lienLocalisation, delivery_fee: deliveryFee, items }),
         credentials: "include",
       });
-      if (!res.ok) throw new Error("Erreur serveur");
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error);
       onClose();
       router.refresh();
-    } catch {
-      setError("Erreur lors de la sauvegarde.");
+    } catch (err) {
+      setError((err as Error).message || "Erreur lors de la sauvegarde.");
     } finally {
       setSaving(false);
     }
@@ -307,13 +307,13 @@ function EditModal({ order, onClose }: { order: Order; onClose: () => void }) {
               {results.length > 0 && (
                 <div className="absolute z-20 w-full mt-1 bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden">
                   {results.map(p => (
-                    <button key={p.id} type="button" onClick={() => addProduct(p)}
+                    <button key={`${p.id}_${p.variantId ?? 0}`} type="button" onClick={() => addProduct(p)}
                       className="w-full flex items-center justify-between px-4 py-3 hover:bg-emerald-50 text-left transition-colors">
                       <div>
                         <p className="font-semibold text-sm text-slate-800">{p.nom}</p>
-                        <p className="text-xs text-slate-400">{p.reference} · stock: {p.stock_boutique ?? p.stock_magasin ?? p.stock ?? 0}</p>
+                        <p className="text-xs text-slate-400">{p.reference} · {p.stock === null ? "chez le fournisseur" : `stock boutique : ${p.stock}`}</p>
                       </div>
-                      <span className="text-sm font-bold text-emerald-700">{formatPrice(Number(p.prix_unitaire ?? p.prix ?? 0))}</span>
+                      <span className="text-sm font-bold text-emerald-700">{formatPrice(p.prix_unitaire)}</span>
                     </button>
                   ))}
                 </div>

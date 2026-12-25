@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from "react";
 import { MessageCircle, ShoppingBag, X } from "lucide-react";
+import { notifiePar } from "@/lib/notifications-appareil";
 import { useAdminSSE } from "./useAdminSSE";
 
 interface WaToast {
@@ -69,7 +70,7 @@ async function playMessageSound() {
 
 function showNativeNotification(nom: string, body: string, phone: string) {
   if (typeof window === "undefined" || !("Notification" in window)) return;
-  if (Notification.permission !== "granted") return;
+  if (Notification.permission !== "granted" || notifiePar.serviceWorker) return;
   try {
     const n = new Notification("💬 Nouveau message WhatsApp", {
       body:     `${nom} : ${body}`,
@@ -87,7 +88,7 @@ function showNativeNotification(nom: string, body: string, phone: string) {
 
 function showOrderNotification(reference: string, nom: string, total: number) {
   if (typeof window === "undefined" || !("Notification" in window)) return;
-  if (Notification.permission !== "granted") return;
+  if (Notification.permission !== "granted" || notifiePar.serviceWorker) return;
   try {
     const n = new Notification("🛍️ Nouvelle commande !", {
       body:     `${reference} — ${nom} — ${total.toLocaleString("fr-FR")} F CFA`,

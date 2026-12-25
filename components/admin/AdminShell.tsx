@@ -11,6 +11,7 @@ import RemisesAValider from "./RemisesAValider";
 import VentesHorsLigne from "./VentesHorsLigne";
 import { AdminSSEProvider, useAdminSSE } from "./useAdminSSE";
 
+import { verifierAppareil } from "@/lib/notifications-appareil";
 import { canOpenPage, isAllowed } from "@/lib/admin-access";
 import type { AdminPermissions } from "@/lib/admin-permissions";
 
@@ -35,6 +36,7 @@ function AdminShellContent({ id, nom, role, poste, permissions, children }: Prop
 
   useEffect(() => {
     fetch("/api/admin/auth/refresh", { method: "POST", credentials: "include" }).catch(() => {});
+    verifierAppareil();
   }, []);
 
   useEffect(() => {

@@ -1,5 +1,6 @@
 import express from "express";
 import { db } from "@/lib/db";
+import { noterAction } from "@/lib/journal";
 import { addOrderEvent } from "@/lib/admin-db";
 import { emitAdminEvent as emitEvent } from "../lib/admin-events";
 import type mysql from "mysql2/promise";
@@ -183,6 +184,11 @@ router.post("/api/webhooks/fedapay", async (req, res) => {
     );
 
     await addOrderEvent(order.id as number, "confirmée", `Paiement Mobile Money confirmé — ${amount ? `${amount} FCFA` : ""}`);
+
+    noterAction({
+      compte: "site", auteur_id: 0, auteur_nom: String(order.nom || "Client du site"), domaine: "commandes", action: "site paiement",
+      cible: order.reference, details: amount ? [`Montant : ${amount} FCFA`] : [],
+    }).catch(err => console.error("[journal] mobile payment", err));
 
     emitEvent("paiement", {
       orderId:   order.id,

@@ -38,6 +38,8 @@ interface PageRule {
 const PAGE_RULES: Record<string, PageRule> = {
   "":                      { title: "Accueil",               rule: "signed_in" },
 
+  "compte":                { title: "Mon compte",            rule: "signed_in" },
+
   "products":              { title: "Produits",              rule: ["magasin:products"] },
   "categories":            { title: "Catégories",            rule: ["magasin:categories"] },
   "entrepots":             { title: "Produits externes",     rule: ["magasin:entrepots"] },

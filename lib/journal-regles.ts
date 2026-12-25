@@ -10,6 +10,7 @@ export const DOMAINES = {
   equipe:     "Équipe",
   reglages:   "Réglages",
   connexions: "Connexions",
+  alertes:    "Alertes",
 } as const;
 
 export type Domaine = keyof typeof DOMAINES;
@@ -23,10 +24,20 @@ export const isDomaine = (value: unknown): value is Domaine => typeof value === 
  */
 export const ACTIONS: Record<string, [Domaine, string] | null> = {
   "post /auth/login":            null,
+  "post /auth/login/code":       null,
   "post /auth/logout":           null,
+  "post /compte/double-auth/preparer": null,
+  "post /compte/double-auth/activer":  null,
+  "delete /compte/double-auth":        null,
+  "delete /users/:id/double-auth": ["equipe", "Double authentification d'un administrateur réinitialisée"],
+  "delete /team/:id/double-auth":  ["equipe", "Double authentification d'un membre réinitialisée"],
   "post /auth/refresh":          null,
   "patch /auth/change-password": null,
   "post /upload":                null,
+  "put /notifications":           null,
+  "post /notifications/appareil": null,
+  "delete /notifications/appareil": null,
+  "post /notifications/essai":    null,
   "post /ventes/attente":        null,
   "delete /ventes/attente/:id":  null,
   "post /whatsapp/webhook":      null,
@@ -152,6 +163,17 @@ export const ACTIONS: Record<string, [Domaine, string] | null> = {
   "post /assistant/questions":            ["reglages", "Question posée à l'assistant"],
   "post /settings":                       ["reglages", "Réglages modifiés"],
   "post /backup":                         ["reglages", "Sauvegarde lancée"],
+  "get /backups/:filename":               ["reglages", "Sauvegarde téléchargée"],
+
+  // Noted elsewhere than in the admin routes
+  "livreur accept":                       ["commandes", "Livraison prise en charge"],
+  "livreur deliver":                      ["commandes", "Livraison confirmée"],
+  "livreur fail":                         ["commandes", "Livraison non faite"],
+  "site commande":                        ["commandes", "Commande passée sur le site"],
+  "site paiement":                        ["commandes", "Paiement mobile reçu"],
+  "alerte rafale":                        ["alertes", "Suppressions en série"],
+  "alerte nuit":                          ["alertes", "Suppression la nuit"],
+  "alerte payee":                         ["alertes", "Vente payée supprimée ou annulée"],
 };
 
 /** Sign-ins come from security_logs, under their own names. */
@@ -161,6 +183,12 @@ export const CONNEXIONS: Record<string, string> = {
   login_locked:    "Compte bloqué 15 minutes",
   logout:          "Déconnexion",
   password_change: "Mot de passe changé",
+  code_failure:    "Code de connexion refusé",
+  code_recovery:   "Connexion avec un code de secours",
+  double_auth_on:    "Double authentification activée",
+  double_auth_codes: "Nouveaux codes de secours",
+  double_auth_off:   "Double authentification désactivée",
+  double_auth_reset: "Double authentification réinitialisée",
 };
 
 export const libelleAction = (action: string) => ACTIONS[action]?.[1] ?? CONNEXIONS[action] ?? action;

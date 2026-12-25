@@ -1,9 +1,10 @@
 import express from "express";
 import { emitAdminEvent } from "../../lib/admin-events";
-import { handle, parseMois, requireId } from "../../lib/handle";
+import { handle, parseMois, personneOf, requireId } from "../../lib/handle";
 import { actorOf, parseId, parseMontant, parseText } from "../../lib/ventes-input";
 import { lireCoupon, normaliserCode } from "@/lib/coupons";
 import { CreanceError } from "@/lib/creances";
+import { formatPrice } from "@/lib/utils";
 import { getMonObjectif, getObjectifs, setObjectif } from "@/lib/objectifs";
 import { demanderRemise, getDemande, listDemandes, repondreDemande } from "@/lib/remises";
 import { getFavoris } from "@/lib/vente-creation";
@@ -49,7 +50,7 @@ router.post("/api/admin/ventes/remises", handle(async (req, session) => {
   const remise     = parseMontant(req.body.remise, "Remise");
   if (remise <= 0 || remise > sous_total) throw new CreanceError("Remise invalide.");
   const id = await demanderRemise({ client_nom: parseText(req.body.client_nom, 255) ?? "", sous_total, remise, motif }, actorOf(session));
-  emitAdminEvent("remise");
+  emitAdminEvent("remise", { demande: `${session.nom} demande ${formatPrice(remise)} de remise : ${motif}`, auteur: personneOf(session) });
   return { id };
 }));
 

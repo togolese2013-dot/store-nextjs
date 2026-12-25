@@ -1,9 +1,10 @@
 import type { Request, Response } from "express";
 import type mysql from "mysql2/promise";
 import { db } from "@/lib/db";
-import { noterAction, purgerJournal } from "@/lib/journal";
+import { noterAction } from "@/lib/journal";
 import { ACTIONS } from "@/lib/journal-regles";
 import { getSession } from "./auth";
+import { surveiller } from "./surveillance";
 
 // Notes every change made in the admin, once it has succeeded. Called by admin-policy.ts, so
 // that no route can be forgotten. Values are only copied for the columns listed here: passwords,
@@ -117,22 +118,17 @@ export async function suivre(action: string, req: Request, res: Response): Promi
         const precision = (res.locals.journal ?? {}) as Precision;
         const apres     = avant && table ? await lire(table, id) : null;
         const produit   = !avant && body.produit_id ? await lire("produits", body.produit_id) : null;
+        const auteur = { compte: session.role === "staff" ? "staff" as const : "admin" as const, auteur_id: Number(session.id), auteur_nom: session.nom || session.username };
+        const cible  = precision.cible ?? nomDe(avant) ?? nomDe(produit) ?? nomDe(body) ?? nomDe(reponse);
         await noterAction({
-          compte: session.role === "staff" ? "staff" : "admin", auteur_id: Number(session.id), auteur_nom: session.nom || session.username,
-          domaine: connue?.[0] ?? "reglages", action,
-          cible:   precision.cible ?? nomDe(avant) ?? nomDe(produit) ?? nomDe(body) ?? nomDe(reponse),
+          ...auteur, domaine: connue?.[0] ?? "reglages", action, cible,
           // Settings hold keys: only the fact that they changed is noted
           details: precision.details ?? (action === "post /settings" ? [] : avant && apres && !same(avant, apres) && !req.method.startsWith("POST") ? comparer(avant, apres) : saisie(body)),
         });
+        await surveiller({ auteur, action, cible, avant, apres, body });
       })().catch(err => console.error("[journal]", action, err instanceof Error ? err.message : err));
     });
   } catch (err) {
     console.error("[journal]", action, err instanceof Error ? err.message : err);
   }
-}
-
-/** Lines older than a year are erased once a day. */
-export async function startJournal(): Promise<void> {
-  await purgerJournal();
-  setInterval(() => { purgerJournal().catch(err => console.error("[journal] purge", err)); }, 24 * 3600 * 1000).unref();
 }

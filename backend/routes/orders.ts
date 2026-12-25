@@ -1,8 +1,13 @@
 import express from "express";
 import { emitAdminEvent } from "../lib/admin-events";
-import { createOrder, addOrderEvent, createPaymentPlan, ensureOrderVente, getSetting } from "@/lib/admin-db";
+import { addOrderEvent, createPaymentPlan, ensureOrderVente, getSetting } from "@/lib/admin-db";
 import { sendOrderNotifications } from "../lib/whatsapp";
+import { articleManquant, creerCommande } from "@/lib/commandes";
+import { CreanceError } from "@/lib/creances";
 import { db } from "@/lib/db";
+import { noterAction } from "@/lib/journal";
+import { isReseau } from "@/lib/origines";
+import { formatPrice } from "@/lib/utils";
 import { lireCoupon, normaliserCode } from "@/lib/coupons";
 import { montantCoupon } from "@/lib/ventes-regles";
 import { getClientSession } from "../lib/client-auth";
@@ -210,6 +215,18 @@ async function validateOrderPricing(
   }
 }
 
+// Asked when the payment page opens: a customer must not pay for an article that is gone
+router.post("/api/orders/stock", async (req, res) => {
+  const items = req.body?.items;
+  if (!Array.isArray(items) || items.length === 0 || items.length > 100) return res.status(400).json({ error: "Articles requis." });
+  try {
+    res.json({ manquant: await articleManquant(items) });
+  } catch (err) {
+    console.error("[orders] stock", err);
+    res.status(500).json({ error: "Erreur serveur." });
+  }
+});
+
 // POST /api/orders  — public, no auth required
 router.post("/api/orders", async (req, res) => {
   try {
@@ -221,7 +238,7 @@ router.post("/api/orders", async (req, res) => {
       note, lien_localisation, items, subtotal, total,
       payment_mode, nb_tranches, ref_code,
       coupon_code, coupon_remise,
-      mm_screenshot_b64,
+      mm_screenshot_b64, origine,
     } = req.body;
 
     if (!telephone?.trim() || !Array.isArray(items) || items.length === 0) {
@@ -264,7 +281,7 @@ router.post("/api/orders", async (req, res) => {
     const isEchelonne = ["2x", "3x", "4x"].includes(payment_mode);
     const tranches    = isEchelonne ? Math.max(2, Math.min(4, Number(nb_tranches) || 4)) : null;
 
-    const id = await createOrder({
+    const { id } = await creerCommande({
       nom:            nom          ?? "",
       telephone:      cleanTelephone,
       adresse:        adresse      ?? "",
@@ -274,7 +291,9 @@ router.post("/api/orders", async (req, res) => {
       items,
       subtotal:       Number(subtotal ?? 0),
       total:          Number(total   ?? 0),
+      origine:        isReseau(origine) ? origine : "site",
     });
+    emitAdminEvent("stock");
 
     const pool = db as mysql.Pool;
 
@@ -400,6 +419,11 @@ router.post("/api/orders", async (req, res) => {
       created_at: String(rows[0]?.created_at ?? new Date().toISOString().slice(0, 19).replace("T", " ")),
     });
 
+    noterAction({
+      compte: "site", auteur_id: 0, auteur_nom: String(nom || "Client du site"), domaine: "commandes", action: "site commande",
+      cible: reference, details: [`Total : ${formatPrice(Number(total ?? 0))}`],
+    }).catch(err => console.error("[journal] site order", err));
+
     // WhatsApp notifications — non-blocking
     sendOrderNotifications({
       id,
@@ -412,6 +436,10 @@ router.post("/api/orders", async (req, res) => {
 
     return res.json({ success: true, id, reference, payment_mode: payment_mode ?? "comptant" });
   } catch (err) {
+    if (err instanceof CreanceError) {
+      const paye = ["moov_direct", "yas_direct"].includes(req.body?.payment_mode);
+      return res.status(err.status).json({ error: paye ? `${err.message} Si vous avez déjà payé, envoyez-nous la capture sur WhatsApp.` : err.message });
+    }
     return res.status(500).json({ error: err instanceof Error ? err.message : "Erreur serveur." });
   }
 });

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { ShoppingBag, X } from "lucide-react";
 import { formatPrice } from "@/lib/utils";
+import { notifiePar } from "@/lib/notifications-appareil";
 import { useAdminSSE } from "./useAdminSSE";
 
 interface NewOrder {
@@ -40,7 +41,7 @@ function playNotificationSound() {
 
 function showNativeNotification(order: NewOrder) {
   if (typeof window === "undefined" || !("Notification" in window)) return;
-  if (Notification.permission !== "granted") return;
+  if (Notification.permission !== "granted" || notifiePar.serviceWorker) return;
   try {
     const n = new Notification("🛍️ Nouvelle commande", {
       body:    `${order.reference} · ${order.nom || "Client"} · ${formatPrice(order.total)}`,

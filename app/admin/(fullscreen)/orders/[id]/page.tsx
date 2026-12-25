@@ -1,4 +1,5 @@
 import { getOrderById, getOrderEvents, getProductEntrepotsForRefs } from "@/lib/admin-db";
+import { ORIGINES } from "@/lib/origines";
 import { formatPrice } from "@/lib/utils";
 import OrderTimeline from "@/components/admin/OrderTimeline";
 import OrderConfirmButton from "@/components/admin/OrderConfirmButton";
@@ -34,7 +35,7 @@ export default async function OrderDetailPage({ params }: PageProps) {
 
   if (!order) notFound();
 
-  let items: { nom: string; reference?: string; qty: number; prix_unitaire: number; total: number }[] = [];
+  let items: { id?: number; variantId?: number | null; nom: string; reference?: string; qty: number; prix_unitaire: number; total: number }[] = [];
   try {
     const raw = typeof order.items === "string" ? JSON.parse(order.items) : order.items;
     if (Array.isArray(raw)) items = raw;
@@ -82,7 +83,7 @@ export default async function OrderDetailPage({ params }: PageProps) {
               </span>
             </div>
             <p className="text-slate-500 text-sm mt-0.5">
-              {new Date(order.created_at).toLocaleDateString("fr-FR", { day: "2-digit", month: "long", year: "numeric" })}
+              {new Date(order.created_at).toLocaleDateString("fr-FR", { day: "2-digit", month: "long", year: "numeric" })} · {ORIGINES[order.origine] ?? ORIGINES.site}
             </p>
           </div>
         </div>

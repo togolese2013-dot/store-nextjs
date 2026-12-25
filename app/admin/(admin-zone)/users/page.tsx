@@ -1,5 +1,6 @@
 import { listAdminUsers, listUtilisateurs, listPermissions, listAllUtilisateurModules } from "@/lib/admin-db";
 import type { AdminUser, Utilisateur, Permission } from "@/lib/admin-db";
+import { listeDoubleAuth } from "@/lib/double-auth";
 import UsersManager from "@/components/admin/UsersManager";
 import AdminZonePage from "@/components/admin/AdminZonePage";
 import { Users } from "lucide-react";
@@ -12,14 +13,16 @@ export default async function UsersPage() {
   let utilisateurs: Utilisateur[]            = [];
   let permissions:  Permission[]             = [];
   let teamModules:  Record<number, string[]> = {};
+  let doubleAuth:   string[]                 = [];
   let errMsg = "";
 
   try {
-    [adminUsers, utilisateurs, permissions, teamModules] = await Promise.all([
+    [adminUsers, utilisateurs, permissions, teamModules, doubleAuth] = await Promise.all([
       listAdminUsers(),
       listUtilisateurs(),
       listPermissions(),
       listAllUtilisateurModules(),
+      listeDoubleAuth(),
     ]);
   } catch (err) {
     errMsg = err instanceof Error ? err.message : String(err);
@@ -45,6 +48,7 @@ export default async function UsersPage() {
           initialUtilisateurs={utilisateurs}
           allPermissions={permissions}
           teamModules={teamModules}
+          doubleAuth={doubleAuth}
         />
       )}
     </AdminZonePage>

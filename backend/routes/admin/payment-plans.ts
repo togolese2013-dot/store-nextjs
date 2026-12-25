@@ -5,6 +5,8 @@ import {
   markTranchePaid, markTrancheUnpaid, cancelPaymentPlan,
 } from "@/lib/admin-db";
 import { db } from "@/lib/db";
+import { changerStatut } from "@/lib/commandes";
+import { emitAdminEvent } from "../../lib/admin-events";
 import type mysql from "mysql2/promise";
 
 const router = express.Router();
@@ -96,7 +98,12 @@ router.delete("/api/admin/payment-plans/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autorisé" });
   try {
-    await cancelPaymentPlan(Number(req.params.id));
+    const orderId = await cancelPaymentPlan(Number(req.params.id));
+    if (orderId) {
+      await changerStatut(orderId, "cancelled", session.role === "staff" ? null : Number(session.id));
+      emitAdminEvent("commande");
+      emitAdminEvent("stock");
+    }
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : "Erreur" });

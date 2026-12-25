@@ -11,12 +11,13 @@ export default function OrderConfirmButton({ orderId }: { orderId: number }) {
 
   async function confirm() {
     setLoading(true);
-    await fetch(`/api/admin/orders/${orderId}`, {
+    const res = await fetch(`/api/admin/orders/${orderId}`, {
       method:  "PATCH",
       headers: { "Content-Type": "application/json" },
       body:    JSON.stringify({ status: "confirmed" }),
     });
-    setDone(true);
+    if (res.ok) setDone(true);
+    else alert((await res.json().catch(() => ({}))).error ?? "Commande non confirmée. Réessayez.");
     setLoading(false);
     router.refresh();
   }

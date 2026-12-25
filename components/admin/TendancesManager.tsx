@@ -40,6 +40,7 @@ type TendancesData = {
   details:            DetailRow[];
   top_produits:       TopProduit[];
   methodes_paiement:  Methode[];
+  origines:           { origine: string; nb_ventes: number; ca: number }[];
 };
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -325,6 +326,18 @@ export default function TendancesManager() {
                 </div>
               )}
             </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-100 p-5 shadow-sm">
+            <h2 className="text-base font-bold text-slate-900">Ventes par origine</h2>
+            <ul className="mt-3 divide-y divide-slate-100">
+              {data.origines.map(o => (
+                <li key={o.origine} className="flex items-baseline justify-between gap-4 py-2.5 text-sm">
+                  <span className="min-w-0"><span className="font-semibold text-slate-900">{o.origine}</span> <span className="text-slate-600 whitespace-nowrap">{o.nb_ventes} vente{o.nb_ventes > 1 ? "s" : ""}</span></span>
+                  <span className="shrink-0 font-bold text-slate-900 tabular-nums">{fmtPrice(o.ca)}</span>
+                </li>
+              ))}
+            </ul>
           </div>
         </>
       )}

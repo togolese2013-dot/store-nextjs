@@ -1,4 +1,5 @@
 import express from "express";
+import { verifierMeta } from "../../lib/meta-signature";
 import mysql from "mysql2/promise";
 import { getSession, sessionCan } from "../../lib/auth";
 import { db } from "@/lib/db";
@@ -37,7 +38,7 @@ router.get("/api/admin/whatsapp/webhook", async (req, res) => {
 });
 
 /* ── POST /api/admin/whatsapp/webhook — réception messages entrants ───── */
-router.post("/api/admin/whatsapp/webhook", async (req, res) => {
+router.post("/api/admin/whatsapp/webhook", verifierMeta, async (req, res) => {
   res.sendStatus(200);
   try {
     const value = req.body?.entry?.[0]?.changes?.[0]?.value;

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   Globe, LogOut, Settings, ChevronDown, Menu, Home,
 } from "lucide-react";
+import { quitterAppareil } from "@/lib/notifications-appareil";
 import { effacerPage } from "@/lib/page-hors-ligne";
 
 interface AdminTopBarProps {
@@ -31,6 +32,7 @@ export default function AdminTopBar({ nom, role, onMobileMenuToggle }: AdminTopB
 
   async function logout() {
     setModalOpen(false);
+    await quitterAppareil(); // while still signed in
     await fetch("/api/admin/auth/logout", { method: "POST" });
     await effacerPage();
     router.push("/admin/login");

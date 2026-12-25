@@ -1,12 +1,11 @@
 import type mysql from "mysql2/promise";
 import { db } from "./db";
+import { ajouterLigne, couper, preparerChaine } from "./journal-chaine";
 import { CONNEXIONS, isDomaine, libelleAction, type Domaine, type LigneJournal } from "./journal-regles";
 import type { Compte } from "./ventes";
 
 // History of what is changed in the admin. Written by backend/lib/journal.ts, read here
-// together with the sign-ins of security_logs.
-
-export const JOURNAL_MOIS = 12;
+// together with the sign-ins of security_logs. Lines are never erased (see journal-chaine.ts).
 
 let schemaReady: Promise<void> | null = null;
 
@@ -25,24 +24,21 @@ export function ensureJournalSchema(): Promise<void> {
       INDEX idx_ja_date (created_at),
       INDEX idx_ja_auteur (compte, auteur_id, created_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  `).then(() => undefined).catch(err => { schemaReady = null; throw err; });
+  `).then(() => preparerChaine("journal_actions")).catch(err => { schemaReady = null; throw err; });
   return schemaReady;
 }
 
+/** Besides the accounts of the admin: the customers of the site, and the server itself (auteur_id 0) */
+export type CompteJournal = Compte | "site" | "systeme";
+
 export async function noterAction(ligne: {
-  compte: Compte; auteur_id: number; auteur_nom: string; domaine: Domaine; action: string; cible: string | null; details: string[];
+  compte: CompteJournal; auteur_id: number; auteur_nom: string; domaine: Domaine; action: string; cible: string | null; details: string[];
 }): Promise<void> {
   await ensureJournalSchema();
-  await db.execute(
-    "INSERT INTO journal_actions (compte, auteur_id, auteur_nom, domaine, action, cible, details) VALUES (?,?,?,?,?,?,?)",
-    [ligne.compte, ligne.auteur_id, ligne.auteur_nom.slice(0, 150), ligne.domaine, ligne.action.slice(0, 120), ligne.cible?.slice(0, 255) ?? null,
-      ligne.details.length ? JSON.stringify(ligne.details) : null]
-  );
-}
-
-export async function purgerJournal(): Promise<void> {
-  await ensureJournalSchema();
-  await db.execute(`DELETE FROM journal_actions WHERE created_at < NOW() - INTERVAL ${JOURNAL_MOIS} MONTH`);
+  await ajouterLigne("journal_actions", {
+    compte: ligne.compte, auteur_id: ligne.auteur_id, auteur_nom: couper(ligne.auteur_nom, 150), domaine: ligne.domaine, action: couper(ligne.action, 120),
+    cible: ligne.cible === null ? null : couper(ligne.cible, 255), details: ligne.details.length ? JSON.stringify(ligne.details.map(d => couper(d, 1000))) : null,
+  });
 }
 
 export interface JournalFiltres {
@@ -56,15 +52,15 @@ export interface JournalFiltres {
 
 /** Name typed at sign-in: the user name, or the address when the account has none. */
 const PERSONNES_SQL = `
-  SELECT 'admin' AS compte, id, nom, LOWER(username) AS username, LOWER(email) AS email FROM admin_users
+  SELECT 'admin' AS compte, id, nom, LOWER(username) AS username, LOWER(email) AS email, actif FROM admin_users
   UNION ALL
-  SELECT 'staff', id, nom, LOWER(username), LOWER(email) FROM utilisateurs`;
+  SELECT 'staff', id, nom, LOWER(username), LOWER(email), actif FROM utilisateurs`;
 
 export async function getJournal(f: JournalFiltres): Promise<{ items: LigneJournal[]; total: number }> {
   await ensureJournalSchema();
   const parts: string[] = [], params: (string | number)[] = [];
   const periode = (col: string) => {
-    let sql = ` AND ${col} >= NOW() - INTERVAL ${JOURNAL_MOIS} MONTH`;
+    let sql = "";
     if (f.du) { sql += ` AND ${col} >= ?`; params.push(f.du); }
     if (f.au) { sql += ` AND ${col} < ? + INTERVAL 1 DAY`; params.push(f.au); }
     return sql;
@@ -92,6 +88,8 @@ export async function getJournal(f: JournalFiltres): Promise<{ items: LigneJourn
     db.query<mysql.RowDataPacket[]>(`SELECT COUNT(*) AS total FROM (${union}) x`, params),
     db.query<mysql.RowDataPacket[]>(PERSONNES_SQL),
   ]);
+  // A closed account may have had the same user name: the one in use comes first
+  personnes.sort((a, b) => Number(b.actif) - Number(a.actif) || Number(b.id) - Number(a.id));
   const nomDe = (login: string) => personnes.find(p => [p.username, p.email].includes(login.toLowerCase()))?.nom ?? login;
 
   return {
@@ -111,10 +109,10 @@ export async function getJournal(f: JournalFiltres): Promise<{ items: LigneJourn
 
 export interface Personne { id: number; compte: Compte; nom: string }
 
-/** Everyone with an account of the admin; drivers have their own space. */
-export async function listPersonnes(): Promise<Personne[]> {
+/** Everyone with an account. The driver accounts of the delivery space only act, they have no schedule. */
+export async function listPersonnes(livreurs = true): Promise<Personne[]> {
   const [rows] = await db.query<mysql.RowDataPacket[]>(
-    `SELECT id, 'admin' AS compte, nom FROM admin_users WHERE actif = 1 AND role <> 'livreur'
+    `SELECT id, 'admin' AS compte, nom FROM admin_users WHERE actif = 1 ${livreurs ? "" : "AND role <> 'livreur'"}
      UNION ALL SELECT id, 'staff', nom FROM utilisateurs WHERE actif = 1`
   );
   return rows.map(r => ({ id: Number(r.id), compte: r.compte as Compte, nom: String(r.nom) })).sort((a, b) => a.nom.localeCompare(b.nom, "fr"));

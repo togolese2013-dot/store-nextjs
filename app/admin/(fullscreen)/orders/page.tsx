@@ -2,6 +2,7 @@ import { getOrdersStats } from "@/lib/admin-db";
 import Link from "next/link";
 import { ShoppingCart, Plus } from "lucide-react";
 import PageHeader from "@/components/admin/PageHeader";
+import LiensOrigine from "@/components/admin/LiensOrigine";
 import OrdersTableBody from "@/components/admin/OrdersTableBody";
 import { apiGet } from "@/lib/api";
 import { MOBILE_CARDS } from "@/components/admin/mobileCards";
@@ -38,14 +39,15 @@ export default async function OrdersPage({ searchParams }: PageProps) {
         title="Commandes"
         subtitle={`${total} commande${total > 1 ? "s" : ""} au total`}
         accent="emerald"
-        extra={
+        extra={<>
+          <LiensOrigine />
           <Link
             href="/admin/orders/new"
             className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-bold transition-colors"
           >
             <Plus className="w-4 h-4" /> Nouvelle commande
           </Link>
-        }
+        </>}
       />
 
       {/* ── Orders table ── */}

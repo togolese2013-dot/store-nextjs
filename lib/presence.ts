@@ -55,7 +55,7 @@ const maintenant = () => { const iso = new Date().toISOString(); return { jour: 
 export async function getPresences(mois: string, only?: Qui): Promise<{ personnes: PresencePersonne[]; aujourdhui: string }> {
   await ensurePresenceSchema();
   const [personnes, [presences], [horaires]] = await Promise.all([
-    listPersonnes(),
+    listPersonnes(false),
     db.query<mysql.RowDataPacket[]>(`${PRESENCE_SQL} WHERE jour >= ? AND jour < ? + INTERVAL 1 MONTH ORDER BY jour`, [`${mois}-01`, `${mois}-01`]),
     db.query<mysql.RowDataPacket[]>("SELECT compte, personne_id, DATE_FORMAT(depuis, '%Y-%m-%d') AS depuis, semaine FROM presence_horaires ORDER BY depuis"),
   ]);
@@ -98,7 +98,7 @@ export async function pointerDepart(qui: Qui): Promise<string> {
 }
 
 async function requirePersonne(qui: Qui): Promise<Personne> {
-  const personne = (await listPersonnes()).find(p => p.id === qui.id && p.compte === qui.compte);
+  const personne = (await listPersonnes(false)).find(p => p.id === qui.id && p.compte === qui.compte);
   if (!personne) throw new CreanceError("Ce compte n'existe plus.", 404);
   return personne;
 }

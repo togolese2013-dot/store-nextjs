@@ -32,3 +32,6 @@ tsconfig.tsbuildinfo
 next-env.d.ts
 
 .claude/worktrees/
+
+# Database copies
+backend/backups/

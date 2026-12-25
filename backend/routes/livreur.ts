@@ -2,12 +2,27 @@ import express from "express";
 import { getSession } from "../lib/auth";
 import { getUtilisateurById, addOrderEvent, ensureOrderVente } from "@/lib/admin-db";
 import { CreanceError } from "@/lib/creances";
+import { changerStatut, reserverCommande } from "@/lib/commandes";
+import { noterAction } from "@/lib/journal";
 import { settleOrder, updateLivraison } from "@/lib/ventes";
 import { emitAdminEvent } from "../lib/admin-events";
 import { db } from "@/lib/db";
 import type mysql from "mysql2/promise";
 
 const router = express.Router();
+
+type Contexte = NonNullable<Awaited<ReturnType<typeof requireLivreur>>>;
+
+/** History of the actions; never stops a delivery. */
+function noter({ session, member }: Contexte, action: "accept" | "deliver" | "fail", src: string, id: number, details: string[] = []): void {
+  (async () => {
+    const [[row]] = await db.execute<mysql.RowDataPacket[]>(`SELECT reference FROM ${src === "livraison" ? "livraisons_ventes" : "orders"} WHERE id = ?`, [id]);
+    await noterAction({
+      compte: session.role === "staff" ? "staff" : "admin", auteur_id: member.id, auteur_nom: member.nom,
+      domaine: "commandes", action: `livreur ${action}`, cible: row?.reference ?? null, details,
+    });
+  })().catch(err => console.error("[journal] driver", err));
+}
 
 async function requireLivreur(req: express.Request, res: express.Response) {
   const session = await getSession(req);
@@ -242,6 +257,7 @@ router.patch("/api/livreur/orders/:id/accept", async (req, res) => {
         [ctx.member.id, ctx.member.nom, Number(order.delivery_fee ?? 0), entityId]
       ).catch(() => {});
     }
+    noter(ctx, "accept", src, entityId);
     res.json({ ok: true });
   } catch (err) {
     console.error("[livreur]", err); res.status(500).json({ error: "Erreur serveur." });
@@ -277,13 +293,19 @@ router.patch("/api/livreur/orders/:id/deliver", async (req, res) => {
         return res.status(403).json({ error: "Cette livraison ne vous est pas assignée." });
       }
       // Settled first: if it fails, the order stays to deliver and the driver can retry
+      await reserverCommande(entityId);
       await ensureOrderVente(entityId, { id: ctx.member.id, nom: ctx.member.nom });
       await settleOrder(entityId, { nom: ctx.member.nom });
       // Mark order as delivered + paid
       await pool.execute(
-        "UPDATE orders SET livraison_statut = 'livre', status = 'delivered', statut_paiement = 'paye_total' WHERE id = ?",
+        "UPDATE orders SET livraison_statut = 'livre', statut_paiement = 'paye_total' WHERE id = ?",
         [entityId]
       );
+      await changerStatut(entityId, "delivered");
+      emitAdminEvent("finance");
+      emitAdminEvent("vente");
+      emitAdminEvent("stock");
+      emitAdminEvent("commande");
       await addOrderEvent(entityId, "delivered", `Livré par ${ctx.member.nom}`, ctx.member.nom);
       // Sync livraisons_ventes
       await pool.execute(
@@ -291,6 +313,7 @@ router.patch("/api/livreur/orders/:id/deliver", async (req, res) => {
         [entityId]
       ).catch(() => {});
     }
+    noter(ctx, "deliver", src, entityId);
     res.json({ ok: true });
   } catch (err) {
     if (err instanceof CreanceError) return res.status(err.status).json({ error: err.message });
@@ -340,6 +363,7 @@ router.patch("/api/livreur/orders/:id/fail", async (req, res) => {
         [note, entityId]
       ).catch(() => {});
     }
+    noter(ctx, "fail", src, entityId, [note]);
     res.json({ ok: true });
   } catch (err) {
     console.error("[livreur]", err); res.status(500).json({ error: "Erreur serveur." });

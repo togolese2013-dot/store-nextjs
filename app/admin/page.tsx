@@ -131,6 +131,7 @@ export default async function AdminHomePage() {
         {session && (
           <div className="mt-5 sm:mt-8 flex flex-wrap items-center justify-center gap-x-2">
             <span className="text-sm text-[#53645C]">Connecté&nbsp;: {session.nom}</span>
+            <Link href="/admin/compte" className="h-11 px-3 inline-flex items-center rounded-[10px] text-sm font-semibold text-emerald-800 hover:bg-emerald-50 transition-colors">Mon compte</Link>
             <LogoutButton />
           </div>
         )}

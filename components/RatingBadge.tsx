@@ -19,9 +19,6 @@ type Rating = { avg: number; count: number; fake?: boolean };
 const _cache    = new Map<number, Rating | null>();
 const _pending  = new Map<number, Array<(r: Rating | null) => void>>();
 let   _timer:    ReturnType<typeof setTimeout> | null = null;
-const API_BASE = typeof window !== "undefined"
-  ? (process.env.NEXT_PUBLIC_API_URL ?? "")
-  : "";
 
 function queueRating(productId: number, cb: (r: Rating | null) => void) {
   if (_cache.has(productId)) { cb(_cache.get(productId)!); return; }
@@ -34,7 +31,8 @@ function queueRating(productId: number, cb: (r: Rating | null) => void) {
     const callbacks = new Map(_pending);
     _pending.clear();
     try {
-      const res  = await fetch(`${API_BASE}/api/reviews/ratings?ids=${ids.join(",")}`);
+      // Same address as the site: the security policy refuses any other
+      const res  = await fetch(`/api/reviews/ratings?ids=${ids.join(",")}`);
       const json = await res.json() as { ratings: Record<string, { avg: number; count: number }> };
       const data = json.ratings ?? {};
       for (const id of ids) {
