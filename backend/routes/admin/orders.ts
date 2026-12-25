@@ -101,6 +101,7 @@ router.patch("/api/admin/orders/:id", async (req, res) => {
   if (!sessionCan(session, "store", "orders") && !(onlyDelivers && sessionCan(session, "boutique", "add_paiement"))) {
     return res.status(403).json({ error: "Accès refusé." });
   }
+  if (!(await getOrderById(id))) return res.status(404).json({ error: "Commande introuvable." });
 
   /* ── Status change ── */
   if (req.body.status !== undefined && req.body.field !== "update") {

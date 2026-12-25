@@ -4642,6 +4642,40 @@ var import_cookie_parser = __toESM(require("cookie-parser"));
 var import_helmet = __toESM(require("helmet"));
 var import_express_rate_limit = require("express-rate-limit");
 
+// lib/async-errors.ts
+var import_layer = __toESM(require("express/lib/router/layer"));
+function forwardAsyncErrors() {
+  if (typeof import_layer.default?.prototype?.handle_request !== "function") {
+    throw new Error("forwardAsyncErrors: unsupported Express version");
+  }
+  import_layer.default.prototype.handle_request = function(req, res, next) {
+    const handler = this.handle;
+    if (handler.length > 3) return next();
+    try {
+      const result = handler(req, res, next);
+      if (result instanceof Promise) result.catch((err) => next(err ?? new Error("Rejected without a reason")));
+    } catch (err) {
+      next(err);
+    }
+  };
+}
+var CLIENT_ERRORS = {
+  400: "Requ\xEAte invalide.",
+  403: "Acc\xE8s refus\xE9.",
+  413: "Envoi trop volumineux."
+};
+function errorHandler(err, req, res, next) {
+  const given = Number(err?.status);
+  const status = given >= 400 && given < 500 ? given : 500;
+  if (status === 500) console.error(`[backend] ${req.method} ${req.path}`, err);
+  else console.warn(`[backend] ${req.method} ${req.path} ${status}: ${err.message}`);
+  if (res.headersSent) return next(err);
+  res.status(status).json({ error: status === 500 ? "Erreur serveur." : CLIENT_ERRORS[status] ?? "Requ\xEAte invalide." });
+}
+function logUnhandledRejections() {
+  process.on("unhandledRejection", (reason) => console.error("[backend] unhandled rejection:", reason));
+}
+
 // lib/admin-policy.ts
 var import_express = __toESM(require("express"));
 
@@ -9253,6 +9287,7 @@ router12.patch("/api/admin/orders/:id", async (req, res) => {
   if (!sessionCan(session, "store", "orders") && !(onlyDelivers && sessionCan(session, "boutique", "add_paiement"))) {
     return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
   }
+  if (!await getOrderById(id)) return res.status(404).json({ error: "Commande introuvable." });
   if (req.body.status !== void 0 && req.body.field !== "update") {
     const { status, note } = req.body;
     const actor = { id: typeof session.id === "number" ? session.id : void 0, nom: session.nom };
@@ -9555,6 +9590,11 @@ var fournisseurs_default = router15;
 var import_express17 = __toESM(require("express"));
 init_admin_db();
 var router16 = import_express17.default.Router();
+function readFields(body) {
+  const { nom, description } = body ?? {};
+  if (typeof nom !== "string" || !nom.trim()) return null;
+  return { nom: nom.trim(), description: typeof description === "string" ? description.trim() : "" };
+}
 router16.get("/api/admin/categories", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
@@ -9565,15 +9605,17 @@ router16.post("/api/admin/categories", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
   if (!["super_admin", "admin"].includes(session.role)) return res.status(403).json({ error: "Droits insuffisants." });
-  const { nom, description = "" } = req.body;
-  if (!nom?.trim()) return res.status(400).json({ error: "Nom requis." });
-  const id = await createCategory(nom.trim(), description.trim());
+  const fields = readFields(req.body);
+  if (!fields) return res.status(400).json({ error: "Nom requis." });
+  const id = await createCategory(fields.nom, fields.description);
   res.json({ success: true, id });
 });
 router16.patch("/api/admin/categories/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
-  await updateCategory(Number(req.params.id), req.body);
+  const fields = readFields(req.body);
+  if (!fields) return res.status(400).json({ error: "Nom requis." });
+  await updateCategory(Number(req.params.id), fields.nom, fields.description);
   res.json({ success: true });
 });
 router16.delete("/api/admin/categories/:id", async (req, res) => {
@@ -9591,15 +9633,17 @@ router16.get("/api/admin/marques", async (req, res) => {
 router16.post("/api/admin/marques", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
-  const { nom, description = "" } = req.body;
-  if (!nom?.trim()) return res.status(400).json({ error: "Nom requis." });
-  const id = await createMarque({ nom: nom.trim(), description: description.trim() });
+  const fields = readFields(req.body);
+  if (!fields) return res.status(400).json({ error: "Nom requis." });
+  const id = await createMarque(fields);
   res.json({ success: true, id });
 });
 router16.patch("/api/admin/marques/:id", async (req, res) => {
   const session = await getSession(req);
   if (!session) return res.status(401).json({ error: "Non autoris\xE9." });
-  await updateMarque(Number(req.params.id), req.body);
+  const fields = readFields(req.body);
+  if (!fields) return res.status(400).json({ error: "Nom requis." });
+  await updateMarque(Number(req.params.id), fields);
   res.json({ success: true });
 });
 router16.delete("/api/admin/marques/:id", async (req, res) => {
@@ -14905,6 +14949,8 @@ async function startDailySummary() {
 (0, import_dotenv.config)({ path: (0, import_path2.resolve)(process.cwd(), ".env") });
 (0, import_dotenv.config)({ path: (0, import_path2.resolve)(__dirname, "../.env.local") });
 (0, import_dotenv.config)({ path: (0, import_path2.resolve)(__dirname, "../.env") });
+logUnhandledRejections();
+forwardAsyncErrors();
 var app = (0, import_express48.default)();
 var PORT = Number(process.env.PORT) || 4e3;
 function splitEnvList(value) {
@@ -14954,7 +15000,7 @@ app.use((0, import_cors.default)({
     if (!origin) return cb(null, true);
     if (/^http:\/\/(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(origin)) return cb(null, true);
     if (isAllowedOrigin(origin)) return cb(null, true);
-    cb(new Error(`CORS: origine non autoris\xE9e \u2014 ${origin}`));
+    cb(Object.assign(new Error(`CORS: origine non autoris\xE9e \u2014 ${origin}`), { status: 403 }));
   },
   credentials: true
 }));
@@ -15039,6 +15085,7 @@ app.use(backup_default);
 app.get("/", (_req, res) => {
   res.json({ status: "ok", service: "togolese-shop-backend" });
 });
+app.use(errorHandler);
 app.listen(PORT, async () => {
   console.log(`[backend] Serveur d\xE9marr\xE9 sur le port ${PORT}`);
   try {

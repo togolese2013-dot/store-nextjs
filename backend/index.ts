@@ -11,6 +11,7 @@ import cookieParser from "cookie-parser";
 import helmet from "helmet";
 import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 
+import { errorHandler, forwardAsyncErrors, logUnhandledRejections } from "./lib/async-errors";
 import adminPolicy from "./lib/admin-policy";
 import adminAuthRoutes      from "./routes/admin/auth";
 import adminProductsRoutes  from "./routes/admin/products";
@@ -65,6 +66,9 @@ import adminTombolaRoutes from "./routes/admin/tombola";
 import adminBackupRoutes   from "./routes/admin/backup";
 import { startReviewNotifier } from "./lib/review-notifier";
 import { startDailySummary } from "./lib/daily-summary";
+
+logUnhandledRejections();
+forwardAsyncErrors();
 
 const app  = express();
 const PORT = Number(process.env.PORT) || 4000;
@@ -125,7 +129,7 @@ app.use(cors({
     // Allow any local network IP (192.168.x.x, 10.x.x.x) on any port — for mobile dev
     if (/^http:\/\/(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(origin)) return cb(null, true);
     if (isAllowedOrigin(origin)) return cb(null, true);
-    cb(new Error(`CORS: origine non autorisée — ${origin}`));
+    cb(Object.assign(new Error(`CORS: origine non autorisée — ${origin}`), { status: 403 }));
   },
   credentials: true,
 }));
@@ -221,6 +225,8 @@ app.use(adminBackupRoutes);
 app.get("/", (_req, res) => {
   res.json({ status: "ok", service: "togolese-shop-backend" });
 });
+
+app.use(errorHandler); // after every route
 
 app.listen(PORT, async () => {
   console.log(`[backend] Serveur démarré sur le port ${PORT}`);
