@@ -487,7 +487,7 @@ export default function VentesManager({
             type="facture"
             format="A4"
             reference={printFacture.reference}
-            date={printFacture.created_at}
+            date={printFacture.vendu_le ?? printFacture.created_at}
             client_nom={printFacture.client_nom}
             client_tel={printFacture.client_tel}
             items={parsedItems}

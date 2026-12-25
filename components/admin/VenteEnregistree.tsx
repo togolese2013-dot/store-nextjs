@@ -35,6 +35,7 @@ export default function VenteEnregistree({ vente, onNext }: { vente: VenteFaite;
         </span>
         <h1 className="mt-3 text-lg font-bold">{saved ? "Vente enregistrée" : "Vente gardée sur cet appareil"}</h1>
         {!saved && <p className="mt-1 text-sm">Elle sera envoyée au retour de la connexion. N&apos;effacez pas les données du navigateur d&apos;ici là.</p>}
+        {!saved && <p className="mt-2 text-sm font-semibold">Numéro provisoire {vente.reference}</p>}
         <p className={`mt-3 text-sm ${saved ? "text-emerald-100" : ""}`}>{reste > 0 ? "Total de la vente" : "Total payé"}</p>
         <p className="text-[32px] font-bold leading-tight tabular-nums">{formatPrice(vente.total)}</p>
         <p className={`mt-1 text-sm tabular-nums ${saved ? "text-emerald-100" : ""}`}>

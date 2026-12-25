@@ -73,9 +73,8 @@ export async function envoyerVentes(vendeur: string): Promise<{ envoyees: number
   let envoyees = 0;
   try {
     for (const vente of lireVentes().filter(v => v.vendeur === vendeur && !v.erreur)) {
-      const { cle, note } = vente.payload;
-      const quand = new Date(vente.date).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
-      const res = await posterVente({ ...vente.payload, note: [note, `Vente faite hors ligne le ${quand}`].filter(Boolean).join("\n") });
+      const { cle } = vente.payload;
+      const res = await posterVente({ ...vente.payload, vendu_le: vente.date });
       if (!res) return { envoyees, message: "Toujours pas de connexion." };
       if (res.ok) {
         retirerVente(cle); envoyees++;

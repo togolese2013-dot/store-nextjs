@@ -15,7 +15,7 @@ import { normaliserCode } from "@/lib/coupons";
 import { creerVente } from "@/lib/vente-creation";
 import { creerRetour, previewRetour } from "@/lib/retours";
 import { isModeVente } from "@/lib/ventes-regles";
-import { actorOf, parseCle, parseId, parseLignes, parseLignesDevis, parseLignesRetour, parseMontant, parsePaiements, parsePoints, parseText } from "../../lib/ventes-input";
+import { actorOf, parseCle, parseId, parseLignes, parseLignesDevis, parseLignesRetour, parseMontant, parsePaiements, parsePoints, parseText, parseVenduLe } from "../../lib/ventes-input";
 import { annulerVente, encaisserCommande, previewAnnulation, supprimerVente } from "@/lib/ventes";
 import type { AdminPayload } from "../../lib/auth";
 import type { FactureFilters } from "@/lib/admin-db";
@@ -145,6 +145,7 @@ router.post("/api/admin/ventes/factures", async (req, res) => {
       demande_id:    parseId(body.demande_id),
       devis_id:      parseId(body.devis_id),
       attente_id:    parseId(body.attente_id),
+      vendu_le:      parseVenduLe(body.vendu_le),
     }, actorOf(session));
 
     // Already saved by an earlier attempt: nothing more to announce

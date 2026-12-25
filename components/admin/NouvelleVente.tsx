@@ -10,8 +10,9 @@ import { formatPrice } from "@/lib/utils";
 import {
   actualiser, ajouterArticle, articleKey, calculer, FORM_VIDE, hasFullPhone, samePhone, trouverProduit, type Brouillon, type VenteArticle, type VenteForm,
 } from "@/lib/vente-brouillon";
+import { preparerPage } from "@/lib/page-hors-ligne";
 import { garderVente, lireVentes, posterVente, retirerVente, suivreEnvois } from "@/lib/ventes-hors-ligne";
-import { depassePlafond, prixVente } from "@/lib/ventes-regles";
+import { depassePlafond, numeroProvisoire, prixVente } from "@/lib/ventes-regles";
 import ArticlesVente from "@/components/admin/ArticlesVente";
 import ChampClient, { type ClientConnu } from "@/components/admin/ChampClient";
 import { dateInDays } from "@/components/admin/EcheancePicker";
@@ -83,6 +84,8 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
   const [scanning, setScanning] = useState(false);
   const submittingRef = useRef(false); // set at once, unlike `saving`: a sale must never be saved twice
   const cle = useRef("");              // same key until the sale is saved: the server saves it once
+  const venduLe = useRef<string | null>(null); // sale made offline, being corrected: its real date
+  useEffect(() => { preparerPage().catch(err => console.warn("[hors ligne] page not kept", err)); }, []);
 
   const update = useCallback((patch: Partial<VenteForm>) => {
     setForm(f => ({ ...f, ...patch }));
@@ -92,7 +95,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
   function changeItems(next: VenteArticle[]) { setItems(next); setError(""); }
 
   /* ── Products of the shop ── */
-  const { stock, setStock, state: stockState, load: loadStock } = useStockBoutique();
+  const { stock, setStock, state: stockState, stockDu, load: loadStock } = useStockBoutique({ horsLigne: true });
   const [favorisIds, setFavorisIds] = useState<string[]>([]);
   useEffect(() => {
     if (!SHOW_FAVORIS) return;
@@ -124,6 +127,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
 
   const reset = useCallback(() => {
     cle.current = crypto.randomUUID();
+    venduLe.current = null;
     submittingRef.current = false;
     // The due date is not in FORM_VIDE: the page may be rendered on another day than the sale
     setForm({ ...FORM_VIDE, dateEcheance: dateInDays(15) });
@@ -152,9 +156,12 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
     if (stockState !== "ready" || started.current) return;
     started.current = true;
     if (proforma) reprendre(proforma.brouillon, proforma.avis);
-    const gardee = horsLigne && lireVentes().find(v => v.payload.cle === horsLigne && v.vendeur === vendeur);
+    // Read from the address too: the page kept for offline use was not made for this sale
+    const cleGardee = horsLigne ?? new URLSearchParams(window.location.search).get("hors_ligne");
+    const gardee = cleGardee && lireVentes().find(v => v.payload.cle === cleGardee && v.vendeur === vendeur);
     if (gardee) {
       reprendre(gardee.brouillon, gardee.erreur ? [`Vente refusée : ${gardee.erreur}`] : []);
+      venduLe.current = gardee.date;
       cle.current = gardee.payload.cle; // saved under the same key, it leaves the list of this device
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -284,7 +291,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
     if (id !== null) retirerVente(cle.current); // a sale made offline, corrected here
     const lignes = items.map(i => ({ nom: i.nom, reference: i.reference, qty: i.qty, prix: i.prix, total: i.prix * i.qty, ...(i.prix < i.normal ? { prix_normal: i.normal } : {}) }));
     setDone({
-      id, reference, date: new Date().toISOString(), client_nom: form.clientNom.trim(), client_tel: form.clientTel, adresse: form.avecLivraison ? form.adresseLivraison : "",
+      id, reference, date: venduLe.current ?? new Date().toISOString(), client_nom: form.clientNom.trim(), client_tel: form.clientTel, adresse: form.avecLivraison ? form.adresseLivraison : "",
       items: lignes, articles: lignes, sousTotal: vente.sousTotal, remise, coupon: form.coupon && { code: form.coupon.code, montant: vente.coupon }, points: vente.points > 0 ? { nombre: vente.points, montant: vente.pointsMontant } : null, total, paye: vente.paye, paiements: vente.paiements,
       date_echeance: vente.credit ? form.dateEcheance : null,
     });
@@ -331,6 +338,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
       demande_id:        remiseTropForte ? accord?.id : undefined,
       devis_id:          devisId ?? undefined,
       attente_id:        attenteId ?? undefined,
+      vendu_le:          venduLe.current ?? undefined,
       items: items.map(i => ({ produit_id: i.produit_id, variant_id: i.variant_id, qty: i.qty, prix: i.prix })),
     };
 
@@ -357,10 +365,10 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
       if (failure) failure = `Pas de connexion. ${failure} Réessayez : la vente ne sera pas enregistrée deux fois.`;
       else {
         try {
-          garderVente({ vendeur, payload: { ...payload, note: form.note }, brouillon: { form, items, devis_id: null }, date: new Date().toISOString(), erreur: null });
+          garderVente({ vendeur, payload: { ...payload, note: form.note }, brouillon: { form, items, devis_id: null }, date: venduLe.current ?? new Date().toISOString(), erreur: null });
           const vendus = new Map(items.map(i => [articleKey(i), i.qty]));
           setStock(stock.map(p => (p.externe ? p : { ...p, quantite: p.quantite - (vendus.get(articleKey(p)) ?? 0) })));
-          finish(null, "À confirmer");
+          finish(null, numeroProvisoire(cle.current));
           return;
         } catch {
           failure = "Pas de connexion, et cet appareil ne peut pas garder la vente. Notez-la sur papier.";
@@ -419,6 +427,12 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
               <ScanLine className="w-4 h-4" /> <span className="max-sm:hidden">Scanner</span>
             </button>
           </div>
+
+          {stockDu && (
+            <p role="status" className="mt-2 text-[13px] font-semibold text-amber-800">
+              Stock du {new Date(stockDu).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })} à {new Date(stockDu).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
+            </p>
+          )}
 
           {SHOW_FAVORIS && <FavorisVente produits={favoris} items={items} onChoose={addProduct} />}
 

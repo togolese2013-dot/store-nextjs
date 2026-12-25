@@ -7,6 +7,7 @@ import { Flash } from "@/components/admin/Fenetre";
 import { PRIMARY, SECONDARY } from "@/components/admin/ui";
 import { AMBER, RED, Tag } from "@/components/admin/VentesTable";
 import { formatPrice } from "@/lib/utils";
+import { numeroProvisoire } from "@/lib/ventes-regles";
 import { envoyerVentes, lireVentes, retirerVente, suivreVentes, type VenteGardee } from "@/lib/ventes-hors-ligne";
 
 const RETRY_MS = 60_000;
@@ -59,7 +60,7 @@ export default function VentesHorsLigne({ vendeur, canSell }: { vendeur: string;
           <CloudOff className="w-5 h-5 shrink-0" />
           <div>
             <p className="font-bold">{offline ? "Pas de connexion" : miennes.some(v => v.erreur) ? "Ventes à vérifier" : "Ventes à envoyer"}</p>
-            <p>{offline ? "Gardez cette page ouverte : les ventes payées sont gardées sur cet appareil." : "Ces ventes ont été faites sans internet."}</p>
+            <p>{offline ? "Vous pouvez continuer à vendre : les ventes payées sont gardées sur cet appareil." : "Ces ventes ont été faites sans internet."}</p>
             {autres > 0 && <p className="mt-1">{autres} vente{autres > 1 ? "s" : ""} d&apos;un autre compte : {autres > 1 ? "elles partiront" : "elle partira"} quand ce vendeur se reconnectera ici.</p>}
           </div>
         </div>
@@ -73,6 +74,7 @@ export default function VentesHorsLigne({ vendeur, canSell }: { vendeur: string;
                     <span className="min-w-0 font-semibold break-words">{client_nom}</span>
                     <span className="font-semibold tabular-nums">{formatPrice(total)}</span>
                   </div>
+                  <p className="text-[13px] text-slate-600">{numeroProvisoire(cle)}, {new Date(v.date).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}</p>
                   <div className="mt-1.5"><Tag label={v.erreur ? "À vérifier" : "À envoyer"} color={v.erreur ? RED : AMBER} /></div>
                   {v.erreur && (
                     <>

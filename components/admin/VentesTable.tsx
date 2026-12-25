@@ -39,7 +39,7 @@ function describe(f: Facture) {
   const paid      = f.statut === "paye" || f.statut_paiement === "paye_total" || f.statut_paiement === "paye";
   const deposit   = !paid && f.statut_paiement === "acompte" ? Number(f.montant_acompte ?? 0) : 0;
 
-  const created = new Date(f.created_at);
+  const created = new Date(f.vendu_le ?? f.created_at);
   const daysAgo = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(created).setHours(0, 0, 0, 0)) / 864e5);
   const due     = !paid && !cancelled && f.date_echeance ? new Date(f.date_echeance) : null;
   const late    = due !== null && due.setHours(23, 59, 59) < Date.now();
@@ -60,7 +60,7 @@ function describe(f: Facture) {
     autres:    items.length > 1 ? `+ ${items.length - 1} article${items.length > 2 ? "s" : ""}` : "",
     remise:    [remises.remise > 0 && `Remise ${formatPrice(remises.remise)}`, remises.coupon && `Coupon ${remises.coupon.code}`, remises.points && formatPoints(remises.points.nombre)].filter(Boolean).join(", "),
     statut:    retour ? { label: "Retour", color: GREY } : cancelled ? { label: "Annulé", color: RED } : f.statut === "brouillon" ? { label: "Brouillon", color: GREY } : { label: "Validé", color: GREEN },
-    origine:   f.source === "site_order" ? "Commande du site" : f.avec_livraison === 1 ? "Livraison" : "",
+    origine:   f.source === "site_order" ? "Commande du site" : f.avec_livraison === 1 ? "Livraison" : f.vendu_le ? "Hors ligne" : "",
     paiement:  retour ? { label: f.mode_paiement ? "Remboursé" : "Sur sa dette", color: GREY } : paid ? { label: "Payé", color: GREEN }
       : deposit > 0 ? { label: `Acompte ${total > 0 ? Math.round((deposit / total) * 100) : 0} %`, color: AMBER }
       : { label: "Non payé", color: cancelled ? GREY : RED },

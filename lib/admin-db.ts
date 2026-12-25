@@ -2425,6 +2425,8 @@ export interface Facture {
   points_montant?:   number | null;   // their share of `remise`
   admin_id:          number | null;
   vendeur:           string | null;
+  cle_unique?:       string | null;
+  vendu_le?:         string | null;   // sale made offline: when it was made, created_at being when it was sent
   created_at:        string;
   updated_at:        string;
   paiements?:        FacturePaiement[];
@@ -2469,6 +2471,12 @@ export async function listFactures(
     const like = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
     const matches = ["f.client_nom LIKE ?", "f.reference LIKE ?"];
     params.push(like, like);
+    // Provisional number of a sale made offline (numeroProvisoire)
+    const provisoire = /^HL-?([0-9A-F]{6})$/i.exec(search);
+    if (provisoire) {
+      matches.push("(f.vendu_le IS NOT NULL AND f.cle_unique LIKE ?)");
+      params.push(`${provisoire[1].toLowerCase()}%`);
+    }
     // A phone number may be typed or stored with spaces, dashes or a + sign
     const digits = search.replace(/[\s+().-]/g, "");
     if (/^\d{3,}$/.test(digits)) {

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react";
+import { effacerPage } from "@/lib/page-hors-ligne";
 import { LABEL, PRIMARY } from "@/components/admin/ui";
 
 const HOME = "/admin";
@@ -53,6 +54,7 @@ export default function AdminLoginPage() {
         setLoading(false);
         return;
       }
+      await effacerPage(); // kept by the previous account of this device
       const isLivreur = (data.role === "staff" && data.poste === "Livreur") || data.role === "livreur";
       // The button stays busy until the next page replaces this one
       window.location.href = isLivreur ? "/livreur" : safeRedirect(params.get("redirect"));

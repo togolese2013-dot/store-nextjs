@@ -57,6 +57,8 @@ async function createSchema(): Promise<void> {
     // Loyalty points of a shop sale. Their amount is included in factures.remise
     "factures ADD COLUMN points_utilises INT NULL",
     "factures ADD COLUMN points_montant DECIMAL(15,2) NULL",
+    // Sale made offline: when it was really made. created_at is when it was sent, and what the cash register follows
+    "factures ADD COLUMN vendu_le DATETIME NULL",
     "devis ADD COLUMN facture_id INT NULL",
   ]) {
     try {

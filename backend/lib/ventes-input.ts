@@ -39,6 +39,18 @@ export function parseId(value: unknown): number | null {
   return id;
 }
 
+const OFFLINE_MAX_MS = 90 * 24 * 3600 * 1000, CLOCK_MARGIN_MS = 5 * 60 * 1000;
+
+/**
+ * When a sale sent later was really made. A date that cannot be right (device with a wrong clock) is
+ * left out instead of refused: the sale itself did happen.
+ */
+export function parseVenduLe(value: unknown): Date | null {
+  if (typeof value !== "string") return null;
+  const age = Date.now() - Date.parse(value);
+  return age >= -CLOCK_MARGIN_MS && age <= OFFLINE_MAX_MS ? new Date(value) : null;
+}
+
 export function parseCle(value: unknown): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "string" || !/^[\w-]{16,64}$/.test(value)) throw new CreanceError("Clé de vente invalide.");

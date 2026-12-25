@@ -7,6 +7,7 @@ import type { Facture, FactureItem } from "@/lib/admin-db";
 import { lienRecu, recuOf, remisesOf } from "@/lib/recu";
 import { formatPoints } from "@/lib/clients-regles";
 import { formatPrice } from "@/lib/utils";
+import { numeroProvisoire } from "@/lib/ventes-regles";
 import RetourVente from "@/components/admin/RetourVente";
 import BoutiqueDocPrint from "@/components/admin/BoutiqueDocPrint";
 import type { PrintItem } from "@/components/admin/BoutiqueDocPrint";
@@ -98,6 +99,7 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
   // Only website orders carry a delivery fee; it is not part of the amount to collect.
   // Their total is: subtotal - coupon + delivery fee.
   const frais     = isSiteOrder && facture.sous_total > 0 ? Math.max(0, facture.total - facture.sous_total + couponRemise) : 0;
+  const venduLe   = facture.vendu_le ?? facture.created_at;
   const reference = facture.reference.replace(/-\d{4}$/, "");
   // Website orders paid online have no recorded payment
   const historique = isSiteOrder && isPaidFull && paiements.length === 0
@@ -191,11 +193,16 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
             <span className="max-sm:hidden flex gap-1.5">{tags}</span>
           </div>
           <p className="text-[13px] sm:text-sm text-slate-600 leading-snug">
-            <span className="sm:hidden">{formatDay(facture.created_at)}</span>
-            <span className="max-sm:hidden">{new Date(facture.created_at).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })}</span>
-            {" "}à {formatTime(facture.created_at)}
+            <span className="sm:hidden">{formatDay(venduLe)}</span>
+            <span className="max-sm:hidden">{new Date(venduLe).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })}</span>
+            {" "}à {formatTime(venduLe)}
             {facture.vendeur && <> · <span className="max-sm:hidden">Vendeur : </span>{facture.vendeur}</>}
           </p>
+          {facture.vendu_le && (
+            <p className="text-[13px] sm:text-sm text-slate-600 leading-snug">
+              Faite hors ligne{facture.cle_unique ? ` (reçu ${numeroProvisoire(facture.cle_unique)})` : ""}, envoyée le {formatDay(facture.created_at)} à {formatTime(facture.created_at)}
+            </p>
+          )}
         </div>
         {!isRetour && (
           <button type="button" onClick={() => setShowPrint(true)} aria-label="Imprimer la facture" className={`${BUTTON} shrink-0 max-sm:w-11 max-sm:px-0`}>
@@ -493,7 +500,7 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
             type="facture"
             format="A5"
             reference={facture.reference}
-            date={facture.created_at}
+            date={venduLe}
             client_nom={facture.client_nom}
             client_tel={facture.client_tel}
             items={printItems}

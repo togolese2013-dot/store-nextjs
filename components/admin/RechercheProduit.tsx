@@ -4,7 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, PenLine, Search } from "lucide-react";
 import type { BoutiqueStockItem } from "@/lib/admin-db";
 import { formatPrice } from "@/lib/utils";
+import { garderStock, lireStock } from "@/lib/page-hors-ligne";
 import { articleKey, trouverProduit } from "@/lib/vente-brouillon";
+import { suivreEnvois } from "@/lib/ventes-hors-ligne";
 import { AMBER, Tag } from "@/components/admin/VentesTable";
 import { INPUT } from "@/components/admin/ui";
 import PrixPromo from "@/components/admin/PrixPromo";
@@ -13,11 +15,16 @@ import { prixVente } from "@/lib/ventes-regles";
 export type StockState = "loading" | "ready" | "failed";
 
 const PAGE = 500; // most rows the API returns at once
+const WAIT_MS = 15_000;
 
-/** Products that can be sold now, or the whole catalogue with those that are sold out. */
-export function useStockBoutique({ epuises = false } = {}) {
+/**
+ * Products that can be sold now, or the whole catalogue with those that are sold out.
+ * `horsLigne`: the list is kept on this device, and used when there is no internet.
+ */
+export function useStockBoutique({ epuises = false, horsLigne = false } = {}) {
   const [stock, setStock] = useState<BoutiqueStockItem[]>([]);
   const [state, setState] = useState<StockState>("loading");
+  const [stockDu, setStockDu] = useState<string | null>(null); // date of the kept list, null when it is today's
 
   /** Resolves to the products, or null when they could not be loaded */
   const load = useCallback(async (): Promise<BoutiqueStockItem[] | null> => {
@@ -25,24 +32,38 @@ export function useStockBoutique({ epuises = false } = {}) {
     try {
       const items: BoutiqueStockItem[] = [];
       for (let total = 1; items.length < total;) {
-        const res = await fetch(`/api/admin/stock-boutique?limit=${PAGE}&offset=${items.length}&filter=${epuises ? "all" : "disponible"}`);
-        if (!res.ok) throw new Error();
+        const res = await fetch(`/api/admin/stock-boutique?limit=${PAGE}&offset=${items.length}&filter=${epuises ? "all" : "disponible"}`,
+          horsLigne ? { signal: AbortSignal.timeout(WAIT_MS) } : undefined);
+        if ([502, 503, 504].includes(res.status)) throw new Error("unreachable");
+        if (!res.ok) { setState("failed"); return null; }
         const page = await res.json();
         if (!page.items?.length) break;
         items.push(...page.items);
         total = page.total;
       }
-      setStock(items);
+      setStock(items); setStockDu(null);
       setState("ready");
+      if (horsLigne) garderStock(items).catch(() => { /* no room left: only the offline list is missing */ });
       return items;
     } catch {
-      setState("failed");
-      return null;
+      const kept = horsLigne ? await lireStock() : null;
+      if (!kept) { setState("failed"); return null; }
+      setStock(kept.items); setStockDu(kept.date);
+      setState("ready");
+      return kept.items;
     }
-  }, [epuises]);
+  }, [epuises, horsLigne]);
   useEffect(() => { load(); }, [load]);
 
-  return { stock, setStock, state, load };
+  // The internet is back: today's list replaces the kept one
+  useEffect(() => {
+    if (!stockDu) return;
+    window.addEventListener("online", load);
+    const unsubscribe = suivreEnvois(() => load());
+    return () => { window.removeEventListener("online", load); unsubscribe(); };
+  }, [stockDu, load]);
+
+  return { stock, setStock, state, stockDu, load };
 }
 
 const normalize = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");

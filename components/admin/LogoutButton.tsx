@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Loader2, LogOut } from "lucide-react";
+import { effacerPage } from "@/lib/page-hors-ligne";
 
 export default function LogoutButton() {
   const [busy,  setBusy]  = useState(false);
@@ -12,6 +13,7 @@ export default function LogoutButton() {
     try {
       const res = await fetch("/api/admin/auth/logout", { method: "POST", credentials: "include" });
       if (!res.ok) throw new Error(`Logout failed: ${res.status}`);
+      await effacerPage();
       window.location.href = "/admin/login";
     } catch {
       // Devices are shared: never let someone believe the session is closed when it is not

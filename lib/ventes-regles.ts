@@ -14,6 +14,9 @@ export const depassePlafond = (remise: number, sousTotal: number) =>
 export const pourcentRemise = (remise: number, sousTotal: number) =>
   sousTotal > 0 ? Math.round((remise / sousTotal) * 1000) / 10 : 0;
 
+/** Number printed on the receipt of a sale made offline, before it has its reference. Comes from its key. */
+export const numeroProvisoire = (cle: string) => `HL-${cle.slice(0, 6).toUpperCase()}`;
+
 /** Text of the QR code stuck on a product. */
 export const codeProduit = (p: { reference: string; variant_id?: number | null }) =>
   p.variant_id ? `${p.reference}#${p.variant_id}` : p.reference;

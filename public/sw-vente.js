@@ -1,0 +1,49 @@
+// Lets the "Nouvelle vente" page open without internet. Everything else always comes from the
+// network. The cache is filled by lib/page-hors-ligne.ts: keep both names in step.
+const CACHE = "vente-hors-ligne-page";
+const PAGE  = "/admin/ventes/nouvelle";
+const WAIT_MS = 8000; // Wi-Fi without internet behind it: do not wait for ever
+
+self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
+
+// Unlike caches.open, does not create the cache again once it has been erased
+const kept = key => caches.match(key, { cacheName: CACHE, ignoreVary: true });
+
+async function openSale(request) {
+  const saved = await kept(PAGE);
+  if (!saved) return fetch(request);
+  let timer;
+  const tooLong = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), WAIT_MS); });
+  try {
+    return await Promise.race([fetch(request), tooLong]);
+  } catch {
+    return saved;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Other admin pages need the internet: without it, the sale page is the only one that works. */
+async function openOther(request) {
+  try {
+    return await fetch(request);
+  } catch (err) {
+    if (await kept(PAGE)) return Response.redirect(new URL(PAGE, self.location.origin).href, 302);
+    throw err;
+  }
+}
+
+self.addEventListener("fetch", event => {
+  const { request } = event;
+  const url = new URL(request.url);
+  if (request.method !== "GET" || url.origin !== self.location.origin) return;
+
+  if (request.mode === "navigate") {
+    if (url.pathname === PAGE) event.respondWith(openSale(request));
+    else if (/^\/admin(\/|$)/.test(url.pathname) && url.pathname !== "/admin/login") event.respondWith(openOther(request));
+  } else if (url.pathname.startsWith("/_next/static/")) {
+    // The names of these files change with their content: a kept one is never out of date
+    event.respondWith(kept(url.pathname).then(file => file || fetch(request)));
+  }
+});

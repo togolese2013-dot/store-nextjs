@@ -10,6 +10,7 @@ import {
   Sparkles, Star, Store, Tag, Target, Ticket, TrendingUp, Truck, UserCheck, Users,
   Warehouse, X,
 } from "lucide-react";
+import { effacerPage } from "@/lib/page-hors-ligne";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AdminPermissions, ModuleKey } from "@/lib/admin-permissions";
 import { hasCaisse } from "@/lib/caisse-acces";
@@ -266,6 +267,7 @@ function SidebarContent({ nom, role, poste, permissions, waUnread, onClose }: Co
 
   async function logout() {
     await fetch("/api/admin/auth/logout", { method: "POST" }).catch(() => {});
+    await effacerPage();
     window.location.href = "/admin/login";
   }
 

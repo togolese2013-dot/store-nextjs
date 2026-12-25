@@ -2804,6 +2804,11 @@ async function listFactures(opts = {}) {
     const like = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
     const matches = ["f.client_nom LIKE ?", "f.reference LIKE ?"];
     params.push(like, like);
+    const provisoire = /^HL-?([0-9A-F]{6})$/i.exec(search);
+    if (provisoire) {
+      matches.push("(f.vendu_le IS NOT NULL AND f.cle_unique LIKE ?)");
+      params.push(`${provisoire[1].toLowerCase()}%`);
+    }
     const digits = search.replace(/[\s+().-]/g, "");
     if (/^\d{3,}$/.test(digits)) {
       matches.push("REGEXP_REPLACE(f.client_tel, '[^0-9]', '') LIKE ?");
@@ -7029,6 +7034,8 @@ async function createSchema2() {
     // Loyalty points of a shop sale. Their amount is included in factures.remise
     "factures ADD COLUMN points_utilises INT NULL",
     "factures ADD COLUMN points_montant DECIMAL(15,2) NULL",
+    // Sale made offline: when it was really made. created_at is when it was sent, and what the cash register follows
+    "factures ADD COLUMN vendu_le DATETIME NULL",
     "devis ADD COLUMN facture_id INT NULL"
   ]) {
     try {
@@ -7913,7 +7920,8 @@ async function insertVente(conn, data, actor, clientPoints = null) {
     note: data.note,
     admin_id: actor.id,
     vendeur_compte: actor.compte ?? null,
-    cle_unique: data.cle
+    cle_unique: data.cle,
+    vendu_le: data.vendu_le
   });
   await takeStock(conn, lignes, reference, actor);
   if (data.livraison) {
@@ -8204,7 +8212,8 @@ async function insertRetour(conn, venteId, data, actor) {
       date_echeance: null,
       note: `\xC9change, retour ${reference}`,
       devis_id: null,
-      attente_id: null
+      attente_id: null,
+      vendu_le: null
     }, actor);
     echangeId = vendu.id;
   }
@@ -8241,6 +8250,13 @@ function parseId(value) {
   const id = Number(value);
   if (!Number.isSafeInteger(id) || id <= 0) throw new CreanceError("Identifiant invalide.");
   return id;
+}
+var OFFLINE_MAX_MS = 90 * 24 * 3600 * 1e3;
+var CLOCK_MARGIN_MS = 5 * 60 * 1e3;
+function parseVenduLe(value) {
+  if (typeof value !== "string") return null;
+  const age = Date.now() - Date.parse(value);
+  return age >= -CLOCK_MARGIN_MS && age <= OFFLINE_MAX_MS ? new Date(value) : null;
 }
 function parseCle(value) {
   if (value === void 0 || value === null) return null;
@@ -8425,7 +8441,8 @@ router6.post("/api/admin/ventes/factures", async (req, res) => {
       } : null,
       demande_id: parseId(body.demande_id),
       devis_id: parseId(body.devis_id),
-      attente_id: parseId(body.attente_id)
+      attente_id: parseId(body.attente_id),
+      vendu_le: parseVenduLe(body.vendu_le)
     }, actorOf(session));
     if (vente.nouvelle) {
       emitAdminEvent("vente");
@@ -11457,18 +11474,13 @@ async function loadBestsellerProducts(limit) {
   return products;
 }
 router27.get("/api/health", async (_req, res) => {
-  let dbStatus = "untested";
-  let tables = [];
   try {
-    const [rows] = await db.execute(
-      "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME"
-    );
-    tables = rows.map((r) => r.TABLE_NAME);
-    dbStatus = "connected";
-  } catch (e) {
-    dbStatus = `error: ${e instanceof Error ? e.message : String(e)}`;
+    await db.query("SELECT 1");
+    res.json({ status: "ok" });
+  } catch (err) {
+    console.error("[health] database", err);
+    res.status(503).json({ status: "error" });
   }
-  res.json({ status: "ok", db_status: dbStatus, tables });
 });
 router27.get("/api/products", async (req, res) => {
   try {

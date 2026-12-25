@@ -40,6 +40,7 @@ export interface VenteDemandee {
   demande_id:    number | null; // agreement for a discount above the limit
   devis_id:      number | null; // proforma turned into this sale
   attente_id:    number | null; // held sale being resumed
+  vendu_le:      Date | null;   // sale made offline and sent later
 }
 
 export interface VendeurActor extends Actor { admin: boolean }
@@ -143,7 +144,7 @@ async function takeStock(conn: mysql.PoolConnection, lignes: LigneVente[], refer
 
 /** Inserts an invoice under a new reference; references are random, so one may already exist. */
 export async function insertFacture(
-  conn: mysql.PoolConnection, prefix: string, columns: Record<string, string | number | null>
+  conn: mysql.PoolConnection, prefix: string, columns: Record<string, string | number | Date | null>
 ): Promise<{ id: number; reference: string }> {
   const names = Object.keys(columns);
   for (let attempt = 1; ; attempt++) {
@@ -227,6 +228,7 @@ export async function insertVente(
     admin_id:          actor.id,
     vendeur_compte:    actor.compte ?? null,
     cle_unique:        data.cle,
+    vendu_le:          data.vendu_le,
   });
 
   await takeStock(conn, lignes, reference, actor);
