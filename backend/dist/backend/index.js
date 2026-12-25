@@ -4952,8 +4952,18 @@ __export(index_exports, {
   default: () => index_default
 });
 module.exports = __toCommonJS(index_exports);
+
+// lib/env.ts
 var import_dotenv = require("dotenv");
-var import_path3 = require("path");
+var import_path = require("path");
+for (const path of [
+  (0, import_path.resolve)(process.cwd(), "../.env.local"),
+  (0, import_path.resolve)(process.cwd(), ".env"),
+  (0, import_path.resolve)(__dirname, "../../.env.local"),
+  (0, import_path.resolve)(__dirname, "../../.env")
+]) (0, import_dotenv.config)({ path, quiet: true });
+
+// index.ts
 var import_express57 = __toESM(require("express"));
 var import_cors = __toESM(require("cors"));
 var import_cookie_parser = __toESM(require("cookie-parser"));
@@ -5831,12 +5841,12 @@ async function verifierStock() {
   await ensureNotificationsSchema();
   const [[bas], [connus]] = await Promise.all([
     db.query(
-      `SELECT p.id AS produit_id, 0 AS variant_id, p.nom, bs.quantite, GREATEST(0, COALESCE(p.stock_magasin, 0)) AS magasin
+      `SELECT p.id AS produit_id, 0 AS variant_id, CONVERT(p.nom USING utf8mb4) COLLATE utf8mb4_unicode_ci AS nom, bs.quantite, GREATEST(0, COALESCE(p.stock_magasin, 0)) AS magasin
        FROM produits p JOIN boutique_stock bs ON bs.produit_id = p.id
        WHERE p.actif = 1 AND p.entrepot_id IS NULL AND bs.quantite <= COALESCE(bs.seuil_alerte, 5)
          AND NOT EXISTS (SELECT 1 FROM product_variants v WHERE v.produit_id = p.id)
        UNION ALL
-       SELECT p.id, v.id, CONCAT(p.nom, ' \u2014 ', v.nom), v.stock_boutique, GREATEST(0, COALESCE(v.stock, 0))
+       SELECT p.id, v.id, CONCAT(CONVERT(p.nom USING utf8mb4) COLLATE utf8mb4_unicode_ci, ' \u2014 ', CONVERT(v.nom USING utf8mb4) COLLATE utf8mb4_unicode_ci), v.stock_boutique, GREATEST(0, COALESCE(v.stock, 0))
        FROM product_variants v JOIN produits p ON p.id = v.produit_id
        WHERE p.actif = 1 AND p.entrepot_id IS NULL AND v.stock_boutique <= 5`
     ),
@@ -17844,7 +17854,7 @@ var tombola_default = router52;
 // routes/admin/backup.ts
 var import_express54 = __toESM(require("express"));
 var import_fs2 = require("fs");
-var import_path2 = require("path");
+var import_path3 = require("path");
 init_creances();
 
 // lib/sauvegardes.ts
@@ -17852,20 +17862,20 @@ var import_crypto5 = require("crypto");
 var import_events2 = require("events");
 var import_fs = require("fs");
 var import_promises = require("fs/promises");
-var import_path = require("path");
+var import_path2 = require("path");
 var import_promises2 = require("stream/promises");
 var import_zlib = require("zlib");
 var import_promise2 = __toESM(require("mysql2/promise"));
-var DOSSIER = (0, import_path.resolve)(process.env.BACKUP_DIR || (0, import_path.join)(process.cwd(), "backups"));
+var DOSSIER = (0, import_path2.resolve)(process.env.BACKUP_DIR || (0, import_path2.join)(process.cwd(), "backups"));
 var ANCIEN_DOSSIER = "/tmp/togolese-backups";
-var TEMOIN_COPIE = (0, import_path.join)(DOSSIER, ".derniere-copie");
+var TEMOIN_COPIE = (0, import_path2.join)(DOSSIER, ".derniere-copie");
 var HEURE = 2;
 var GARDER = { auto: 30, manuelle: 10 };
 var FIN = "-- Fin de la sauvegarde";
 var PAR_LOT = 500;
 var NOM = /^backup_(\d{4}-\d{2}-\d{2})T[\d-]+(_manuelle)?\.sql\.gz$/;
 var nomValide = (name) => NOM.test(name);
-function config() {
+function config2() {
   const { DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME } = process.env;
   if (DB_HOST && DB_USER && DB_NAME) {
     return { host: DB_HOST, port: Number(DB_PORT) || 3306, user: DB_USER, password: DB_PASSWORD ?? "", database: DB_NAME };
@@ -17889,7 +17899,7 @@ async function lister() {
   if (!(0, import_fs.existsSync)(DOSSIER)) return [];
   const names = (await (0, import_promises.readdir)(DOSSIER)).filter(nomValide);
   const files = await Promise.all(names.map(async (filename) => {
-    const { size, mtime } = await (0, import_promises.stat)((0, import_path.join)(DOSSIER, filename));
+    const { size, mtime } = await (0, import_promises.stat)((0, import_path2.join)(DOSSIER, filename));
     return { filename, size, createdAt: mtime.toISOString(), auto: !filename.includes("_manuelle") };
   }));
   return files.sort((a, b) => b.filename.localeCompare(a.filename));
@@ -17910,7 +17920,7 @@ function valeur(v) {
 }
 async function ecrire(path) {
   const conn = await import_promise2.default.createConnection({
-    ...config(),
+    ...config2(),
     charset: "utf8mb4",
     dateStrings: true,
     supportBigNumbers: true,
@@ -18017,12 +18027,12 @@ function sauvegarder(auto) {
 async function creer(auto) {
   await preparerDossier();
   const filename = `backup_${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19)}${auto ? "" : "_manuelle"}.sql.gz`;
-  const path = (0, import_path.join)(DOSSIER, filename), partial = `${path}.partiel`;
+  const path = (0, import_path2.join)(DOSSIER, filename), partial = `${path}.partiel`;
   try {
     const contenu = await ecrire(partial);
     const hash = await relire(partial, contenu);
     await (0, import_promises.rename)(partial, path);
-    await (0, import_promises.appendFile)((0, import_path.join)(DOSSIER, "SHA256SUMS"), `${hash}  ${filename}
+    await (0, import_promises.appendFile)((0, import_path2.join)(DOSSIER, "SHA256SUMS"), `${hash}  ${filename}
 `, { mode: 384 });
   } catch (err) {
     await (0, import_promises.rm)(partial, { force: true });
@@ -18030,7 +18040,7 @@ async function creer(auto) {
   }
   const all = await lister();
   const old = [...all.filter((f) => f.auto).slice(GARDER.auto), ...all.filter((f) => !f.auto).slice(GARDER.manuelle)];
-  await Promise.all(old.map((f) => (0, import_promises.rm)((0, import_path.join)(DOSSIER, f.filename), { force: true })));
+  await Promise.all(old.map((f) => (0, import_promises.rm)((0, import_path2.join)(DOSSIER, f.filename), { force: true })));
   const { size, mtime } = await (0, import_promises.stat)(path);
   return { filename, size, createdAt: mtime.toISOString(), auto };
 }
@@ -18042,9 +18052,9 @@ async function reprendreAnciennes() {
   if (DOSSIER === ANCIEN_DOSSIER || !(0, import_fs.existsSync)(ANCIEN_DOSSIER)) return;
   await preparerDossier();
   for (const name of (await (0, import_promises.readdir)(ANCIEN_DOSSIER)).filter(nomValide)) {
-    const target = (0, import_path.join)(DOSSIER, `ancienne-incomplete_${name}`);
+    const target = (0, import_path2.join)(DOSSIER, `ancienne-incomplete_${name}`);
     if (!(0, import_fs.existsSync)(target)) {
-      await (0, import_promises.copyFile)((0, import_path.join)(ANCIEN_DOSSIER, name), target);
+      await (0, import_promises.copyFile)((0, import_path2.join)(ANCIEN_DOSSIER, name), target);
       await (0, import_promises.chmod)(target, 384);
     }
   }
@@ -18063,7 +18073,7 @@ function requireAdmin2(session) {
 function envoyer2(res, filename) {
   res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
   res.setHeader("Content-Type", "application/gzip");
-  (0, import_fs2.createReadStream)((0, import_path2.join)(DOSSIER, filename)).on("error", (err) => res.destroy(err)).pipe(res);
+  (0, import_fs2.createReadStream)((0, import_path3.join)(DOSSIER, filename)).on("error", (err) => res.destroy(err)).pipe(res);
 }
 router53.post("/api/admin/backup", async (req, res) => {
   const session = await getSession(req);
@@ -18090,7 +18100,7 @@ router53.get("/api/admin/backups/:filename", async (req, res) => {
   if (!isAdminRole(session)) return res.status(403).json({ error: "Acc\xE8s refus\xE9." });
   const { filename } = req.params;
   if (!nomValide(filename)) return res.status(400).json({ error: "Nom de fichier invalide." });
-  if (!(0, import_fs2.existsSync)((0, import_path2.join)(DOSSIER, filename))) return res.status(404).json({ error: "Fichier introuvable." });
+  if (!(0, import_fs2.existsSync)((0, import_path3.join)(DOSSIER, filename))) return res.status(404).json({ error: "Fichier introuvable." });
   try {
     await noterAction({
       compte: "admin",
@@ -18286,10 +18296,6 @@ function startReviewNotifier() {
 }
 
 // index.ts
-(0, import_dotenv.config)({ path: (0, import_path3.resolve)(process.cwd(), "../.env.local") });
-(0, import_dotenv.config)({ path: (0, import_path3.resolve)(process.cwd(), ".env") });
-(0, import_dotenv.config)({ path: (0, import_path3.resolve)(__dirname, "../.env.local") });
-(0, import_dotenv.config)({ path: (0, import_path3.resolve)(__dirname, "../.env") });
 logUnhandledRejections();
 forwardAsyncErrors();
 var app = (0, import_express57.default)();

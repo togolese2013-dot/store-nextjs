@@ -1,10 +1,4 @@
-import { config } from "dotenv";
-import { resolve } from "path";
-config({ path: resolve(process.cwd(), "../.env.local") });
-config({ path: resolve(process.cwd(), ".env") });
-config({ path: resolve(__dirname, "../.env.local") });
-config({ path: resolve(__dirname, "../.env") });
-
+import "./lib/env";
 import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";

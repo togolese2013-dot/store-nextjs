@@ -170,12 +170,12 @@ export async function verifierStock(): Promise<void> {
   await ensureNotificationsSchema();
   const [[bas], [connus]] = await Promise.all([
     db.query<mysql.RowDataPacket[]>(
-      `SELECT p.id AS produit_id, 0 AS variant_id, p.nom, bs.quantite, GREATEST(0, COALESCE(p.stock_magasin, 0)) AS magasin
+      `SELECT p.id AS produit_id, 0 AS variant_id, CONVERT(p.nom USING utf8mb4) COLLATE utf8mb4_unicode_ci AS nom, bs.quantite, GREATEST(0, COALESCE(p.stock_magasin, 0)) AS magasin
        FROM produits p JOIN boutique_stock bs ON bs.produit_id = p.id
        WHERE p.actif = 1 AND p.entrepot_id IS NULL AND bs.quantite <= COALESCE(bs.seuil_alerte, 5)
          AND NOT EXISTS (SELECT 1 FROM product_variants v WHERE v.produit_id = p.id)
        UNION ALL
-       SELECT p.id, v.id, CONCAT(p.nom, ' — ', v.nom), v.stock_boutique, GREATEST(0, COALESCE(v.stock, 0))
+       SELECT p.id, v.id, CONCAT(CONVERT(p.nom USING utf8mb4) COLLATE utf8mb4_unicode_ci, ' — ', CONVERT(v.nom USING utf8mb4) COLLATE utf8mb4_unicode_ci), v.stock_boutique, GREATEST(0, COALESCE(v.stock, 0))
        FROM product_variants v JOIN produits p ON p.id = v.produit_id
        WHERE p.actif = 1 AND p.entrepot_id IS NULL AND v.stock_boutique <= 5`),
     db.query<mysql.RowDataPacket[]>("SELECT produit_id, variant_id, niveau FROM stock_alertes"),
