@@ -125,7 +125,7 @@ export async function suivre(action: string, req: Request, res: Response): Promi
         // Settings hold keys: only the fact that they changed is noted
         const details = precision.details ?? (action === "post /settings" ? [] : avant && apres && !same(avant, apres) && !req.method.startsWith("POST") ? comparer(avant, apres) : saisie(body));
         await noterAction({ ...auteur, domaine, action, cible, details });
-        void notifierActivite({ auteur: { compte: auteur.compte, id: auteur.auteur_id, nom: auteur.auteur_nom }, action, domaine, cible, details });
+        void notifierActivite({ auteur: { compte: auteur.compte, id: auteur.auteur_id, nom: auteur.auteur_nom }, action, domaine, cible, details, id: id ?? (reponse as Ligne | null)?.id });
         await surveiller({ auteur, action, cible, avant, apres, body });
       })().catch(err => console.error("[journal]", action, err instanceof Error ? err.message : err));
     });

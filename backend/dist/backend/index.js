@@ -5659,14 +5659,22 @@ var NOTIFICATIONS = {
   act_autres: { label: "Activit\xE9 : clients, commandes, \xE9quipe", rule: "admins" }
 };
 var DEJA_DITES = ["post /orders", "post /ventes/remises"];
-function activiteDe(action, domaine) {
+var SUR_UNE_VENTE = [
+  "post /ventes/factures",
+  "patch /ventes/factures/:id",
+  "post /ventes/factures/:id/retour",
+  "post /creances/:id/paiement",
+  "post /creances/:id/echeance"
+];
+function activiteDe(action, domaine, id) {
   if (DEJA_DITES.includes(action) || domaine === "alertes" || domaine === "connexions") return null;
   if (action.includes(" /presence/")) return { type: "act_presence", url: "/admin/presence" };
+  const vente = SUR_UNE_VENTE.includes(action) && /^[1-9]\d*$/.test(String(id)) ? `/admin/ventes/${id}` : null;
   switch (domaine) {
     case "ventes":
-      return { type: "act_ventes", url: "/admin/ventes" };
+      return { type: "act_ventes", url: vente ?? "/admin/ventes" };
     case "argent":
-      return { type: "act_argent", url: "/admin/finance" };
+      return { type: "act_argent", url: vente ?? "/admin/finance" };
     case "stock":
     case "produits":
       return { type: "act_stock", url: "/admin/journal" };
@@ -5823,7 +5831,7 @@ async function notifier(type, notification, sauf) {
   }
 }
 async function notifierActivite(fait) {
-  const activite = activiteDe(fait.action, fait.domaine);
+  const activite = activiteDe(fait.action, fait.domaine, fait.id);
   if (!activite) return;
   await notifier(activite.type, {
     titre: `${fait.auteur.nom} : ${libelleAction(fait.action)}`,
@@ -6066,7 +6074,7 @@ async function suivre(action, req, res) {
         const domaine = connue?.[0] ?? "reglages";
         const details = precision.details ?? (action === "post /settings" ? [] : avant && apres && !same(avant, apres) && !req.method.startsWith("POST") ? comparer(avant, apres) : saisie(body));
         await noterAction({ ...auteur, domaine, action, cible, details });
-        void notifierActivite({ auteur: { compte: auteur.compte, id: auteur.auteur_id, nom: auteur.auteur_nom }, action, domaine, cible, details });
+        void notifierActivite({ auteur: { compte: auteur.compte, id: auteur.auteur_id, nom: auteur.auteur_nom }, action, domaine, cible, details, id: id ?? reponse?.id });
         await surveiller({ auteur, action, cible, avant, apres, body });
       })().catch((err) => console.error("[journal]", action, err instanceof Error ? err.message : err));
     });

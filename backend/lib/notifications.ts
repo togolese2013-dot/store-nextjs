@@ -161,8 +161,8 @@ export async function notifier(type: TypeNotification, notification: Notificatio
 }
 
 /** Tells the administrators what somebody else has just done. Never throws. */
-export async function notifierActivite(fait: { auteur: Personne & { nom: string }; action: string; domaine: Domaine; cible: string | null; details: string[] }): Promise<void> {
-  const activite = activiteDe(fait.action, fait.domaine);
+export async function notifierActivite(fait: { auteur: Personne & { nom: string }; action: string; domaine: Domaine; cible: string | null; details: string[]; /** What was acted on */ id?: unknown }): Promise<void> {
+  const activite = activiteDe(fait.action, fait.domaine, fait.id);
   if (!activite) return;
   await notifier(activite.type, {
     titre: `${fait.auteur.nom} : ${libelleAction(fait.action)}`,
