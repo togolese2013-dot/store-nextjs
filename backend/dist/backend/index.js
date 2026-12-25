@@ -1191,6 +1191,7 @@ var init_receptions = __esm({
 var admin_db_exports = {};
 __export(admin_db_exports, {
   BC_PHONE_SQL: () => BC_PHONE_SQL,
+  ENCAISSEMENT_SQL: () => ENCAISSEMENT_SQL,
   FACTURE_CLIENT_ID_SQL: () => FACTURE_CLIENT_ID_SQL,
   FACTURE_CLIENT_JOINS_SQL: () => FACTURE_CLIENT_JOINS_SQL,
   FACTURE_PAYEE_SQL: () => FACTURE_PAYEE_SQL,
@@ -3799,112 +3800,76 @@ async function updateFinanceEntry(id, data) {
   await db.execute(`UPDATE finance_entries SET ${fields.join(", ")} WHERE id = ?`, params);
 }
 function invalidateVentesStats() {
-  _ventesStatsCache = null;
+  _ventesStatsCache = /* @__PURE__ */ new Map();
 }
-async function getVentesStats() {
-  const now = Date.now();
-  if (_ventesStatsCache && _ventesStatsCache.expiresAt > now) return _ventesStatsCache.data;
-  const SITE_JOIN2 = "LEFT JOIN orders _so ON _so.id = f.order_id AND _so.status IN ('confirmed','shipped','delivered')";
-  const SITE_COND2 = "(f.source IS NULL OR f.source != 'site_order' OR _so.id IS NOT NULL)";
-  const [[f], [l], [ca], [fp], [tj], [cj], [pm]] = await Promise.all([
+async function getVentesStats(vendeur) {
+  const cache = _ventesStatsCache;
+  const cached = cache.get(vendeur);
+  if (cached && cached.expiresAt > Date.now()) return cached.data;
+  const caisse = vendeur === null ? "" : "AND e.caisse_id = ?";
+  const params = vendeur === null ? [] : [vendeur];
+  const [[days], [cj], [pm]] = await Promise.all([
     db.execute(
-      `SELECT COUNT(*) AS cnt FROM factures f ${SITE_JOIN2} WHERE f.retour_de IS NULL AND ${SITE_COND2}`
-    ),
-    db.execute("SELECT COUNT(*) AS cnt FROM livraisons_ventes"),
-    db.execute(
-      `SELECT COALESCE(SUM(
-        CASE
-          WHEN f.statut_paiement IN ('paye','paye_total') THEN CASE WHEN f.source = 'site_order' THEN f.sous_total ELSE f.total END
-          WHEN f.statut_paiement = 'acompte'             THEN COALESCE(f.montant_acompte, 0)
-          ELSE 0
-        END
-      ), 0) AS total FROM factures f ${SITE_JOIN2} WHERE f.statut != 'annule' AND ${SITE_COND2}`
-    ),
-    db.execute(
-      `SELECT COUNT(*) AS cnt FROM factures f ${SITE_JOIN2} WHERE f.statut = 'paye' AND ${SITE_COND2}`
-    ),
-    db.execute(
-      // The amount includes delivered website orders, but they are counted apart (next query)
-      `SELECT COALESCE(SUM(e.montant), 0) AS montant,
-              -- One sale may be paid in several ways: one line each in the cash register
-              COUNT(DISTINCT CASE WHEN e.montant > 0 AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.finance_entry_id = e.id)
-                                  THEN COALESCE(e.facture_id, -e.id) END) AS cnt
-       FROM finance_entries e
-       WHERE e.type = 'vente' AND DATE(e.date_entree) = CURDATE()`
+      `SELECT DATEDIFF(CURDATE(), e.date_entree) AS ago,
+              SUM(IF(e.type = 'vente' AND NOT ${ENCAISSEMENT_SQL}, e.montant, 0)) AS ventes,
+              SUM(IF(e.type = 'rentree' OR ${ENCAISSEMENT_SQL}, e.montant, 0))    AS rentrees,
+              SUM(IF(${ENCAISSEMENT_SQL}, e.montant, 0))                          AS encaissements,
+              SUM(IF(e.type = 'depense', e.montant, 0))                           AS depenses,
+              SUM(e.type = 'depense')                                             AS nb_depenses,
+              -- One sale may be paid in several ways: one line each in the cash register.
+              -- Website orders are in the amount, but counted apart (next query)
+              COUNT(DISTINCT CASE WHEN e.type = 'vente' AND e.montant > 0 AND NOT ${ENCAISSEMENT_SQL}
+                                   AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.finance_entry_id = e.id)
+                                  THEN COALESCE(e.facture_id, -e.id) END)         AS nb_ventes
+       FROM finance_entries e LEFT JOIN factures f ON f.id = e.facture_id
+       WHERE e.date_entree >= CURDATE() - INTERVAL 6 DAY AND e.date_entree < CURDATE() + INTERVAL 1 DAY
+         AND e.type IN ('vente','rentree','depense') ${caisse}
+       GROUP BY ago`,
+      params
     ),
     db.execute(
       // delivered_at is empty when the driver confirms: the cash entry gives the day instead
       `SELECT COUNT(*) AS cnt
        FROM orders o LEFT JOIN finance_entries e ON e.id = o.finance_entry_id
-       WHERE o.status = 'delivered' AND (DATE(o.delivered_at) = CURDATE() OR DATE(e.date_entree) = CURDATE())`
+       WHERE o.status = 'delivered' AND (DATE(o.delivered_at) = CURDATE() OR DATE(e.date_entree) = CURDATE()) ${caisse}`,
+      params
     ).catch(() => [[{ cnt: 0 }]]),
     // From the invoices, not the cash register, which only holds what was paid
     db.execute(
-      `SELECT AVG(f.total) AS panier FROM factures f ${SITE_JOIN2}
-       WHERE f.created_at >= CURDATE() AND f.statut NOT IN ('annule','brouillon') AND f.retour_de IS NULL AND ${SITE_COND2}`
+      `SELECT AVG(f.total) AS panier FROM factures f
+       LEFT JOIN orders _so ON _so.id = f.order_id AND _so.status IN ('confirmed','shipped','delivered')
+       WHERE f.created_at >= CURDATE() AND f.statut NOT IN ('annule','brouillon') AND f.retour_de IS NULL
+         AND (f.source IS NULL OR f.source != 'site_order' OR _so.id IS NOT NULL)
+         ${vendeur === null ? "" : "AND f.vendeur_compte = 'staff' AND f.admin_id = ?"}`,
+      params
     )
   ]);
-  let depenses_jour = 0;
-  let rentrees_jour = 0;
-  let solde_jour = 0;
-  let depenses_jour_count = 0;
   const jours = Array.from({ length: 7 }, (_, i) => ({
     jour: new Date(Date.now() - (6 - i) * 864e5).toISOString().slice(0, 10),
     ventes: 0,
     rentrees: 0,
+    encaissements: 0,
     depenses: 0
   }));
-  try {
-    const [[sj]] = await db.execute(
-      `SELECT COALESCE(SUM(
-         CASE WHEN type IN ('vente','rentree','caisse') THEN montant
-              WHEN type = 'depense'                    THEN -montant
-              ELSE 0 END
-       ), 0) AS solde
-       FROM finance_entries
-       WHERE DATE(date_entree) = CURDATE() AND type != 'transfert'`
-    );
-    const [[dj]] = await db.execute(
-      `SELECT COALESCE(SUM(montant), 0) AS montant FROM finance_entries WHERE type = 'depense' AND DATE(date_entree) = CURDATE()`
-    );
-    const [[rj]] = await db.execute(
-      `SELECT COALESCE(SUM(montant), 0) AS montant FROM finance_entries WHERE type = 'rentree' AND DATE(date_entree) = CURDATE()`
-    );
-    solde_jour = Number(sj?.solde ?? 0);
-    depenses_jour = Number(dj?.montant ?? 0);
-    rentrees_jour = Number(rj?.montant ?? 0);
-    const [days] = await db.execute(
-      `SELECT DATEDIFF(CURDATE(), date_entree) AS ago, type, SUM(montant) AS montant, COUNT(*) AS cnt
-       FROM finance_entries
-       WHERE date_entree >= CURDATE() - INTERVAL 6 DAY AND date_entree < CURDATE() + INTERVAL 1 DAY
-         AND type IN ('vente','rentree','depense')
-       GROUP BY ago, type`
-    );
-    const FIELDS = { vente: "ventes", rentree: "rentrees", depense: "depenses" };
-    for (const d of days) {
-      jours[6 - Number(d.ago)][FIELDS[d.type]] = Number(d.montant);
-      if (d.type === "depense" && Number(d.ago) === 0) depenses_jour_count = Number(d.cnt);
-    }
-  } catch {
+  for (const d of days) {
+    Object.assign(jours[6 - Number(d.ago)], {
+      ventes: Number(d.ventes),
+      rentrees: Number(d.rentrees),
+      encaissements: Number(d.encaissements),
+      depenses: Number(d.depenses)
+    });
   }
+  const today3 = days.find((d) => Number(d.ago) === 0);
   const panier = pm[0]?.panier;
-  const result = {
-    factures: Number(f[0]?.cnt ?? 0),
-    livraisons: Number(l[0]?.cnt ?? 0),
-    ca_total: Number(ca[0]?.total ?? 0),
-    factures_payees: Number(fp[0]?.cnt ?? 0),
-    ventes_jour_montant: Number(tj[0]?.montant ?? 0),
-    ventes_jour_count: Number(tj[0]?.cnt ?? 0),
+  const data = {
+    ventes_jour_count: Number(today3?.nb_ventes ?? 0),
     commandes_livrees_jour_count: Number(cj[0]?.cnt ?? 0),
-    depenses_jour,
-    rentrees_jour,
-    solde_jour,
-    depenses_jour_count,
+    depenses_jour_count: Number(today3?.nb_depenses ?? 0),
     panier_moyen_jour: panier == null ? null : Math.round(Number(panier)),
     jours
   };
-  _ventesStatsCache = { data: result, expiresAt: Date.now() + 6e4 };
-  return result;
+  cache.set(vendeur, { data, expiresAt: Date.now() + 6e4 });
+  return data;
 }
 async function getLivraisonsStats() {
   const [rows] = await db.execute(
@@ -4371,7 +4336,8 @@ function toBoutiqueClient(row) {
   return {
     ...row,
     solde: Number(row.solde ?? 0),
-    solde_manuel: Number(row.solde_manuel ?? 0)
+    solde_manuel: Number(row.solde_manuel ?? 0),
+    total_ventes: Number(row.total_ventes ?? 0)
   };
 }
 function boutiqueClientConditions(search, filtre) {
@@ -4876,7 +4842,7 @@ async function backfillEntrepotBoutiqueFinance() {
   }
   return { updated, skipped };
 }
-var _ensurePromises, _settingsCache, SECRET_SETTINGS, FACTURES_FROM_SQL, VENDEUR_SQL, FACTURE_VISIBLE_SQL, FACTURE_PAYEE_SQL, PAIEMENT_SQL, _finCols, _lastFinanceRef, _ventesStatsCache, BC_PHONE_SQL, F_PHONE_SQL, FACTURE_CLIENT_JOINS_SQL, FACTURE_CLIENT_ID_SQL, CLIENT_FACTURES_SQL, CLIENT_SOLDE_SQL, CLIENTS_WITH_SOLDE_FROM, CLIENT_COLUMNS_SQL;
+var _ensurePromises, _settingsCache, SECRET_SETTINGS, FACTURES_FROM_SQL, VENDEUR_SQL, FACTURE_VISIBLE_SQL, FACTURE_PAYEE_SQL, PAIEMENT_SQL, _finCols, _lastFinanceRef, ENCAISSEMENT_SQL, _ventesStatsCache, BC_PHONE_SQL, F_PHONE_SQL, FACTURE_CLIENT_JOINS_SQL, FACTURE_CLIENT_ID_SQL, CLIENT_FACTURES_SQL, CLIENT_SOLDE_SQL, CLIENTS_WITH_SOLDE_FROM, CLIENT_COLUMNS_SQL;
 var init_admin_db = __esm({
   "../lib/admin-db.ts"() {
     "use strict";
@@ -4902,7 +4868,8 @@ var init_admin_db = __esm({
     };
     _finCols = null;
     _lastFinanceRef = 0;
-    _ventesStatsCache = null;
+    ENCAISSEMENT_SQL = "(e.type = 'vente' AND e.montant > 0 AND f.id IS NOT NULL AND COALESCE(f.source, '') <> 'site_order' AND DATE(f.created_at) < DATE(e.date_entree))";
+    _ventesStatsCache = /* @__PURE__ */ new Map();
     BC_PHONE_SQL = "RIGHT(REGEXP_REPLACE(COALESCE(bc.telephone, ''), '[^0-9]', ''), 8)";
     F_PHONE_SQL = "RIGHT(REGEXP_REPLACE(COALESCE(f.client_tel, ''), '[^0-9]', ''), 8)";
     FACTURE_CLIENT_JOINS_SQL = `
@@ -4942,7 +4909,8 @@ var init_admin_db = __esm({
   LEFT JOIN (${CLIENT_FACTURES_SQL}) cf ON cf.client_id = bc.id`;
     CLIENT_COLUMNS_SQL = `bc.id, bc.nom, bc.telephone, bc.email, bc.localisation, bc.type_client,
   bc.notes, bc.anniversaire, bc.created_at, bc.updated_at,
-  bc.solde AS solde_manuel, ROUND(${CLIENT_SOLDE_SQL}, 2) AS solde`;
+  bc.solde AS solde_manuel, ROUND(${CLIENT_SOLDE_SQL}, 2) AS solde,
+  COALESCE(cf.total_achats, 0) AS total_ventes`;
   }
 });
 
@@ -5670,9 +5638,6 @@ async function listPersonnes(livreurs = true) {
   return rows.map((r) => ({ id: Number(r.id), compte: r.compte, nom: String(r.nom) })).sort((a, b) => a.nom.localeCompare(b.nom, "fr"));
 }
 
-// lib/surveillance.ts
-init_db();
-
 // lib/notifications.ts
 var import_crypto3 = require("crypto");
 var import_web_push = __toESM(require("web-push"));
@@ -5685,14 +5650,38 @@ var NOTIFICATIONS = {
   message: { label: "Message WhatsApp", rule: ["boutique:whatsapp"] },
   remise: { label: "Remise \xE0 valider", rule: "admins" },
   stock: { label: "Stock bas en boutique", rule: ["boutique:stock-boutique"] },
-  securite: { label: "Alerte de s\xE9curit\xE9", rule: "admins" }
+  securite: { label: "Alerte de s\xE9curit\xE9", rule: "admins" },
+  // What the others do in the admin
+  act_ventes: { label: "Activit\xE9 : ventes et proformas", rule: "admins" },
+  act_argent: { label: "Activit\xE9 : encaissements et d\xE9penses", rule: "admins" },
+  act_stock: { label: "Activit\xE9 : stock et produits", rule: "admins" },
+  act_presence: { label: "Activit\xE9 : pr\xE9sence", rule: "admins" },
+  act_autres: { label: "Activit\xE9 : clients, commandes, \xE9quipe", rule: "admins" }
 };
+var DEJA_DITES = ["post /orders", "post /ventes/remises"];
+function activiteDe(action, domaine) {
+  if (DEJA_DITES.includes(action) || domaine === "alertes" || domaine === "connexions") return null;
+  if (action.includes(" /presence/")) return { type: "act_presence", url: "/admin/presence" };
+  switch (domaine) {
+    case "ventes":
+      return { type: "act_ventes", url: "/admin/ventes" };
+    case "argent":
+      return { type: "act_argent", url: "/admin/finance" };
+    case "stock":
+    case "produits":
+      return { type: "act_stock", url: "/admin/journal" };
+    default:
+      return { type: "act_autres", url: "/admin/journal" };
+  }
+}
 var isTypeNotification = (value) => typeof value === "string" && Object.hasOwn(NOTIFICATIONS, value);
 
 // lib/admin-events.ts
 var import_events = require("events");
+init_admin_db();
 var adminEmitter = globalThis.__adminEmitter ?? (globalThis.__adminEmitter = new import_events.EventEmitter().setMaxListeners(200));
 function emitAdminEvent(type, payload) {
+  if (type === "finance" || type === "vente" || type === "commande") invalidateVentesStats();
   adminEmitter.emit("admin", { type, ts: Date.now(), ...payload ?? {} });
 }
 
@@ -5754,7 +5743,8 @@ async function noterAppareil(personne, abonnement, demande) {
   const empreinte2 = empreinteDe(endpoint);
   if (!demande) {
     const [[row]] = await db.execute("SELECT compte, auteur_id FROM push_appareils WHERE empreinte = ?", [empreinte2]);
-    if (row && (row.compte !== personne.compte || Number(row.auteur_id) !== personne.id)) {
+    if (!row) return false;
+    if (row.compte !== personne.compte || Number(row.auteur_id) !== personne.id) {
       await db.execute("DELETE FROM push_appareils WHERE empreinte = ?", [empreinte2]);
       return false;
     }
@@ -5832,6 +5822,17 @@ async function notifier(type, notification, sauf) {
     console.error("[notifications]", type, err);
   }
 }
+async function notifierActivite(fait) {
+  const activite = activiteDe(fait.action, fait.domaine);
+  if (!activite) return;
+  await notifier(activite.type, {
+    titre: `${fait.auteur.nom} : ${libelleAction(fait.action)}`,
+    texte: [fait.cible, ...fait.details].filter(Boolean).join(", ").slice(0, 200),
+    url: activite.url,
+    tag: `activite-${(0, import_crypto3.randomUUID)()}`
+    // each one is kept
+  }, fait.auteur);
+}
 async function essayer(personne) {
   await ensureNotificationsSchema();
   const [rows] = await db.execute("SELECT * FROM push_appareils WHERE compte = ? AND auteur_id = ?", [personne.compte, personne.id]);
@@ -5894,6 +5895,7 @@ async function startNotifications() {
 }
 
 // lib/surveillance.ts
+init_db();
 var RAFALE = 3;
 var MINUTES = 10;
 var estNuit = (heure) => heure >= 21 || heure < 6;
@@ -6061,14 +6063,10 @@ async function suivre(action, req, res) {
         const produit = !avant && body.produit_id ? await lire2("produits", body.produit_id) : null;
         const auteur = { compte: session.role === "staff" ? "staff" : "admin", auteur_id: Number(session.id), auteur_nom: session.nom || session.username };
         const cible = precision.cible ?? nomDe(avant) ?? nomDe(produit) ?? nomDe(body) ?? nomDe(reponse);
-        await noterAction({
-          ...auteur,
-          domaine: connue?.[0] ?? "reglages",
-          action,
-          cible,
-          // Settings hold keys: only the fact that they changed is noted
-          details: precision.details ?? (action === "post /settings" ? [] : avant && apres && !same(avant, apres) && !req.method.startsWith("POST") ? comparer(avant, apres) : saisie(body))
-        });
+        const domaine = connue?.[0] ?? "reglages";
+        const details = precision.details ?? (action === "post /settings" ? [] : avant && apres && !same(avant, apres) && !req.method.startsWith("POST") ? comparer(avant, apres) : saisie(body));
+        await noterAction({ ...auteur, domaine, action, cible, details });
+        void notifierActivite({ auteur: { compte: auteur.compte, id: auteur.auteur_id, nom: auteur.auteur_nom }, action, domaine, cible, details });
         await surveiller({ auteur, action, cible, avant, apres, body });
       })().catch((err) => console.error("[journal]", action, err instanceof Error ? err.message : err));
     });
@@ -9828,17 +9826,14 @@ router6.get("/api/admin/ventes/factures", async (req, res) => {
     const filters = parseFilters(req.query);
     const limit = Math.min(100, Number(req.query.limit) || 50);
     const offset = Math.max(0, Number(req.query.offset) || 0);
-    const [{ items, total: total2, montant }, ventesStats, financeStats, stockStats] = await Promise.all([
+    const [{ items, total: total2, montant }, ventesStats, stockStats] = await Promise.all([
       listFactures({ ...filters, limit, offset }),
-      getVentesStats(),
-      getFinanceStats().catch(() => null),
+      // A team member sees their own figures, an administrator those of the shop
+      getVentesStats(session.role === "staff" ? Number(session.id) : null),
       getStockBoutiqueStats().catch(() => null)
     ]);
     const stats = {
       ...ventesStats,
-      total_recettes: financeStats?.total_recettes ?? 0,
-      total_depenses: financeStats?.total_depenses ?? 0,
-      solde_net: financeStats?.solde_net ?? 0,
       stock_produits: stockStats?.total_produits ?? 0,
       stock_epuises: stockStats?.epuises ?? 0
     };
@@ -10787,7 +10782,7 @@ var parsePermissions = (value) => {
 async function listCaisses() {
   await ensureCaissesSchema();
   const jour = today2();
-  const cash = "COALESCE(mode_paiement, 'especes') = 'especes'";
+  const cash = "COALESCE(e.mode_paiement, 'especes') = 'especes'";
   const [[equipe], [soldes], [jours], [clotures], [attentes], [recues]] = await Promise.all([
     db.query("SELECT id, nom, actif, permissions FROM utilisateurs ORDER BY nom"),
     db.query(
@@ -10796,14 +10791,16 @@ async function listCaisses() {
       [jour]
     ),
     db.query(
-      `SELECT caisse_id AS caisse,
-              SUM(IF(type = 'vente' AND ${cash}, montant, 0)) AS ventes,
-              SUM(IF(type = 'vente' AND NOT (${cash}), montant, 0)) AS autres_modes,
-              SUM(IF(type = 'vente' AND mode_paiement = 'virement_bancaire', montant, 0)) AS virement,
-              SUM(type = 'vente' AND montant > 0) AS paiements,
-              SUM(IF(type = 'depense' AND ${cash}, montant, 0)) AS depenses,
-              SUM(type = 'depense' AND ${cash}) AS nb_depenses
-       FROM finance_entries WHERE date_entree = ? GROUP BY caisse_id`,
+      `SELECT e.caisse_id AS caisse,
+              SUM(IF(e.type = 'vente' AND ${cash} AND NOT ${ENCAISSEMENT_SQL}, e.montant, 0)) AS ventes,
+              SUM(IF(${ENCAISSEMENT_SQL} AND ${cash}, e.montant, 0)) AS encaissements,
+              SUM(IF(${ENCAISSEMENT_SQL} AND NOT (${cash}), e.montant, 0)) AS encaissements_autres,
+              SUM(IF(e.type = 'vente' AND NOT (${cash}), e.montant, 0)) AS autres_modes,
+              SUM(IF(e.type = 'vente' AND e.mode_paiement = 'virement_bancaire', e.montant, 0)) AS virement,
+              SUM(e.type = 'vente' AND e.montant > 0) AS paiements,
+              SUM(IF(e.type = 'depense' AND ${cash}, e.montant, 0)) AS depenses,
+              SUM(e.type = 'depense' AND ${cash}) AS nb_depenses
+       FROM finance_entries e LEFT JOIN factures f ON f.id = e.facture_id WHERE e.date_entree = ? GROUP BY e.caisse_id`,
       [jour]
     ),
     db.query(
@@ -10822,7 +10819,7 @@ async function listCaisses() {
   const resume = (id, nom) => {
     const s = find(soldes, id), j = find(jours, id), c = find(clotures, id);
     const solde = Number(s?.solde ?? 0), net = Number(s?.net ?? 0);
-    const ventes = Number(j?.ventes ?? 0), depenses = Number(j?.depenses ?? 0);
+    const ventes = Number(j?.ventes ?? 0), encaissements = Number(j?.encaissements ?? 0), depenses = Number(j?.depenses ?? 0);
     return {
       id,
       nom,
@@ -10831,12 +10828,14 @@ async function listCaisses() {
       jour: {
         debut: solde - net,
         ventes,
+        encaissements,
         depenses,
+        encaissements_autres: Number(j?.encaissements_autres ?? 0),
         autres_modes: Number(j?.autres_modes ?? 0),
         virement: Number(j?.virement ?? 0),
         paiements: Number(j?.paiements ?? 0),
         nb_depenses: Number(j?.nb_depenses ?? 0),
-        autres: net - ventes + depenses
+        autres: net - ventes - encaissements + depenses
       },
       derniere_cloture: c ? { created_at: c.created_at, ecart: Number(c.ecart) } : null,
       remises_recues: id === null && recues[0] ? { jour: String(recues[0].jour), montant: Number(recues[0].montant) } : null
@@ -12775,15 +12774,10 @@ var router26 = import_express27.default.Router();
 function noter({ session, member }, action, src, id, details = []) {
   (async () => {
     const [[row]] = await db.execute(`SELECT reference FROM ${src === "livraison" ? "livraisons_ventes" : "orders"} WHERE id = ?`, [id]);
-    await noterAction({
-      compte: session.role === "staff" ? "staff" : "admin",
-      auteur_id: member.id,
-      auteur_nom: member.nom,
-      domaine: "commandes",
-      action: `livreur ${action}`,
-      cible: row?.reference ?? null,
-      details
-    });
+    const compte = session.role === "staff" ? "staff" : "admin";
+    const fait = { domaine: "commandes", action: `livreur ${action}`, cible: row?.reference ?? null, details };
+    await noterAction({ ...fait, compte, auteur_id: member.id, auteur_nom: member.nom });
+    await notifierActivite({ ...fait, auteur: { compte, id: member.id, nom: member.nom } });
   })().catch((err) => console.error("[journal] driver", err));
 }
 async function requireLivreur(req, res) {

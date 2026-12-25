@@ -1,11 +1,12 @@
-import { createHash } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import type mysql from "mysql2/promise";
 import webpush from "web-push";
 import { isAllowed, type AccessRule } from "@/lib/admin-access";
 import type { AdminPermissions } from "@/lib/admin-permissions";
 import { CreanceError } from "@/lib/creances";
 import { db, formatPrice } from "@/lib/db";
-import { isTypeNotification, NOTIFICATIONS, type TypeNotification } from "@/lib/notifications-regles";
+import { libelleAction, type Domaine } from "@/lib/journal-regles";
+import { activiteDe, isTypeNotification, NOTIFICATIONS, type TypeNotification } from "@/lib/notifications-regles";
 import type { Compte } from "@/lib/ventes";
 import { adminEmitter } from "./admin-events";
 
@@ -61,8 +62,9 @@ const empreinteDe = (adresse: string) => createHash("sha256").update(adresse).di
 // ─── Devices ──────────────────────────────────────────────────────────────────
 
 /**
- * `demande`: the person asked for it. Otherwise the page only reports the device it runs on:
- * one left by somebody else stops receiving. Returns whether the device is on for this person.
+ * `demande`: the person turned it on, now or before signing out of this device. Otherwise the
+ * page only reports the device it runs on: one left by somebody else stops receiving, and an
+ * unknown one is not added. Returns whether the device is on for this person.
  */
 export async function noterAppareil(personne: Personne, abonnement: unknown, demande: boolean): Promise<boolean> {
   await ensureNotificationsSchema();
@@ -77,7 +79,8 @@ export async function noterAppareil(personne: Personne, abonnement: unknown, dem
   const empreinte = empreinteDe(endpoint);
   if (!demande) {
     const [[row]] = await db.execute<mysql.RowDataPacket[]>("SELECT compte, auteur_id FROM push_appareils WHERE empreinte = ?", [empreinte]);
-    if (row && (row.compte !== personne.compte || Number(row.auteur_id) !== personne.id)) {
+    if (!row) return false;
+    if (row.compte !== personne.compte || Number(row.auteur_id) !== personne.id) {
       await db.execute("DELETE FROM push_appareils WHERE empreinte = ?", [empreinte]);
       return false;
     }
@@ -155,6 +158,18 @@ export async function notifier(type: TypeNotification, notification: Notificatio
   } catch (err) {
     console.error("[notifications]", type, err);
   }
+}
+
+/** Tells the administrators what somebody else has just done. Never throws. */
+export async function notifierActivite(fait: { auteur: Personne & { nom: string }; action: string; domaine: Domaine; cible: string | null; details: string[] }): Promise<void> {
+  const activite = activiteDe(fait.action, fait.domaine);
+  if (!activite) return;
+  await notifier(activite.type, {
+    titre: `${fait.auteur.nom} : ${libelleAction(fait.action)}`,
+    texte: [fait.cible, ...fait.details].filter(Boolean).join(", ").slice(0, 200),
+    url:   activite.url,
+    tag:   `activite-${randomUUID()}`, // each one is kept
+  }, fait.auteur);
 }
 
 export async function essayer(personne: Personne): Promise<number> {

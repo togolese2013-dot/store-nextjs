@@ -10,7 +10,7 @@ import {
   Sparkles, Star, Store, Tag, Target, Ticket, TrendingUp, Truck, UserCheck, Users,
   Warehouse, X,
 } from "lucide-react";
-import { quitterAppareil } from "@/lib/notifications-appareil";
+import { mettreEnPause } from "@/lib/notifications-appareil";
 import { effacerPage } from "@/lib/page-hors-ligne";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AdminPermissions, ModuleKey } from "@/lib/admin-permissions";
@@ -273,7 +273,7 @@ function SidebarContent({ nom, role, poste, permissions, waUnread, onClose }: Co
   }
 
   async function logout() {
-    await quitterAppareil(); // while still signed in
+    await mettreEnPause(); // while still signed in
     await fetch("/api/admin/auth/logout", { method: "POST" }).catch(() => {});
     await effacerPage();
     window.location.href = "/admin/login";

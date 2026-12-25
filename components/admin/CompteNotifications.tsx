@@ -5,7 +5,7 @@ import { Bell, Loader2 } from "lucide-react";
 import { Interrupteur, Partie } from "@/components/admin/Champ";
 import { Chargement, Erreur, Flash } from "@/components/admin/Fenetre";
 import { CARD, PRIMARY, SECONDARY } from "@/components/admin/ui";
-import { activer, lireEtat, quitterAppareil, type EtatAppareil } from "@/lib/notifications-appareil";
+import { activer, lireEtat, quitterAppareil, type CompteAppareil, type EtatAppareil } from "@/lib/notifications-appareil";
 import type { TypeNotification } from "@/lib/notifications-regles";
 import { sendJson } from "@/lib/send-json";
 
@@ -18,7 +18,7 @@ const AIDE: Record<Exclude<EtatAppareil, "actif" | "coupe">, string> = {
 };
 
 /** Notifications of this device, and the ones this person wants. */
-export default function CompteNotifications() {
+export default function CompteNotifications({ compte }: { compte: CompteAppareil }) {
   const [data,  setData]  = useState<Data | null>(null);
   const [etat,  setEtat]  = useState<EtatAppareil | null>(null);
   const [busy,  setBusy]  = useState(false);
@@ -31,11 +31,11 @@ export default function CompteNotifications() {
       const res  = await fetch("/api/admin/notifications", { cache: "no-store" });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error);
-      setData(body); setEtat(await lireEtat());
+      setData(body); setEtat(await lireEtat(compte));
     } catch (err) {
       setError((err as Error).message || "Les notifications n'ont pas pu être chargées.");
     }
-  }, []);
+  }, [compte]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     if (!flash) return;
@@ -48,7 +48,7 @@ export default function CompteNotifications() {
     setBusy(true); setError("");
     const failure = await action();
     if (failure) setError(failure); else setFlash(done);
-    setEtat(await lireEtat());
+    setEtat(await lireEtat(compte));
     setBusy(false);
   }
 
@@ -75,10 +75,10 @@ export default function CompteNotifications() {
             <button type="button" disabled={busy} className={SECONDARY}
               onClick={() => run(async () => (await sendJson("/api/admin/notifications/essai", "POST")).error, "Notification d'essai envoyée")}>Envoyer un essai</button>
             <button type="button" disabled={busy} className={SECONDARY}
-              onClick={() => run(async () => { await quitterAppareil(); return null; }, "Notifications désactivées ici")}>Désactiver ici</button>
+              onClick={() => run(async () => { await quitterAppareil(compte); return null; }, "Notifications désactivées ici")}>Désactiver ici</button>
           </div>
         ) : etat === "coupe" ? (
-          <button type="button" disabled={busy} onClick={() => run(() => activer(data.cle!), "Notifications activées")} className={PRIMARY}>
+          <button type="button" disabled={busy} onClick={() => run(() => activer(data.cle!, compte), "Notifications activées")} className={PRIMARY}>
             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bell className="w-4 h-4" />} Activer sur cet appareil
           </button>
         ) : (

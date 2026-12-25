@@ -92,7 +92,7 @@ export default function CaissesCartes({ caisses, onOpen }: { caisses: CaisseResu
                 ? <Ligne label={c.remises_recues ? `Remises reçues ${/^\d/.test(jourLabel(c.remises_recues.jour)) ? "le " : ""}${jourLabel(c.remises_recues.jour).toLowerCase()}` : "Remises reçues"}>
                     {c.remises_recues ? formatPrice(c.remises_recues.montant) : "Aucune"}
                   </Ligne>
-                : <Ligne label="Aujourd'hui">{signed(c.jour.ventes - c.jour.depenses)}</Ligne>}
+                : <Ligne label="Aujourd'hui">{signed(c.jour.ventes + c.jour.encaissements - c.jour.depenses)}</Ligne>}
               <Ligne label="Dernière clôture">
                 {!c.derniere_cloture ? "Jamais faite" : juste(c) ? quand(c.derniere_cloture.created_at)
                   : <span className="text-red-700">{jourLabel(c.derniere_cloture.created_at)}, {signed(c.derniere_cloture.ecart)}</span>}

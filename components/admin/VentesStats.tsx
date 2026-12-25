@@ -114,6 +114,7 @@ export default function VentesStats({ stats }: { stats: VentesStatsData }) {
 
         <Carte title="Rentrées" icon={ArrowDownLeft} value={formatPrice(today.rentrees)}>
           <p className="mt-1 text-xs text-slate-500">Hier : {formatPrice(hier.rentrees)}</p>
+          {today.encaissements > 0 && <p className="text-xs text-slate-500">Dont {formatPrice(today.encaissements)} d&apos;anciennes ventes payées</p>}
         </Carte>
 
         <Carte title="Produits en stock" icon={Package} value={new Intl.NumberFormat("fr-FR").format(stats.stock_produits)}>

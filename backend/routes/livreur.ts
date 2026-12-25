@@ -6,6 +6,7 @@ import { changerStatut, reserverCommande } from "@/lib/commandes";
 import { noterAction } from "@/lib/journal";
 import { settleOrder, updateLivraison } from "@/lib/ventes";
 import { emitAdminEvent } from "../lib/admin-events";
+import { notifierActivite } from "../lib/notifications";
 import { db } from "@/lib/db";
 import type mysql from "mysql2/promise";
 
@@ -17,10 +18,10 @@ type Contexte = NonNullable<Awaited<ReturnType<typeof requireLivreur>>>;
 function noter({ session, member }: Contexte, action: "accept" | "deliver" | "fail", src: string, id: number, details: string[] = []): void {
   (async () => {
     const [[row]] = await db.execute<mysql.RowDataPacket[]>(`SELECT reference FROM ${src === "livraison" ? "livraisons_ventes" : "orders"} WHERE id = ?`, [id]);
-    await noterAction({
-      compte: session.role === "staff" ? "staff" : "admin", auteur_id: member.id, auteur_nom: member.nom,
-      domaine: "commandes", action: `livreur ${action}`, cible: row?.reference ?? null, details,
-    });
+    const compte = session.role === "staff" ? "staff" : "admin";
+    const fait   = { domaine: "commandes", action: `livreur ${action}`, cible: row?.reference ?? null, details } as const;
+    await noterAction({ ...fait, compte, auteur_id: member.id, auteur_nom: member.nom });
+    await notifierActivite({ ...fait, auteur: { compte, id: member.id, nom: member.nom } });
   })().catch(err => console.error("[journal] driver", err));
 }
 

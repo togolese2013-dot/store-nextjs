@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { noterAction } from "@/lib/journal";
 import { ACTIONS } from "@/lib/journal-regles";
 import { getSession } from "./auth";
+import { notifierActivite } from "./notifications";
 import { surveiller } from "./surveillance";
 
 // Notes every change made in the admin, once it has succeeded. Called by admin-policy.ts, so
@@ -120,11 +121,11 @@ export async function suivre(action: string, req: Request, res: Response): Promi
         const produit   = !avant && body.produit_id ? await lire("produits", body.produit_id) : null;
         const auteur = { compte: session.role === "staff" ? "staff" as const : "admin" as const, auteur_id: Number(session.id), auteur_nom: session.nom || session.username };
         const cible  = precision.cible ?? nomDe(avant) ?? nomDe(produit) ?? nomDe(body) ?? nomDe(reponse);
-        await noterAction({
-          ...auteur, domaine: connue?.[0] ?? "reglages", action, cible,
-          // Settings hold keys: only the fact that they changed is noted
-          details: precision.details ?? (action === "post /settings" ? [] : avant && apres && !same(avant, apres) && !req.method.startsWith("POST") ? comparer(avant, apres) : saisie(body)),
-        });
+        const domaine = connue?.[0] ?? "reglages";
+        // Settings hold keys: only the fact that they changed is noted
+        const details = precision.details ?? (action === "post /settings" ? [] : avant && apres && !same(avant, apres) && !req.method.startsWith("POST") ? comparer(avant, apres) : saisie(body));
+        await noterAction({ ...auteur, domaine, action, cible, details });
+        void notifierActivite({ auteur: { compte: auteur.compte, id: auteur.auteur_id, nom: auteur.auteur_nom }, action, domaine, cible, details });
         await surveiller({ auteur, action, cible, avant, apres, body });
       })().catch(err => console.error("[journal]", action, err instanceof Error ? err.message : err));
     });

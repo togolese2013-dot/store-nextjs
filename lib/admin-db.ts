@@ -3022,124 +3022,90 @@ export async function updateFinanceEntry(id: number, data: {
   await db.execute(`UPDATE finance_entries SET ${fields.join(", ")} WHERE id = ?`, params);
 }
 
-export interface VentesJour { jour: string; ventes: number; rentrees: number; depenses: number }
+/**
+ * Money received today for a sale of an earlier day (`e`: finance_entries, `f`: its invoice).
+ * Shown with the income, not with the sales of the day. The till itself is unchanged.
+ * Website orders are settled at delivery: that day is the one of the sale.
+ */
+export const ENCAISSEMENT_SQL =
+  "(e.type = 'vente' AND e.montant > 0 AND f.id IS NOT NULL AND COALESCE(f.source, '') <> 'site_order' AND DATE(f.created_at) < DATE(e.date_entree))";
 
-// ── In-memory cache for getVentesStats — 60s TTL ─────────────────────────────
-type VentesStatsResult = {
-  factures: number; livraisons: number;
-  ca_total: number; factures_payees: number;
-  ventes_jour_montant: number; ventes_jour_count: number;
+/** `encaissements`: part of `rentrees` that pays older sales */
+export interface VentesJour { jour: string; ventes: number; rentrees: number; encaissements: number; depenses: number }
+
+export interface VentesStatsResult {
+  ventes_jour_count: number;
   commandes_livrees_jour_count: number;
-  depenses_jour: number; rentrees_jour: number; solde_jour: number;
   depenses_jour_count: number;
   panier_moyen_jour: number | null; // average amount of the sales made today, null without any
   jours: VentesJour[];              // last 7 days, oldest first
-};
-let _ventesStatsCache: { data: VentesStatsResult; expiresAt: number } | null = null;
-export function invalidateVentesStats() { _ventesStatsCache = null; }
+}
 
-export async function getVentesStats(): Promise<VentesStatsResult> {
-  const now = Date.now();
-  if (_ventesStatsCache && _ventesStatsCache.expiresAt > now) return _ventesStatsCache.data;
+// In-memory cache, 60s, one line per seller. Replaced as a whole when something is recorded,
+// so that a calculation already running cannot put back older figures.
+let _ventesStatsCache = new Map<number | null, { data: VentesStatsResult; expiresAt: number }>();
+export function invalidateVentesStats() { _ventesStatsCache = new Map(); }
 
-  // LEFT JOIN replaces the correlated EXISTS — one join scanned once instead of one subquery per row
-  // Include confirmed/shipped/delivered site orders (not just delivered) so cash+MM confirmed orders show in ventes
-  const SITE_JOIN = "LEFT JOIN orders _so ON _so.id = f.order_id AND _so.status IN ('confirmed','shipped','delivered')";
-  const SITE_COND = "(f.source IS NULL OR f.source != 'site_order' OR _so.id IS NOT NULL)";
-  const [[f], [l], [ca], [fp], [tj], [cj], [pm]] = await Promise.all([
+/** Figures of the sales page: those of one team member, or of the whole shop (null). */
+export async function getVentesStats(vendeur: number | null): Promise<VentesStatsResult> {
+  const cache  = _ventesStatsCache;
+  const cached = cache.get(vendeur);
+  if (cached && cached.expiresAt > Date.now()) return cached.data;
+
+  // A team member records every entry under their own till, whatever the way of paying
+  const caisse = vendeur === null ? "" : "AND e.caisse_id = ?";
+  const params = vendeur === null ? [] : [vendeur];
+  const [[days], [cj], [pm]] = await Promise.all([
     db.execute<mysql.RowDataPacket[]>(
-      `SELECT COUNT(*) AS cnt FROM factures f ${SITE_JOIN} WHERE f.retour_de IS NULL AND ${SITE_COND}`),
-    db.execute<mysql.RowDataPacket[]>("SELECT COUNT(*) AS cnt FROM livraisons_ventes"),
-    db.execute<mysql.RowDataPacket[]>(
-      `SELECT COALESCE(SUM(
-        CASE
-          WHEN f.statut_paiement IN ('paye','paye_total') THEN CASE WHEN f.source = 'site_order' THEN f.sous_total ELSE f.total END
-          WHEN f.statut_paiement = 'acompte'             THEN COALESCE(f.montant_acompte, 0)
-          ELSE 0
-        END
-      ), 0) AS total FROM factures f ${SITE_JOIN} WHERE f.statut != 'annule' AND ${SITE_COND}`),
-    db.execute<mysql.RowDataPacket[]>(
-      `SELECT COUNT(*) AS cnt FROM factures f ${SITE_JOIN} WHERE f.statut = 'paye' AND ${SITE_COND}`),
-    db.execute<mysql.RowDataPacket[]>(
-      // The amount includes delivered website orders, but they are counted apart (next query)
-      `SELECT COALESCE(SUM(e.montant), 0) AS montant,
-              -- One sale may be paid in several ways: one line each in the cash register
-              COUNT(DISTINCT CASE WHEN e.montant > 0 AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.finance_entry_id = e.id)
-                                  THEN COALESCE(e.facture_id, -e.id) END) AS cnt
-       FROM finance_entries e
-       WHERE e.type = 'vente' AND DATE(e.date_entree) = CURDATE()`),
+      `SELECT DATEDIFF(CURDATE(), e.date_entree) AS ago,
+              SUM(IF(e.type = 'vente' AND NOT ${ENCAISSEMENT_SQL}, e.montant, 0)) AS ventes,
+              SUM(IF(e.type = 'rentree' OR ${ENCAISSEMENT_SQL}, e.montant, 0))    AS rentrees,
+              SUM(IF(${ENCAISSEMENT_SQL}, e.montant, 0))                          AS encaissements,
+              SUM(IF(e.type = 'depense', e.montant, 0))                           AS depenses,
+              SUM(e.type = 'depense')                                             AS nb_depenses,
+              -- One sale may be paid in several ways: one line each in the cash register.
+              -- Website orders are in the amount, but counted apart (next query)
+              COUNT(DISTINCT CASE WHEN e.type = 'vente' AND e.montant > 0 AND NOT ${ENCAISSEMENT_SQL}
+                                   AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.finance_entry_id = e.id)
+                                  THEN COALESCE(e.facture_id, -e.id) END)         AS nb_ventes
+       FROM finance_entries e LEFT JOIN factures f ON f.id = e.facture_id
+       WHERE e.date_entree >= CURDATE() - INTERVAL 6 DAY AND e.date_entree < CURDATE() + INTERVAL 1 DAY
+         AND e.type IN ('vente','rentree','depense') ${caisse}
+       GROUP BY ago`, params),
     db.execute<mysql.RowDataPacket[]>(
       // delivered_at is empty when the driver confirms: the cash entry gives the day instead
       `SELECT COUNT(*) AS cnt
        FROM orders o LEFT JOIN finance_entries e ON e.id = o.finance_entry_id
-       WHERE o.status = 'delivered' AND (DATE(o.delivered_at) = CURDATE() OR DATE(e.date_entree) = CURDATE())`
+       WHERE o.status = 'delivered' AND (DATE(o.delivered_at) = CURDATE() OR DATE(e.date_entree) = CURDATE()) ${caisse}`, params
     ).catch(() => [[{ cnt: 0 }]] as [mysql.RowDataPacket[]]),
     // From the invoices, not the cash register, which only holds what was paid
     db.execute<mysql.RowDataPacket[]>(
-      `SELECT AVG(f.total) AS panier FROM factures f ${SITE_JOIN}
-       WHERE f.created_at >= CURDATE() AND f.statut NOT IN ('annule','brouillon') AND f.retour_de IS NULL AND ${SITE_COND}`),
+      `SELECT AVG(f.total) AS panier FROM factures f
+       LEFT JOIN orders _so ON _so.id = f.order_id AND _so.status IN ('confirmed','shipped','delivered')
+       WHERE f.created_at >= CURDATE() AND f.statut NOT IN ('annule','brouillon') AND f.retour_de IS NULL
+         AND (f.source IS NULL OR f.source != 'site_order' OR _so.id IS NOT NULL)
+         ${vendeur === null ? "" : "AND f.vendeur_compte = 'staff' AND f.admin_id = ?"}`, params),
   ]);
 
-  // Finance queries are optional — table may not exist yet on fresh DBs
-  let depenses_jour = 0;
-  let rentrees_jour = 0;
-  let solde_jour    = 0;
-  let depenses_jour_count = 0;
   const jours: VentesJour[] = Array.from({ length: 7 }, (_, i) => ({
-    jour: new Date(Date.now() - (6 - i) * 864e5).toISOString().slice(0, 10), ventes: 0, rentrees: 0, depenses: 0,
+    jour: new Date(Date.now() - (6 - i) * 864e5).toISOString().slice(0, 10), ventes: 0, rentrees: 0, encaissements: 0, depenses: 0,
   }));
-  try {
-    const [[sj]] = await db.execute<mysql.RowDataPacket[]>(
-      `SELECT COALESCE(SUM(
-         CASE WHEN type IN ('vente','rentree','caisse') THEN montant
-              WHEN type = 'depense'                    THEN -montant
-              ELSE 0 END
-       ), 0) AS solde
-       FROM finance_entries
-       WHERE DATE(date_entree) = CURDATE() AND type != 'transfert'`
-    );
-    const [[dj]] = await db.execute<mysql.RowDataPacket[]>(
-      `SELECT COALESCE(SUM(montant), 0) AS montant FROM finance_entries WHERE type = 'depense' AND DATE(date_entree) = CURDATE()`
-    );
-    const [[rj]] = await db.execute<mysql.RowDataPacket[]>(
-      `SELECT COALESCE(SUM(montant), 0) AS montant FROM finance_entries WHERE type = 'rentree' AND DATE(date_entree) = CURDATE()`
-    );
-    solde_jour    = Number((sj as mysql.RowDataPacket)?.solde   ?? 0);
-    depenses_jour = Number((dj as mysql.RowDataPacket)?.montant ?? 0);
-    rentrees_jour = Number((rj as mysql.RowDataPacket)?.montant ?? 0);
-
-    const [days] = await db.execute<mysql.RowDataPacket[]>(
-      `SELECT DATEDIFF(CURDATE(), date_entree) AS ago, type, SUM(montant) AS montant, COUNT(*) AS cnt
-       FROM finance_entries
-       WHERE date_entree >= CURDATE() - INTERVAL 6 DAY AND date_entree < CURDATE() + INTERVAL 1 DAY
-         AND type IN ('vente','rentree','depense')
-       GROUP BY ago, type`
-    );
-    const FIELDS = { vente: "ventes", rentree: "rentrees", depense: "depenses" } as const;
-    for (const d of days) {
-      jours[6 - Number(d.ago)][FIELDS[d.type as keyof typeof FIELDS]] = Number(d.montant);
-      if (d.type === "depense" && Number(d.ago) === 0) depenses_jour_count = Number(d.cnt);
-    }
-  } catch { /* finance_entries table not yet created */ }
-
-  const panier = (pm as mysql.RowDataPacket[])[0]?.panier;
-  const result: VentesStatsResult = {
-    factures:               Number((f  as mysql.RowDataPacket[])[0]?.cnt     ?? 0),
-    livraisons:             Number((l  as mysql.RowDataPacket[])[0]?.cnt     ?? 0),
-    ca_total:               Number((ca as mysql.RowDataPacket[])[0]?.total   ?? 0),
-    factures_payees:        Number((fp as mysql.RowDataPacket[])[0]?.cnt     ?? 0),
-    ventes_jour_montant:    Number((tj as mysql.RowDataPacket[])[0]?.montant ?? 0),
-    ventes_jour_count:      Number((tj as mysql.RowDataPacket[])[0]?.cnt     ?? 0),
-    commandes_livrees_jour_count: Number((cj as mysql.RowDataPacket[])[0]?.cnt     ?? 0),
-    depenses_jour,
-    rentrees_jour,
-    solde_jour,
-    depenses_jour_count,
-    panier_moyen_jour: panier == null ? null : Math.round(Number(panier)),
+  for (const d of days) {
+    Object.assign(jours[6 - Number(d.ago)], {
+      ventes: Number(d.ventes), rentrees: Number(d.rentrees), encaissements: Number(d.encaissements), depenses: Number(d.depenses),
+    });
+  }
+  const today  = days.find(d => Number(d.ago) === 0);
+  const panier = pm[0]?.panier;
+  const data: VentesStatsResult = {
+    ventes_jour_count:            Number(today?.nb_ventes ?? 0),
+    commandes_livrees_jour_count: Number(cj[0]?.cnt ?? 0),
+    depenses_jour_count:          Number(today?.nb_depenses ?? 0),
+    panier_moyen_jour:            panier == null ? null : Math.round(Number(panier)),
     jours,
   };
-  _ventesStatsCache = { data: result, expiresAt: Date.now() + 60_000 };
-  return result;
+  cache.set(vendeur, { data, expiresAt: Date.now() + 60_000 });
+  return data;
 }
 
 export async function getLivraisonsStats(): Promise<{
@@ -3694,6 +3660,7 @@ export interface BoutiqueClient {
   type_client:  "particulier" | "professionnel";
   solde:        number;  // effective balance: solde_manuel - unpaid invoices
   solde_manuel: number;  // manually entered advance (+) / debt (-)
+  total_ventes: number;  // everything bought in the shop, returns deducted
   notes:        string | null;
   anniversaire: string | null; // "MM-DD"
   created_at:   string;
@@ -3780,13 +3747,15 @@ const CLIENTS_WITH_SOLDE_FROM = `
 
 const CLIENT_COLUMNS_SQL = `bc.id, bc.nom, bc.telephone, bc.email, bc.localisation, bc.type_client,
   bc.notes, bc.anniversaire, bc.created_at, bc.updated_at,
-  bc.solde AS solde_manuel, ROUND(${CLIENT_SOLDE_SQL}, 2) AS solde`;
+  bc.solde AS solde_manuel, ROUND(${CLIENT_SOLDE_SQL}, 2) AS solde,
+  COALESCE(cf.total_achats, 0) AS total_ventes`;
 
 function toBoutiqueClient(row: mysql.RowDataPacket): BoutiqueClient {
   return {
     ...(row as BoutiqueClient),
     solde:        Number(row.solde ?? 0),
     solde_manuel: Number(row.solde_manuel ?? 0),
+    total_ventes: Number(row.total_ventes ?? 0),
   };
 }
 

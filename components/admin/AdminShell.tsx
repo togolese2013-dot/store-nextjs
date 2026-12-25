@@ -11,7 +11,7 @@ import RemisesAValider from "./RemisesAValider";
 import VentesHorsLigne from "./VentesHorsLigne";
 import { AdminSSEProvider, useAdminSSE } from "./useAdminSSE";
 
-import { verifierAppareil } from "@/lib/notifications-appareil";
+import { compteAppareil, verifierAppareil } from "@/lib/notifications-appareil";
 import { canOpenPage, isAllowed } from "@/lib/admin-access";
 import type { AdminPermissions } from "@/lib/admin-permissions";
 
@@ -36,8 +36,8 @@ function AdminShellContent({ id, nom, role, poste, permissions, children }: Prop
 
   useEffect(() => {
     fetch("/api/admin/auth/refresh", { method: "POST", credentials: "include" }).catch(() => {});
-    verifierAppareil();
   }, []);
+  useEffect(() => { verifierAppareil(compteAppareil(role, id)); }, [role, id]);
 
   useEffect(() => {
     return subscribe((event) => {
@@ -54,7 +54,7 @@ function AdminShellContent({ id, nom, role, poste, permissions, children }: Prop
 
   const ADMIN_ZONE = ["/admin/config", "/admin/settings", "/admin/users", "/admin/rapports", "/admin/tendances"];
   const STORE_EXCEPTIONS = ["/admin/settings/delivery", "/admin/settings/payment", "/admin/store"];
-  const isAdminZone = pathname === "/admin" || ADMIN_ZONE.some(p =>
+  const isAdminZone = pathname === "/admin" || pathname === "/admin/compte" || ADMIN_ZONE.some(p =>
     (pathname === p || pathname.startsWith(p + "/")) &&
     !STORE_EXCEPTIONS.some(s => pathname.startsWith(s))
   );

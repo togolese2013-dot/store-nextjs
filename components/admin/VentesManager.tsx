@@ -162,7 +162,7 @@ export default function VentesManager({
   const { subscribe } = useAdminSSE();
   useEffect(() => {
     return subscribe((e) => {
-      if (e.type === "vente") fetchTab(filters, offset);
+      if (e.type === "vente" || e.type === "finance") fetchTab(filters, offset);
     });
   }, [subscribe, fetchTab, filters, offset]);
 

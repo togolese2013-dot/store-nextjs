@@ -1,5 +1,5 @@
 import type mysql from "mysql2/promise";
-import { createFinanceEntry } from "./admin-db";
+import { createFinanceEntry, ENCAISSEMENT_SQL } from "./admin-db";
 import type { AdminPermissions } from "./admin-permissions";
 import { hasCaisse } from "./caisse-acces";
 import { MOUVEMENTS_SQL, ensureCloturesSchema, getAttendu } from "./clotures";
@@ -18,7 +18,9 @@ export interface CaisseResume {
   en_attente: number; // handed over, not confirmed yet: still in the balance
   jour: {
     debut:         number;
-    ventes:        number; // cash
+    ventes:        number; // cash, sales of the day only
+    encaissements: number; // cash, received for older sales
+    encaissements_autres: number; // same, other ways of paying: part of autres_modes
     autres_modes:  number;
     virement:      number; // part of autres_modes
     paiements:     number;
@@ -97,7 +99,7 @@ const parsePermissions = (value: unknown): AdminPermissions | null => {
 export async function listCaisses(): Promise<CaisseResume[]> {
   await ensureCaissesSchema();
   const jour = today();
-  const cash = "COALESCE(mode_paiement, 'especes') = 'especes'";
+  const cash = "COALESCE(e.mode_paiement, 'especes') = 'especes'";
   const [[equipe], [soldes], [jours], [clotures], [attentes], [recues]] = await Promise.all([
     db.query<mysql.RowDataPacket[]>("SELECT id, nom, actif, permissions FROM utilisateurs ORDER BY nom"),
     db.query<mysql.RowDataPacket[]>(
@@ -105,14 +107,16 @@ export async function listCaisses(): Promise<CaisseResume[]> {
        FROM (${MOUVEMENTS_SQL}) m WHERE mode = 'especes' GROUP BY caisse`, [jour]
     ),
     db.query<mysql.RowDataPacket[]>(
-      `SELECT caisse_id AS caisse,
-              SUM(IF(type = 'vente' AND ${cash}, montant, 0)) AS ventes,
-              SUM(IF(type = 'vente' AND NOT (${cash}), montant, 0)) AS autres_modes,
-              SUM(IF(type = 'vente' AND mode_paiement = 'virement_bancaire', montant, 0)) AS virement,
-              SUM(type = 'vente' AND montant > 0) AS paiements,
-              SUM(IF(type = 'depense' AND ${cash}, montant, 0)) AS depenses,
-              SUM(type = 'depense' AND ${cash}) AS nb_depenses
-       FROM finance_entries WHERE date_entree = ? GROUP BY caisse_id`, [jour]
+      `SELECT e.caisse_id AS caisse,
+              SUM(IF(e.type = 'vente' AND ${cash} AND NOT ${ENCAISSEMENT_SQL}, e.montant, 0)) AS ventes,
+              SUM(IF(${ENCAISSEMENT_SQL} AND ${cash}, e.montant, 0)) AS encaissements,
+              SUM(IF(${ENCAISSEMENT_SQL} AND NOT (${cash}), e.montant, 0)) AS encaissements_autres,
+              SUM(IF(e.type = 'vente' AND NOT (${cash}), e.montant, 0)) AS autres_modes,
+              SUM(IF(e.type = 'vente' AND e.mode_paiement = 'virement_bancaire', e.montant, 0)) AS virement,
+              SUM(e.type = 'vente' AND e.montant > 0) AS paiements,
+              SUM(IF(e.type = 'depense' AND ${cash}, e.montant, 0)) AS depenses,
+              SUM(e.type = 'depense' AND ${cash}) AS nb_depenses
+       FROM finance_entries e LEFT JOIN factures f ON f.id = e.facture_id WHERE e.date_entree = ? GROUP BY e.caisse_id`, [jour]
     ),
     db.query<mysql.RowDataPacket[]>(
       `SELECT c.caisse_id AS caisse, c.created_at, SUM(m.compte - m.attendu) AS ecart
@@ -131,18 +135,19 @@ export async function listCaisses(): Promise<CaisseResume[]> {
   const resume = (id: CaisseId, nom: string): CaisseResume => {
     const s = find(soldes, id), j = find(jours, id), c = find(clotures, id);
     const solde = Number(s?.solde ?? 0), net = Number(s?.net ?? 0);
-    const ventes = Number(j?.ventes ?? 0), depenses = Number(j?.depenses ?? 0);
+    const ventes = Number(j?.ventes ?? 0), encaissements = Number(j?.encaissements ?? 0), depenses = Number(j?.depenses ?? 0);
     return {
       id, nom, solde,
       en_attente: Number(attentes.find(a => Number(a.staff_id) === id)?.montant ?? 0),
       jour: {
         debut:        solde - net,
-        ventes, depenses,
+        ventes, encaissements, depenses,
+        encaissements_autres: Number(j?.encaissements_autres ?? 0),
         autres_modes: Number(j?.autres_modes ?? 0),
         virement:     Number(j?.virement ?? 0),
         paiements:    Number(j?.paiements ?? 0),
         nb_depenses:  Number(j?.nb_depenses ?? 0),
-        autres:       net - ventes + depenses,
+        autres:       net - ventes - encaissements + depenses,
       },
       derniere_cloture: c ? { created_at: c.created_at, ecart: Number(c.ecart) } : null,
       remises_recues:   id === null && recues[0] ? { jour: String(recues[0].jour), montant: Number(recues[0].montant) } : null,

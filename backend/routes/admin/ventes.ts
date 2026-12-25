@@ -7,7 +7,7 @@ import {
   phoneKey, listFactures, listVendeurs, getVentesStats,
   updateFacture, getFactureById,
   listDevis, getDevis, createDevis, updateDevisStatut, deleteDevis, listLivraisons,
-  getFinanceStats, getStockBoutiqueStats,
+  getStockBoutiqueStats,
   backfillEntrepotBoutiqueFinance,
 } from "@/lib/admin-db";
 import { CreanceError, parseEcheance } from "@/lib/creances";
@@ -75,17 +75,14 @@ router.get("/api/admin/ventes/factures", async (req, res) => {
     const filters = parseFilters(req.query);
     const limit   = Math.min(100, Number(req.query.limit) || 50);
     const offset  = Math.max(0, Number(req.query.offset)  || 0);
-    const [{ items, total, montant }, ventesStats, financeStats, stockStats] = await Promise.all([
+    const [{ items, total, montant }, ventesStats, stockStats] = await Promise.all([
       listFactures({ ...filters, limit, offset }),
-      getVentesStats(),
-      getFinanceStats().catch(() => null),
+      // A team member sees their own figures, an administrator those of the shop
+      getVentesStats(session.role === "staff" ? Number(session.id) : null),
       getStockBoutiqueStats().catch(() => null),
     ]);
     const stats = {
       ...ventesStats,
-      total_recettes: financeStats?.total_recettes ?? 0,
-      total_depenses: financeStats?.total_depenses ?? 0,
-      solde_net:      financeStats?.solde_net      ?? 0,
       stock_produits: stockStats?.total_produits   ?? 0,
       stock_epuises:  stockStats?.epuises          ?? 0,
     };

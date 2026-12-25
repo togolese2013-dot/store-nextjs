@@ -49,6 +49,7 @@ function Solde({ caisse, mienne, onRemettre }: { caisse: CaisseResume; mienne: b
   const lignes: [string, string][] = [
     ["Au début de la journée", formatPrice(jour.debut).replace("-", "− ")],
     ["Ventes en espèces", signed(jour.ventes)],
+    ["Rentrées (anciennes ventes)", signed(jour.encaissements)],
     ["Dépenses", `− ${formatPrice(jour.depenses)}`],
     ...(Math.abs(jour.autres) >= 0.01 ? [[caisse.id === null ? "Remises et autres" : "Remises", signed(jour.autres)] as [string, string]] : []),
   ];
@@ -56,7 +57,7 @@ function Solde({ caisse, mienne, onRemettre }: { caisse: CaisseResume; mienne: b
     <div className="flex flex-col bg-emerald-800 text-white rounded-[12px] p-4 sm:p-5">
       <p className="text-sm text-emerald-100">{mienne ? "Dans ma caisse, en espèces" : "En espèces"}</p>
       <p className="mt-0.5 text-3xl font-bold tabular-nums whitespace-nowrap">{formatPrice(caisse.solde).replace("-", "− ")}</p>
-      <p className="mt-1 text-xs text-emerald-100">{signed(jour.ventes - jour.depenses)} aujourd&apos;hui</p>
+      <p className="mt-1 text-xs text-emerald-100">{signed(jour.ventes + jour.encaissements - jour.depenses)} aujourd&apos;hui</p>
       <dl className="mt-auto pt-4 space-y-1 text-sm">
         {lignes.map(([label, value]) => (
           <div key={label} className="flex items-center justify-between gap-3">
@@ -243,6 +244,7 @@ export default function CaisseDetail({ cible, canDepenser = false, onBack }: Pro
   const de = mienne ? "Mes " : "", current = ONGLETS.find(o => o.key === onglet)!;
   const titre = (text: string) => (mienne ? `${de}${text}` : text[0].toUpperCase() + text.slice(1));
   const ready = page?.onglet === onglet;
+  const anciennes = jour.encaissements + jour.encaissements_autres;
 
   return (
     <div className="space-y-5">
@@ -252,8 +254,9 @@ export default function CaisseDetail({ cible, canDepenser = false, onBack }: Pro
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-2 sm:gap-3">
         <Solde caisse={caisse} mienne={mienne} onRemettre={mienne ? () => setFenetre("remise") : undefined} />
         <div className="grid grid-cols-2 gap-2 sm:gap-3">
-          <Carte title={titre("ventes du jour")} icon={ShoppingCart} value={formatPrice(jour.ventes + jour.autres_modes)}>
+          <Carte title={titre("ventes du jour")} icon={ShoppingCart} value={formatPrice(jour.ventes + jour.autres_modes - jour.encaissements_autres)}>
             <p className="mt-1 text-xs text-slate-500">{jour.paiements ? plural(jour.paiements, "paiement reçu") : "Aucun paiement reçu"}</p>
+            {anciennes > 0 && <p className="text-xs text-slate-500">Rentrées : {formatPrice(anciennes)} d&apos;anciennes ventes</p>}
           </Carte>
           <Carte title={titre("dépenses du jour")} icon={ArrowUpRight} value={formatPrice(jour.depenses)}>
             <p className="mt-1 text-xs text-slate-500">{jour.nb_depenses ? plural(jour.nb_depenses, "dépense") : "Aucune dépense"}</p>

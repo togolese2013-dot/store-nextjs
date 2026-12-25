@@ -77,12 +77,17 @@ export default function BoutiqueClientsManager() {
     return null;
   }
 
+  // What the client bought; the two other tabs are about what is owed
+  const ventes  = filtre === "tous";
+  const montant = (c: BoutiqueClient) => formatPrice(ventes ? c.total_ventes : c.solde);
+  const couleur = (c: BoutiqueClient) => (ventes ? "text-slate-900" : soldeColor(c.solde));
+
   const actions = (c: BoutiqueClient) => (
     <div className="flex items-center justify-end gap-0.5" onClick={e => e.stopPropagation()}>
       <button type="button" aria-label={`Voir la fiche de ${c.nom}`} title="Voir la fiche" onClick={() => router.push(`/admin/boutique-clients/${c.id}`)} className={ICON_BUTTON}>
         <Eye className="w-4 h-4" />
       </button>
-      <RowMenu name={c.nom} overline={TYPES[c.type_client] ?? c.type_client} title={c.nom} amount={formatPrice(c.solde)} actions={[
+      <RowMenu name={c.nom} overline={TYPES[c.type_client] ?? c.type_client} title={c.nom} amount={montant(c)} actions={[
         { label: "Modifier",  icon: Pencil, run: () => setModal(c) },
         { label: "Supprimer", icon: Trash2, run: () => setToDelete(c), danger: true },
       ]} />
@@ -138,7 +143,7 @@ export default function BoutiqueClientsManager() {
                 <div key={c.id} onClick={() => router.push(`/admin/boutique-clients/${c.id}`)} className={`${CARD} min-w-0 p-3.5 cursor-pointer active:bg-slate-50`}>
                   <div className="flex items-baseline justify-between gap-3">
                     <span className="min-w-0 leading-snug">{name(c)}</span>
-                    <span className={`shrink-0 text-lg font-bold tabular-nums ${soldeColor(c.solde)}`}>{formatPrice(c.solde)}</span>
+                    <span className={`shrink-0 text-lg font-bold tabular-nums ${couleur(c)}`}>{montant(c)}</span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <span className="min-w-0 text-sm text-slate-600 break-words">
@@ -158,7 +163,7 @@ export default function BoutiqueClientsManager() {
                     <th scope="col" className={TH}>Client</th>
                     <th scope="col" className={TH}>Contact</th>
                     <th scope="col" className={TH}>Localisation</th>
-                    <th scope="col" className={TH_END}>Solde</th>
+                    <th scope="col" className={TH_END}>{ventes ? "Total des ventes" : "Solde"}</th>
                     <th scope="col" className={TH_END}>Actions</th>
                   </tr>
                 </thead>
@@ -168,7 +173,7 @@ export default function BoutiqueClientsManager() {
                       <td className={TD}>{name(c)}<p className="mt-0.5 text-[13px] text-slate-600">{TYPES[c.type_client] ?? c.type_client}</p></td>
                       <td className={`${TD} whitespace-nowrap text-slate-700`}>{c.telephone || "—"}</td>
                       <td className={`${TD} text-slate-600`}>{c.localisation || "—"}</td>
-                      <td className={`${TD} text-right font-bold tabular-nums whitespace-nowrap ${soldeColor(c.solde)}`}>{formatPrice(c.solde)}</td>
+                      <td className={`${TD} text-right font-bold tabular-nums whitespace-nowrap ${couleur(c)}`}>{montant(c)}</td>
                       <td className="px-2 py-2">{actions(c)}</td>
                     </tr>
                   ))}
