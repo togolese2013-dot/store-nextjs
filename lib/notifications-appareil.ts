@@ -119,3 +119,50 @@ export async function verifierAppareil(compte: CompteAppareil): Promise<void> {
     if (actif) retenir(compte, true);
   } catch { /* tried again at the next opening */ }
 }
+
+// ── Click on a notification ──
+// public/sw-vente.js notes the page to show, because an iPhone may open the app elsewhere.
+
+const CLIC = "notification-ouverte", NOTE = "/page"; // same names in sw-vente.js
+const NOTE_MS = 60_000; // an older click is forgotten
+const SAISIE  = "/admin/ventes/nouvelle"; // a sale being typed must not be replaced
+
+async function pageNotee(): Promise<string | null> {
+  if (!("caches" in window) || location.pathname.startsWith(SAISIE)) return null;
+  try {
+    const note = await caches.match(NOTE, { cacheName: CLIC });
+    if (!note) return null;
+    const { page, date } = await note.json() as { page: unknown; date: unknown };
+    // Only the one who removes the note follows it: it may be read several times at once
+    if (!await (await caches.open(CLIC)).delete(NOTE)) return null;
+    if (typeof page !== "string" || typeof date !== "number" || Date.now() - date > NOTE_MS) return null;
+    const url = new URL(page, location.origin);
+    if (url.origin !== location.origin || !/^\/admin(\/|$)/.test(url.pathname)) return null;
+    const cible = url.pathname + url.search;
+    return cible === location.pathname + location.search ? null : cible;
+  } catch { return null; }
+}
+
+/** Goes to the page of the notification just clicked. Returns the function that stops it. */
+export function suivreClics(aller: (page: string) => void): () => void {
+  let fini = false;
+  const lire = async () => {
+    const page = document.visibilityState === "visible" ? await pageNotee() : null;
+    if (page && !fini) aller(page);
+  };
+  const message = (event: MessageEvent) => { if (event.data?.type === CLIC) lire(); };
+  const worker = "serviceWorker" in navigator ? navigator.serviceWorker : null;
+  worker?.addEventListener("message", message);
+  document.addEventListener("visibilitychange", lire);
+  window.addEventListener("pageshow", lire);
+  lire();
+  // The click may be told after the app has started
+  const timers = [1000, 3000].map(ms => setTimeout(lire, ms));
+  return () => {
+    fini = true;
+    worker?.removeEventListener("message", message);
+    document.removeEventListener("visibilitychange", lire);
+    window.removeEventListener("pageshow", lire);
+    timers.forEach(clearTimeout);
+  };
+}

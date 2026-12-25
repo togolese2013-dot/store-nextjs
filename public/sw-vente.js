@@ -62,16 +62,38 @@ self.addEventListener("push", event => {
   }));
 });
 
+// An iPhone may open the app on its first page, whatever the address asked for. The page to show
+// is therefore noted first, and the app goes there by itself (lib/notifications-appareil.ts:
+// keep the names in step).
+const CLIC = "notification-ouverte", NOTE = "/page";
+const pause = ms => new Promise(done => setTimeout(done, ms));
+const pagesAdmin = async () => (await self.clients.matchAll({ type: "window", includeUncontrolled: true }))
+  .filter(p => /^\/admin(\/|$)/.test(new URL(p.url).pathname));
+
+async function ouvrir(url) {
+  const pages = await pagesAdmin();
+  // A sale being typed must not be replaced
+  const libre = pages.find(p => !new URL(p.url).pathname.startsWith(PAGE));
+  if (pages.length && !libre) {
+    // An iPhone has a single window: opening another one would replace the sale
+    return /iPhone|iPad|iPod/.test(self.navigator.userAgent) ? pages[0].focus() : self.clients.openWindow(url.href);
+  }
+
+  const note = new Response(JSON.stringify({ page: url.pathname + url.search, date: Date.now() }));
+  await caches.open(CLIC).then(cache => cache.put(NOTE, note)).catch(() => {});
+  // Refused by some browsers: the note is enough
+  await (libre ? libre.focus() : self.clients.openWindow(url.href)).catch(() => {});
+  for (const page of await pagesAdmin()) page.postMessage({ type: "notification-ouverte" });
+  if (!libre) return;
+
+  // Still there: the page has no reader (signed out, or opened before this version)
+  await pause(1500);
+  if (await caches.match(NOTE, { cacheName: CLIC })) await libre.navigate(url.href).catch(() => {});
+}
+
 self.addEventListener("notificationclick", event => {
   event.notification.close();
   const url = new URL(event.notification.data?.url || "/admin", self.location.origin);
-  if (url.origin !== self.location.origin || !url.pathname.startsWith("/admin")) return;
-  event.waitUntil((async () => {
-    const pages = await self.clients.matchAll({ type: "window" });
-    // A sale being typed must not be replaced
-    const libre = pages.find(p => !new URL(p.url).pathname.startsWith(PAGE));
-    if (!libre) return self.clients.openWindow(url.href);
-    await libre.focus();
-    return libre.navigate(url.href);
-  })());
+  if (url.origin !== self.location.origin || !/^\/admin(\/|$)/.test(url.pathname)) return;
+  event.waitUntil(ouvrir(url));
 });
