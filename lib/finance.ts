@@ -17,6 +17,8 @@ export interface FinanceQuery {
   compte?:      string;
   categorie?:   string;
   utilisateur?: string;
+  /** One till only: a team member, or null for the main one */
+  caisse?:      number | null;
   limit:        number;
   offset:       number;
 }
@@ -43,7 +45,7 @@ const FROM_SQL   = `FROM finance_entries f
 export async function listFinance(query: FinanceQuery): Promise<{ items: FinanceEntry[]; total: number; montant: number }> {
   await financeEntrieCols(); // ensure columns exist
   const conditions = [query.type ? "f.type = ?" : "f.type != 'vente'"];
-  const params: string[] = query.type ? [query.type] : [];
+  const params: (string | number)[] = query.type ? [query.type] : [];
   const add = (sql: string, ...values: string[]) => { conditions.push(sql); params.push(...values); };
 
   if (query.du)          add("f.date_entree >= ?", query.du);
@@ -52,6 +54,8 @@ export async function listFinance(query: FinanceQuery): Promise<{ items: Finance
   if (query.utilisateur) add(`${NOM_SQL} = ?`, query.utilisateur);
   if (query.categorie === SANS_CATEGORIE) add("COALESCE(f.categorie, '') = ''");
   else if (query.categorie)               add("f.categorie = ?", query.categorie);
+  if (query.caisse === null) add("f.caisse_id IS NULL");
+  else if (query.caisse)     { conditions.push("f.caisse_id = ?"); params.push(query.caisse); }
   if (query.search) {
     const like = `%${query.search.replace(/[\\%_]/g, "\\$&")}%`;
     add("(f.description LIKE ? OR f.categorie LIKE ? OR f.reference LIKE ?)", like, like, like);
@@ -103,7 +107,7 @@ export async function getFinanceMois(): Promise<FinanceMois> {
        GROUP BY date_entree`,
       [debut, isoDay(now), debutPrecedent, finPrecedent]
     ),
-    db.query<mysql.RowDataPacket[]>("SELECT created_at FROM caisse_clotures ORDER BY id DESC LIMIT 1"),
+    db.query<mysql.RowDataPacket[]>("SELECT created_at FROM caisse_clotures WHERE caisse_id IS NULL ORDER BY id DESC LIMIT 1"),
   ]);
 
   const byDay = new Map(rows.map(r => [String(r.jour), { entrees: Number(r.entrees), depenses: Number(r.depenses) }]));

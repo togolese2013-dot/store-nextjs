@@ -14,6 +14,7 @@ import ProformaDocPrint from "@/components/admin/ProformaDocPrint";
 import RechercheProduit, { useStockBoutique } from "@/components/admin/RechercheProduit";
 import type { ScanResult } from "@/components/admin/ScanProduits";
 import { AREA, CARD, INPUT, LABEL, SECONDARY } from "@/components/admin/ui";
+import { prixVente } from "@/lib/ventes-regles";
 
 // The camera reader is only loaded by those who scan
 const ScanProduits = dynamic(() => import("@/components/admin/ScanProduits"), { ssr: false });
@@ -55,7 +56,7 @@ export default function NouveauProforma() {
       if (same) return prev.map(i => i === same ? { ...i, qty: i.qty + 1 } : i);
       return [...prev, {
         key: crypto.randomUUID(), produit_id: p.produit_id, variant_id: p.variant_id, nom: p.nom, reference: p.reference,
-        qty: 1, prix: String(p.prix_unitaire), stock: p.externe ? null : p.quantite,
+        qty: 1, prix: String(prixVente(p)), stock: p.externe ? null : p.quantite,
       }];
     });
     setError("");
@@ -70,7 +71,7 @@ export default function NouveauProforma() {
     const p = trouverProduit(stock, code);
     if (!p) return { ok: false, titre: "Produit introuvable", detail: "Étiquette inconnue." };
     addProduct(p);
-    return { ok: true, titre: `${p.nom} ajouté`, detail: formatPrice(p.prix_unitaire) };
+    return { ok: true, titre: `${p.nom} ajouté`, detail: formatPrice(prixVente(p)) };
   }
 
   /* ── Totals: shown here, worked out again by the server ── */

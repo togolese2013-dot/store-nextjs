@@ -2377,6 +2377,7 @@ export interface FactureItem {
   produit_id?:  number;
   variant_id?:  number;
   entrepot_nom?: string;
+  prix_normal?: number; // sold at a reduced price: the price without the promotion
   etat?:        "revendable" | "abime"; // returns only
 }
 
@@ -2417,7 +2418,9 @@ export interface Facture {
   retour_de?:        number | null;   // returns only: the sale given back
   retours?:          { id: number; reference: string; total: number; created_at: string }[];
   origine?:          { id: number; reference: string } | null;
-  coupon_remise?:    number;
+  coupon_remise?:    number;          // website orders
+  coupon_code?:      string | null;   // shop sales
+  coupon_montant?:   number | null;   // its share of `remise`
   admin_id:          number | null;
   vendeur:           string | null;
   created_at:        string;
@@ -2943,6 +2946,14 @@ export async function financeEntrieCols() {
       if ((err as { code?: string }).code !== "ER_DUP_FIELDNAME") throw err;
     }
   }
+  // Team member who recorded the entry; NULL = administrator, or older entry (see lib/caisses.ts)
+  if (!names.has("caisse_id")) {
+    try {
+      await db.execute("ALTER TABLE finance_entries ADD COLUMN caisse_id INT NULL, ADD INDEX idx_fe_caisse (caisse_id)");
+    } catch (err) {
+      if ((err as { code?: string }).code !== "ER_DUP_FIELDNAME") throw err;
+    }
+  }
   // Ensure 'transfert' is in the type ENUM (older DBs may be missing it)
   try {
     await db.execute(
@@ -3057,6 +3068,8 @@ export async function createFinanceEntry(data: {
   admin_id?:           number;
   admin_nom?:          string;
   facture_id?:         number;
+  /** Team member who recorded it (see caisseOf); null or left out: main till */
+  caisse_id?:          number | null;
 }, executor: Pick<mysql.Connection, "execute"> = db): Promise<number> {
   const cols      = await financeEntrieCols();
   const reference = genFinanceRef(data.type);
@@ -3072,6 +3085,7 @@ export async function createFinanceEntry(data: {
   if (cols.admin_id)           { colNames.push("admin_id");           colVals.push(data.admin_id  ?? null); }
   if (cols.admin_nom)          { colNames.push("admin_nom");          colVals.push(data.admin_nom ?? null); }
   if (data.facture_id)         { colNames.push("facture_id");         colVals.push(data.facture_id); }
+  if (data.caisse_id)          { colNames.push("caisse_id");          colVals.push(data.caisse_id); }
 
   const [result] = await executor.execute<mysql.ResultSetHeader>(
     `INSERT INTO finance_entries (${colNames.join(", ")}) VALUES (${colNames.map(() => "?").join(", ")})`,
@@ -3098,10 +3112,6 @@ export async function updateFinanceEntry(id: number, data: {
   if (!fields.length) return;
   params.push(id);
   await db.execute(`UPDATE finance_entries SET ${fields.join(", ")} WHERE id = ?`, params);
-}
-
-export async function deleteFinanceEntry(id: number) {
-  await db.execute("DELETE FROM finance_entries WHERE id = ?", [id]);
 }
 
 export interface VentesJour { jour: string; ventes: number; rentrees: number; depenses: number }

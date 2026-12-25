@@ -10,7 +10,7 @@ import {
   actualiser, ajouterArticle, articleKey, calculer, FORM_VIDE, hasFullPhone, samePhone, trouverProduit, type Brouillon, type VenteArticle, type VenteForm,
 } from "@/lib/vente-brouillon";
 import { garderVente, lireVentes, posterVente, retirerVente, suivreEnvois } from "@/lib/ventes-hors-ligne";
-import { depassePlafond } from "@/lib/ventes-regles";
+import { depassePlafond, prixVente } from "@/lib/ventes-regles";
 import ArticlesVente from "@/components/admin/ArticlesVente";
 import ChampClient, { type ClientConnu } from "@/components/admin/ChampClient";
 import { dateInDays } from "@/components/admin/EcheancePicker";
@@ -21,6 +21,7 @@ import type { ScanResult } from "@/components/admin/ScanProduits";
 import { CARD, COMPACT, INPUT, LABEL, SECONDARY } from "@/components/admin/ui";
 import { useAdminSSE } from "@/components/admin/useAdminSSE";
 import VenteEnregistree, { type VenteFaite } from "@/components/admin/VenteEnregistree";
+import VenteCoupon from "@/components/admin/VenteCoupon";
 import VentePaiement from "@/components/admin/VentePaiement";
 import VenteRemise, { accordValable, type DemandeEnCours } from "@/components/admin/VenteRemise";
 import VentesEnAttente, { type VenteEnAttente } from "@/components/admin/VentesEnAttente";
@@ -71,6 +72,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
   const [devisId, setDevisId] = useState<number | null>(null);
   const [attenteId, setAttenteId] = useState<number | null>(null); // held sale being resumed
   const [demande, setDemande] = useState<DemandeEnCours | null>(null);
+  const [codeCoupon, setCodeCoupon] = useState(""); // as typed; form.coupon once it is applied
   const [avis,    setAvis]    = useState<string[]>([]);
   const [saving,  setSaving]  = useState(false);
   const [error,   setError]   = useState("");
@@ -112,7 +114,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
     const inCart = items.find(i => articleKey(i) === articleKey(p))?.qty ?? 0;
     if (inCart >= p.quantite) return { ok: false, titre: p.nom, detail: `Tout le stock est déjà dans la vente (${p.quantite}).` };
     addProduct(p);
-    return { ok: true, titre: `${p.nom} ajouté`, detail: `${formatPrice(p.prix_unitaire)}${p.externe ? "" : `, ${p.quantite} en stock`}` };
+    return { ok: true, titre: `${p.nom} ajouté`, detail: `${formatPrice(prixVente(p))}${p.externe ? "" : `, ${p.quantite} en stock`}` };
   }
 
   /* ── Start, or resume a sale ── */
@@ -123,7 +125,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
     submittingRef.current = false;
     // The due date is not in FORM_VIDE: the page may be rendered on another day than the sale
     setForm({ ...FORM_VIDE, dateEcheance: dateInDays(15) });
-    setItems([]); setDevisId(null); setAttenteId(null); setDemande(null); setAvis([]);
+    setItems([]); setDevisId(null); setAttenteId(null); setDemande(null); setCodeCoupon(""); setAvis([]);
     setPhoneMissing(false); setSaving(false); setError(""); setDone(null);
   }, []);
   useEffect(reset, [reset]);
@@ -137,6 +139,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
     const next = { ...FORM_VIDE, ...b.form };
     const { items: fresh, avis: changes } = actualiser(b, stock);
     setForm({ ...next, dateEcheance: next.dateEcheance || dateInDays(15) });
+    setCodeCoupon(next.coupon?.code ?? "");
     setItems(fresh); setDevisId(b.devis_id); setAvis([...avisDebut, ...changes]);
     setPhoneMissing(!next.nouveauClient && next.clientNom !== "" && !hasFullPhone(next.clientTel));
   }
@@ -240,6 +243,9 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
   function findError(): string {
     if (items.length === 0) return "Ajoutez au moins un article.";
     if (remise > vente.sousTotal) return "La remise dépasse le sous-total.";
+    // A code left in the field would be forgotten: the client expects it
+    if (codeCoupon.trim() && codeCoupon.trim() !== form.coupon?.code) return "Appliquez le code coupon, ou effacez-le.";
+    if (vente.refusCoupon) return `${vente.refusCoupon} Retirez le coupon.`;
     if (!form.clientNom.trim()) return "Le nom du client est requis.";
     if (!hasFullPhone(form.clientTel)) return "Le numéro WhatsApp du client est obligatoire (8 chiffres minimum).";
     if (form.statutPaiement !== "non_paye" && total > 0 && (form.paiements.length > 1 || form.statutPaiement === "acompte")
@@ -257,10 +263,10 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
 
   function finish(id: number | null, reference: string) {
     if (id !== null) retirerVente(cle.current); // a sale made offline, corrected here
-    const lignes = items.map(i => ({ nom: i.nom, reference: i.reference, qty: i.qty, prix: i.prix, total: i.prix * i.qty }));
+    const lignes = items.map(i => ({ nom: i.nom, reference: i.reference, qty: i.qty, prix: i.prix, total: i.prix * i.qty, ...(i.prix < i.normal ? { prix_normal: i.normal } : {}) }));
     setDone({
       id, reference, date: new Date().toISOString(), client_nom: form.clientNom.trim(), client_tel: form.clientTel, adresse: form.avecLivraison ? form.adresseLivraison : "",
-      items: lignes, articles: lignes, sousTotal: vente.sousTotal, remise, total, paye: vente.paye, paiements: vente.paiements,
+      items: lignes, articles: lignes, sousTotal: vente.sousTotal, remise, coupon: form.coupon && { code: form.coupon.code, montant: vente.coupon }, total, paye: vente.paye, paiements: vente.paiements,
       date_echeance: vente.credit ? form.dateEcheance : null,
     });
     setSaving(false);
@@ -271,6 +277,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
   function refusHorsLigne(): string {
     if (vente.credit)    return "Une vente à crédit a besoin d'internet.";
     if (remiseTropForte) return "Une remise au-dessus du plafond a besoin d'internet.";
+    if (form.coupon)     return "Un coupon a besoin d'internet.";
     if (devisId)         return "Un proforma ne peut être vendu qu'avec internet.";
     if (attenteId)       return "Une vente reprise d'une mise en attente a besoin d'internet.";
     return "";
@@ -297,6 +304,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
       mode_paiement:     form.paiements[0].mode,
       date_echeance:     vente.credit ? form.dateEcheance : undefined,
       remise,
+      coupon_code:       form.coupon?.code,
       total,
       note:              form.note || undefined,
       demande_id:        remiseTropForte ? accord?.id : undefined,
@@ -415,6 +423,8 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
                   onChange={e => update({ remise: e.target.value })}
                   className={`${FIELD} !w-32 h-10 text-right font-semibold tabular-nums`} />
               </label>
+              <VenteCoupon code={codeCoupon} coupon={form.coupon} montant={vente.coupon} refus={vente.refusCoupon}
+                onCode={code => { setCodeCoupon(code); setError(""); }} onCoupon={coupon => update({ coupon })} />
             </div>
             {remiseTropForte && items.length > 0 && (
               <div className="mt-3">
@@ -432,7 +442,7 @@ export default function NouvelleVente({ vendeur, admin, proforma = null, horsLig
             <p className="text-emerald-100">{vente.credit ? "Total de la vente" : "Total à encaisser"}</p>
             <p className={`mt-0.5 font-bold leading-tight tabular-nums ${total >= 1e6 ? "text-2xl" : "text-3xl"}`}>{formatPrice(total)}</p>
             <p className="mt-1 text-emerald-100">
-              {articles} article{articles > 1 ? "s" : ""}{remise > 0 && `, remise ${formatPrice(remise)}`}
+              {articles} article{articles > 1 ? "s" : ""}{vente.economie > 0 && `, ${formatPrice(vente.economie)} économisés`}
             </p>
             <div className="mt-4 space-y-3">
               {errorMessage}

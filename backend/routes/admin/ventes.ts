@@ -11,6 +11,7 @@ import {
   backfillEntrepotBoutiqueFinance,
 } from "@/lib/admin-db";
 import { CreanceError, parseEcheance } from "@/lib/creances";
+import { normaliserCode } from "@/lib/coupons";
 import { creerVente } from "@/lib/vente-creation";
 import { creerRetour, previewRetour } from "@/lib/retours";
 import { isModeVente } from "@/lib/ventes-regles";
@@ -132,6 +133,7 @@ router.post("/api/admin/ventes/factures", async (req, res) => {
     const vente     = await creerVente({
       cle: parseCle(body.cle), client_nom, client_tel, lignes, paiements, total,
       remise:        parseMontant(body.remise ?? 0, "Remise"),
+      coupon_code:   normaliserCode(body.coupon_code) || null,
       mode:          isModeVente(body.mode_paiement) ? body.mode_paiement : null,
       // Credit sales need a due date, so that they can be followed up in "Créances"
       date_echeance: paye < total ? parseEcheance(body.date_echeance) : null,
@@ -192,6 +194,7 @@ router.post("/api/admin/ventes/factures/:id/retour", async (req, res) => {
       echange: body.echange ? {
         lignes:     parseLignes(body.echange.items),
         remise:     parseMontant(body.echange.remise ?? 0, "Remise"),
+        coupon_code: null,
         total:      parseMontant(body.echange.total, "Total"),
         demande_id: null,
       } : null,
@@ -239,7 +242,7 @@ router.patch("/api/admin/ventes/factures/:id", async (req, res) => {
     const { statut, statut_paiement, mode_paiement, montant_acompte, montant_paiement, reste_attendu } = req.body;
 
     if (statut === "annule") {
-      await annulerVente(id, { id: session.id, nom: session.nom });
+      await annulerVente(id, actorOf(session));
       emitAdminEvent("vente");
       emitAdminEvent("stock");
       emitAdminEvent("finance");
@@ -263,7 +266,7 @@ router.patch("/api/admin/ventes/factures/:id", async (req, res) => {
       }
       if (!isModeVente(mode_paiement)) return res.status(400).json({ error: "Mode de paiement invalide." });
       await encaisserCommande(
-        id, { montant: montant_paiement, mode: mode_paiement, resteAttendu: reste_attendu }, { id: session.id, nom: session.nom }
+        id, { montant: montant_paiement, mode: mode_paiement, resteAttendu: reste_attendu }, actorOf(session)
       );
       emitAdminEvent("vente");
       emitAdminEvent("finance");

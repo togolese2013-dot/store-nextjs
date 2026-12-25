@@ -4,12 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, Banknote, Check, ChevronLeft, Loader2, MapPin, MessageCircle, Phone, Printer, Undo2, User, X } from "lucide-react";
 import type { Facture, FactureItem } from "@/lib/admin-db";
-import { lienRecu, recuOf } from "@/lib/recu";
+import { lienRecu, recuOf, remisesOf } from "@/lib/recu";
 import { formatPrice } from "@/lib/utils";
 import RetourVente from "@/components/admin/RetourVente";
 import BoutiqueDocPrint from "@/components/admin/BoutiqueDocPrint";
 import type { PrintItem } from "@/components/admin/BoutiqueDocPrint";
 import { AMBER, GREEN, GREY, MODES, RED, Tag } from "@/components/admin/VentesTable";
+import PrixPromo from "@/components/admin/PrixPromo";
 
 const MODES_PAIEMENT = [
   { value: "especes",           label: "Espèces" },
@@ -69,6 +70,7 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
 
   /* ── Payment calculations ── */
   const isSiteOrder  = facture.source === "site_order";
+  const remises   = remisesOf(facture);
   const couponRemise = isSiteOrder ? Number(facture.coupon_remise ?? 0) : 0;
   // For site orders, payment base = sous_total (delivery fee excluded) minus coupon
   const baseAmount   = isSiteOrder
@@ -245,7 +247,7 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
                           {item.etat && <Tag label={item.etat === "abime" ? "Abîmé" : "Remis en stock"} color={item.etat === "abime" ? RED : GREEN} />}
                           {item.entrepot_nom && <Tag label={`Ext. ${item.entrepot_nom}`} color={AMBER} />}
                         </td>
-                        <td className="px-5 py-3.5 text-right text-slate-600 tabular-nums whitespace-nowrap">{formatPrice(item.prix)}</td>
+                        <td className="px-5 py-3.5 text-right text-slate-600 tabular-nums whitespace-nowrap"><PrixPromo prix={item.prix} normal={item.prix_normal ?? item.prix} /></td>
                         <td className="px-5 py-3.5 text-right text-slate-900 tabular-nums">{Math.abs(item.qty)}</td>
                         <td className="px-5 py-3.5 text-right font-semibold text-slate-900 tabular-nums whitespace-nowrap">{formatPrice(item.total)}</td>
                       </tr>
@@ -258,7 +260,8 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
             <div className="border-t border-slate-200 xl:border-slate-100 p-5">
               <div className="xl:ml-auto xl:max-w-[300px] space-y-2">
                 {sousTotal !== baseAmount && <Line label="Sous-total" value={formatPrice(sousTotal)} />}
-                {facture.remise > 0 && <Line label="Remise" value={`− ${formatPrice(facture.remise)}`} />}
+                {remises.remise > 0 && <Line label="Remise" value={`− ${formatPrice(remises.remise)}`} />}
+                {remises.coupon && <Line label={`Coupon ${remises.coupon.code}`} value={`− ${formatPrice(remises.coupon.montant)}`} />}
                 {couponRemise > 0 && <Line label="Coupon" value={`− ${formatPrice(couponRemise)}`} />}
                 <p className={`flex items-baseline justify-between gap-3 font-bold text-slate-900 ${sousTotal !== baseAmount ? "pt-3 mt-3 border-t border-slate-200" : ""}`}>
                   <span>Total</span><span className="text-xl tabular-nums whitespace-nowrap">{formatPrice(baseAmount)}</span>
@@ -493,7 +496,7 @@ export default function FactureDetailPage({ facture: initial, canAddPaiement = t
             client_tel={facture.client_tel}
             items={printItems}
             sous_total={facture.sous_total}
-            remise={facture.remise}
+            {...remisesOf(facture)}
             total={facture.total}
             mode_paiement={facture.mode_paiement}
             statut_paiement={facture.statut_paiement}

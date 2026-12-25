@@ -1,0 +1,269 @@
+import type mysql from "mysql2/promise";
+import { createFinanceEntry } from "./admin-db";
+import type { AdminPermissions } from "./admin-permissions";
+import { hasCaisse } from "./caisse-acces";
+import { MOUVEMENTS_SQL, ensureCloturesSchema, getAttendu } from "./clotures";
+import { CreanceError, inTransaction } from "./creances";
+import { db } from "./db";
+
+// One cash till per seller. `null` is the main till, which also holds everything recorded
+// before the tills existed. The balance always comes from finance_entries.
+
+export type CaisseId = number | null;
+
+export interface CaisseResume {
+  id:         CaisseId;
+  nom:        string;
+  solde:      number; // cash
+  en_attente: number; // handed over, not confirmed yet: still in the balance
+  jour: {
+    debut:         number;
+    ventes:        number; // cash
+    autres_modes:  number;
+    virement:      number; // part of autres_modes
+    paiements:     number;
+    depenses:      number;
+    nb_depenses:   number;
+    autres:        number; // handovers, and for the main till manual entries and transfers
+  };
+  derniere_cloture: { created_at: string; ecart: number } | null;
+  /** Main till: last day on which handovers were received */
+  remises_recues:   { jour: string; montant: number } | null;
+}
+
+export interface Remise {
+  id:         number;
+  created_at: string;
+  staff_id:   number;
+  staff_nom:  string;
+  montant:    number;
+  note:       string | null;
+  statut:     "attente" | "recue" | "refusee";
+  traite_par: string | null;
+}
+
+export interface VenteCaisse {
+  id:          number;
+  date_entree: string;
+  created_at:  string;
+  client:      string;
+  reference:   string;
+  mode:        string;
+  montant:     number;
+}
+
+export const PAGE = 50;
+
+// ─── Schema ───────────────────────────────────────────────────────────────────
+
+let schemaReady: Promise<void> | null = null;
+
+export function ensureCaissesSchema(): Promise<void> {
+  schemaReady ??= createSchema().catch(err => { schemaReady = null; throw err; });
+  return schemaReady;
+}
+
+async function createSchema(): Promise<void> {
+  await ensureCloturesSchema(); // also adds finance_entries.caisse_id
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS caisse_remises (
+      id               INT AUTO_INCREMENT PRIMARY KEY,
+      created_at       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      staff_id         INT           NOT NULL,
+      staff_nom        VARCHAR(150)  NOT NULL,
+      montant          DECIMAL(15,2) NOT NULL,
+      note             VARCHAR(500)  NULL,
+      statut           ENUM('attente','recue','refusee') NOT NULL DEFAULT 'attente',
+      traite_le        DATETIME      NULL,
+      traite_par       VARCHAR(150)  NULL,
+      finance_entry_id INT           NULL,
+      INDEX idx_cr_statut (statut),
+      INDEX idx_cr_staff (staff_id),
+      INDEX idx_cr_entry (finance_entry_id)
+    )
+  `);
+}
+
+// ─── Reads ────────────────────────────────────────────────────────────────────
+
+const today = () => new Date().toISOString().slice(0, 10); // Lomé is on UTC all year
+
+const parsePermissions = (value: unknown): AdminPermissions | null => {
+  if (typeof value !== "string") return (value as AdminPermissions | null) ?? null;
+  try { return JSON.parse(value); } catch { return null; }
+};
+
+/** The main till first, then every active seller, and anyone whose till still holds cash. */
+export async function listCaisses(): Promise<CaisseResume[]> {
+  await ensureCaissesSchema();
+  const jour = today();
+  const cash = "COALESCE(mode_paiement, 'especes') = 'especes'";
+  const [[equipe], [soldes], [jours], [clotures], [attentes], [recues]] = await Promise.all([
+    db.query<mysql.RowDataPacket[]>("SELECT id, nom, actif, permissions FROM utilisateurs ORDER BY nom"),
+    db.query<mysql.RowDataPacket[]>(
+      `SELECT caisse, SUM(montant) AS solde, SUM(IF(date_entree = ?, montant, 0)) AS net
+       FROM (${MOUVEMENTS_SQL}) m WHERE mode = 'especes' GROUP BY caisse`, [jour]
+    ),
+    db.query<mysql.RowDataPacket[]>(
+      `SELECT caisse_id AS caisse,
+              SUM(IF(type = 'vente' AND ${cash}, montant, 0)) AS ventes,
+              SUM(IF(type = 'vente' AND NOT (${cash}), montant, 0)) AS autres_modes,
+              SUM(IF(type = 'vente' AND mode_paiement = 'virement_bancaire', montant, 0)) AS virement,
+              SUM(type = 'vente' AND montant > 0) AS paiements,
+              SUM(IF(type = 'depense' AND ${cash}, montant, 0)) AS depenses,
+              SUM(type = 'depense' AND ${cash}) AS nb_depenses
+       FROM finance_entries WHERE date_entree = ? GROUP BY caisse_id`, [jour]
+    ),
+    db.query<mysql.RowDataPacket[]>(
+      `SELECT c.caisse_id AS caisse, c.created_at, SUM(m.compte - m.attendu) AS ecart
+       FROM caisse_clotures c JOIN caisse_cloture_montants m ON m.cloture_id = c.id
+       WHERE c.id IN (SELECT MAX(id) FROM caisse_clotures GROUP BY caisse_id)
+       GROUP BY c.id, c.caisse_id, c.created_at`
+    ),
+    db.query<mysql.RowDataPacket[]>("SELECT staff_id, SUM(montant) AS montant FROM caisse_remises WHERE statut = 'attente' GROUP BY staff_id"),
+    db.query<mysql.RowDataPacket[]>(
+      `SELECT DATE_FORMAT(traite_le, '%Y-%m-%d') AS jour, SUM(montant) AS montant
+       FROM caisse_remises WHERE statut = 'recue' GROUP BY jour ORDER BY jour DESC LIMIT 1`
+    ),
+  ]);
+
+  const find = (rows: mysql.RowDataPacket[], id: CaisseId) => rows.find(r => (r.caisse === null ? null : Number(r.caisse)) === id);
+  const resume = (id: CaisseId, nom: string): CaisseResume => {
+    const s = find(soldes, id), j = find(jours, id), c = find(clotures, id);
+    const solde = Number(s?.solde ?? 0), net = Number(s?.net ?? 0);
+    const ventes = Number(j?.ventes ?? 0), depenses = Number(j?.depenses ?? 0);
+    return {
+      id, nom, solde,
+      en_attente: Number(attentes.find(a => Number(a.staff_id) === id)?.montant ?? 0),
+      jour: {
+        debut:        solde - net,
+        ventes, depenses,
+        autres_modes: Number(j?.autres_modes ?? 0),
+        virement:     Number(j?.virement ?? 0),
+        paiements:    Number(j?.paiements ?? 0),
+        nb_depenses:  Number(j?.nb_depenses ?? 0),
+        autres:       net - ventes + depenses,
+      },
+      derniere_cloture: c ? { created_at: c.created_at, ecart: Number(c.ecart) } : null,
+      remises_recues:   id === null && recues[0] ? { jour: String(recues[0].jour), montant: Number(recues[0].montant) } : null,
+    };
+  };
+
+  return [
+    resume(null, "Caisse principale"),
+    ...equipe
+      .map(u => ({ caisse: resume(Number(u.id), String(u.nom)), active: !!u.actif && hasCaisse("staff", parsePermissions(u.permissions)) }))
+      .filter(({ caisse, active }) => active || Math.abs(caisse.solde) >= 0.01 || caisse.en_attente > 0)
+      .map(({ caisse }) => caisse),
+  ];
+}
+
+export async function listVentesCaisse(caisse: CaisseId, offset: number): Promise<{ items: VenteCaisse[]; total: number }> {
+  await ensureCaissesSchema();
+  const where = "WHERE f.type = 'vente' AND f.caisse_id <=> ?";
+  const [[rows], [[count]]] = await Promise.all([
+    db.query<mysql.RowDataPacket[]>(
+      `SELECT f.id, f.date_entree, f.created_at, f.description, f.montant,
+              IF(f.mode_paiement = 'tmoney', 'mix_by_yas', COALESCE(f.mode_paiement, 'especes')) AS mode,
+              v.reference, v.client_nom
+       FROM finance_entries f LEFT JOIN factures v ON v.id = f.facture_id
+       ${where} ORDER BY f.date_entree DESC, f.id DESC LIMIT ${PAGE} OFFSET ${Number(offset)}`, [caisse]
+    ),
+    db.query<mysql.RowDataPacket[]>(`SELECT COUNT(*) AS total FROM finance_entries f ${where}`, [caisse]),
+  ]);
+  return {
+    total: Number(count.total),
+    items: rows.map(r => ({
+      id: Number(r.id), date_entree: r.date_entree, created_at: r.created_at,
+      client:    r.client_nom || r.description || "Vente",
+      reference: r.reference ?? "",
+      mode:      String(r.mode),
+      montant:   Number(r.montant),
+    })),
+  };
+}
+
+const toRemise = (r: mysql.RowDataPacket): Remise => ({
+  id: Number(r.id), created_at: r.created_at, staff_id: Number(r.staff_id), staff_nom: r.staff_nom,
+  montant: Number(r.montant), note: r.note, statut: r.statut, traite_par: r.traite_par,
+});
+
+/** Handovers of one seller, or of everyone for the main till that receives them. */
+export async function listRemises(caisse: CaisseId, offset: number): Promise<{ items: Remise[]; total: number }> {
+  await ensureCaissesSchema();
+  const where  = caisse === null ? "" : "WHERE staff_id = ?";
+  const params = caisse === null ? [] : [caisse];
+  const [[rows], [[count]]] = await Promise.all([
+    db.query<mysql.RowDataPacket[]>(`SELECT * FROM caisse_remises ${where} ORDER BY id DESC LIMIT ${PAGE} OFFSET ${Number(offset)}`, params),
+    db.query<mysql.RowDataPacket[]>(`SELECT COUNT(*) AS total FROM caisse_remises ${where}`, params),
+  ]);
+  return { items: rows.map(toRemise), total: Number(count.total) };
+}
+
+export async function listRemisesEnAttente(): Promise<Remise[]> {
+  await ensureCaissesSchema();
+  const [rows] = await db.query<mysql.RowDataPacket[]>("SELECT * FROM caisse_remises WHERE statut = 'attente' ORDER BY id");
+  return rows.map(toRemise);
+}
+
+// ─── Write ────────────────────────────────────────────────────────────────────
+
+/** The seller announces a handover. Neither till moves until an administrator confirms it. */
+export async function remettre(staff: { id: number; nom: string }, montant: number, note: string | null): Promise<number> {
+  await ensureCaissesSchema();
+  return inTransaction(async conn => {
+    // One handover at a time per seller, so that two of them cannot exceed the balance together
+    await conn.query("SELECT id FROM utilisateurs WHERE id = ? FOR UPDATE", [staff.id]);
+    const { especes } = await getAttendu(staff.id, conn);
+    const [[attente]] = await conn.query<mysql.RowDataPacket[]>(
+      "SELECT COALESCE(SUM(montant), 0) AS total FROM caisse_remises WHERE staff_id = ? AND statut = 'attente'", [staff.id]
+    );
+    if (montant > especes - Number(attente.total) + 0.01) {
+      throw new CreanceError("Montant supérieur à l'argent disponible dans votre caisse.", 409);
+    }
+    const [result] = await conn.execute<mysql.ResultSetHeader>(
+      "INSERT INTO caisse_remises (staff_id, staff_nom, montant, note) VALUES (?,?,?,?)", [staff.id, staff.nom, montant, note]
+    );
+    return result.insertId;
+  });
+}
+
+/** Answer of an administrator. Once received, the cash moves from the seller's till to the main one. */
+export async function repondreRemise(id: number, recu: boolean, actor: { id: number; nom: string }): Promise<void> {
+  await ensureCaissesSchema();
+  await inTransaction(async conn => {
+    const [[remise]] = await conn.query<mysql.RowDataPacket[]>("SELECT * FROM caisse_remises WHERE id = ? FOR UPDATE", [id]);
+    if (!remise) throw new CreanceError("Remise introuvable.", 404);
+    if (remise.statut !== "attente") throw new CreanceError("Cette remise a déjà une réponse.", 409);
+    const entryId = !recu ? null : await createFinanceEntry({
+      type:               "transfert",
+      mode_paiement:      "especes",
+      compte_destination: "especes",
+      description:        `Remise de ${remise.staff_nom}${remise.note ? ` – ${remise.note}` : ""}`,
+      montant:            Number(remise.montant),
+      date_entree:        today(),
+      admin_id:           actor.id,
+      admin_nom:          actor.nom,
+      caisse_id:          Number(remise.staff_id),
+    }, conn);
+    await conn.execute(
+      "UPDATE caisse_remises SET statut = ?, traite_le = NOW(), traite_par = ?, finance_entry_id = ? WHERE id = ?",
+      [recu ? "recue" : "refusee", actor.nom, entryId, id]
+    );
+  });
+}
+
+export async function isRemiseEntry(entryId: number): Promise<boolean> {
+  await ensureCaissesSchema();
+  const [rows] = await db.query<mysql.RowDataPacket[]>("SELECT id FROM caisse_remises WHERE finance_entry_id = ?", [entryId]);
+  return rows.length > 0;
+}
+
+/** Deleting the entry of a handover undoes it: the cash is back in the seller's till. */
+export async function supprimerEcriture(entryId: number): Promise<void> {
+  await ensureCaissesSchema();
+  await inTransaction(async conn => {
+    await conn.execute("UPDATE caisse_remises SET statut = 'refusee', finance_entry_id = NULL WHERE finance_entry_id = ?", [entryId]);
+    await conn.execute("DELETE FROM finance_entries WHERE id = ?", [entryId]);
+  });
+}

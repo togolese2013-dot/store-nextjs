@@ -1,6 +1,7 @@
 "use client";
 
 import { Minus, Plus, X } from "lucide-react";
+import PrixPromo from "@/components/admin/PrixPromo";
 import { formatPrice } from "@/lib/utils";
 import { articleKey, type VenteArticle } from "@/lib/vente-brouillon";
 
@@ -21,7 +22,8 @@ export default function ArticlesVente({ items, onChange }: { items: VenteArticle
             <p className="font-semibold text-slate-900 break-words leading-snug">{item.nom}</p>
             {item.variant_nom && <p className="text-[13px] text-slate-600">{item.variant_nom}</p>}
             <p className="mt-0.5 text-[13px] text-slate-600 tabular-nums">
-              {formatPrice(item.prix)}{item.prix !== item.catalogue && `, au lieu de ${formatPrice(item.catalogue)}`}
+              {/* A proforma keeps its own price, whatever the price of the day */}
+              {item.prix !== item.catalogue ? `${formatPrice(item.prix)}, au lieu de ${formatPrice(item.catalogue)}` : <PrixPromo prix={item.prix} normal={item.normal} tag />}
             </p>
           </div>
           <div className="max-sm:order-3 justify-self-start flex items-center rounded-[10px] bg-slate-200/70">

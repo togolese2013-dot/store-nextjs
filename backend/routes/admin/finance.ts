@@ -4,9 +4,14 @@ import type { AdminPayload } from "../../lib/auth";
 import { emitAdminEvent } from "../../lib/admin-events";
 import { hasPageAccess } from "@/lib/admin-permissions";
 import {
-  getFinanceStats, createFinanceEntry, updateFinanceEntry, deleteFinanceEntry,
+  getFinanceStats, createFinanceEntry, updateFinanceEntry,
 } from "@/lib/admin-db";
-import { CLOTURE_MODES, cloturer, getClotures } from "@/lib/clotures";
+import { hasCaisse } from "@/lib/caisse-acces";
+import {
+  isRemiseEntry, listCaisses, listRemises, listRemisesEnAttente, listVentesCaisse, PAGE, remettre, repondreRemise, supprimerEcriture,
+} from "@/lib/caisses";
+import type { CaisseId } from "@/lib/caisses";
+import { CLOTURE_MODES, cloturer, emptyMontants, getClotures } from "@/lib/clotures";
 import type { ClotureMode, Montants } from "@/lib/clotures";
 import { getFinanceMois, getFinanceUtilisateurs, listFinance } from "@/lib/finance";
 import type { FinanceListType } from "@/lib/finance";
@@ -23,6 +28,11 @@ const isAdmin = (s: AdminPayload) => ["super_admin", "admin"].includes(s.role);
 
 const can = (s: AdminPayload, ...permissions: string[]) =>
   isAdmin(s) || permissions.some(p => hasPageAccess(s.role, s.permissions, "boutique", p));
+
+/** Team members only ever reach their own till, whatever the request says. */
+const hasOwnCaisse = (s: AdminPayload) => hasCaisse(s.role, s.permissions);
+const canUseCaisse = (s: AdminPayload) => isAdmin(s) || hasOwnCaisse(s);
+const ownCaisse    = (s: AdminPayload): CaisseId => (isAdmin(s) ? null : s.id);
 
 /** Checks the session and the given access rule, and maps errors to responses. */
 function guarded(
@@ -51,11 +61,11 @@ const isDay = (value: unknown): value is string =>
   && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().startsWith(value);
 
 /** Unknown filter values are ignored, as if they had not been given. */
-router.get("/api/admin/finance", guarded(s => can(s, "finance"), async (req, res) => {
+router.get("/api/admin/finance", guarded(isAdmin, async (req, res) => {
   const text = (key: string) => typeof req.query[key] === "string" ? (req.query[key] as string).trim().slice(0, 150) : "";
   const type = LIST_TYPES.find(t => t === text("type"));
   const du = text("du"), au = text("au"), compte = text("compte"), categorie = text("categorie");
-  const [list, stats, mois, utilisateurs] = await Promise.all([
+  const [list, stats, mois, utilisateurs, caisses, remises] = await Promise.all([
     listFinance({
       type,
       search:      text("q") || undefined,
@@ -70,8 +80,54 @@ router.get("/api/admin/finance", guarded(s => can(s, "finance"), async (req, res
     getFinanceStats(),
     getFinanceMois(),
     getFinanceUtilisateurs(),
+    listCaisses(),
+    listRemisesEnAttente(),
   ]);
-  res.json({ ...list, stats, mois, utilisateurs });
+  res.json({ ...list, stats, mois, utilisateurs, caisses, remises });
+}));
+
+// ── One till: figures and one of its lists ────────────────────────────────
+
+const ONGLETS = ["ventes", "depenses", "remises", "clotures"] as const;
+
+function parseCaisse(session: AdminPayload, value: unknown): CaisseId {
+  if (!isAdmin(session)) return session.id;
+  if (value === "principale") return null;
+  const id = Number(value);
+  if (!Number.isInteger(id) || id <= 0) throw new CreanceError("Caisse invalide.");
+  return id;
+}
+
+router.get("/api/admin/finance/caisse", guarded(canUseCaisse, async (req, res, session) => {
+  const id     = parseCaisse(session, req.query.id);
+  const onglet = ONGLETS.find(o => o === req.query.onglet) ?? "ventes";
+  const offset = Math.max(0, Math.trunc(Number(req.query.offset)) || 0);
+  const list = async (): Promise<{ items: unknown[]; total: number }> => {
+    if (onglet === "ventes")   return listVentesCaisse(id, offset);
+    if (onglet === "depenses") return listFinance({ type: "depense", caisse: id, limit: PAGE, offset });
+    if (onglet === "remises")  return listRemises(id, offset);
+    const { clotures } = await getClotures(id);
+    return { items: clotures, total: clotures.length };
+  };
+  const [caisses, page] = await Promise.all([listCaisses(), list()]);
+  const caisse = caisses.find(c => c.id === id);
+  if (!caisse) throw new CreanceError("Caisse introuvable.", 404);
+  res.json({ caisse, ...page });
+}));
+
+router.post("/api/admin/finance/remises", guarded(hasOwnCaisse, async (req, res, session) => {
+  const note = parseDescription(req.body?.note);
+  if (note && note.length > 500) throw new CreanceError("Note trop longue (500 caractères maximum).");
+  const id = await remettre({ id: session.id, nom: session.nom }, parseMontant(req.body?.montant), note);
+  emitAdminEvent("finance");
+  res.status(201).json({ ok: true, id });
+}));
+
+router.patch("/api/admin/finance/remises/:id", guarded(isAdmin, async (req, res, session) => {
+  if (typeof req.body?.recu !== "boolean") throw new CreanceError("Réponse invalide.");
+  await repondreRemise(Number(req.params.id), req.body.recu, { id: session.id, nom: session.nom });
+  emitAdminEvent("finance");
+  res.json({ ok: true });
 }));
 
 function parseMontant(value: unknown): number {
@@ -104,6 +160,10 @@ router.post("/api/admin/finance", guarded(s => can(s, "finance"), async (req, re
   if (!type) throw new CreanceError("Type d'écriture invalide.");
   if (!isDay(body.date_entree)) throw new CreanceError("Date invalide.");
   const mode        = parseMode(body.mode_paiement ?? "especes");
+  // A seller only spends the cash of their own till; the shared accounts belong to administrators
+  if (!isAdmin(session) && (type !== "depense" || mode !== "especes")) {
+    throw new CreanceError("Vous pouvez seulement enregistrer une dépense en espèces.", 403);
+  }
   const destination = type === "transfert" ? parseMode(body.compte_destination) : null;
   if (destination === mode) throw new CreanceError("Les deux comptes du transfert doivent être différents.");
   const id = await createFinanceEntry({
@@ -112,6 +172,7 @@ router.post("/api/admin/finance", guarded(s => can(s, "finance"), async (req, re
     description: parseDescription(body.description),
     montant:     parseMontant(body.montant),
     date_entree: body.date_entree, admin_id: session.id, admin_nom: session.nom,
+    caisse_id: ownCaisse(session),
   });
   emitAdminEvent("finance");
   res.status(201).json({ ok: true, id });
@@ -131,17 +192,21 @@ function parseMontants(value: unknown, label: string): Montants {
   return Object.fromEntries(entries) as Montants;
 }
 
-router.get("/api/admin/finance/clotures", guarded(s => can(s, "finance", "cloture_caisse"), async (_req, res) => {
-  res.json(await getClotures());
+router.get("/api/admin/finance/clotures", guarded(canUseCaisse, async (_req, res, session) => {
+  res.json(await getClotures(ownCaisse(session)));
 }));
 
-router.post("/api/admin/finance/clotures", guarded(s => can(s, "cloture_caisse"), async (req, res, session) => {
-  const compte  = parseMontants(req.body?.compte, "Montant compté");
-  const attendu = parseMontants(req.body?.attendu, "Montant attendu");
+router.post("/api/admin/finance/clotures", guarded(canUseCaisse, async (req, res, session) => {
+  const caisse = ownCaisse(session);
+  // A seller only counts cash
+  const read = (value: unknown, label: string): Montants =>
+    caisse === null ? parseMontants(value, label) : { ...emptyMontants(), especes: parseMontants({ ...emptyMontants(), ...(value as object) }, label).especes };
+  const compte  = read(req.body?.compte, "Montant compté");
+  const attendu = read(req.body?.attendu, "Montant attendu");
   if (CLOTURE_MODES.some(m => compte[m] < 0)) throw new CreanceError("Un montant compté ne peut pas être négatif.");
   const motif = String(req.body?.motif ?? "").trim();
   if (motif.length > 500) throw new CreanceError("Motif trop long (500 caractères maximum).");
-  const id = await cloturer({ compte, attendu, motif }, { id: session.id, nom: session.nom });
+  const id = await cloturer({ compte, attendu, motif }, { id: session.id, nom: session.nom }, caisse);
   emitAdminEvent("finance");
   res.status(201).json({ ok: true, id });
 }));
@@ -150,6 +215,7 @@ router.post("/api/admin/finance/clotures", guarded(s => can(s, "cloture_caisse")
 
 router.patch("/api/admin/finance/:id", guarded(isAdmin, async (req, res) => {
   const body = req.body ?? {};
+  if (await isRemiseEntry(Number(req.params.id))) throw new CreanceError("Une remise reçue ne se modifie pas. Supprimez-la pour l'annuler.", 409);
   await updateFinanceEntry(Number(req.params.id), {
     ...(body.mode_paiement !== undefined && { mode_paiement: parseMode(body.mode_paiement) }),
     ...(body.categorie     !== undefined && { categorie:     parseCategorie(body.categorie) }),
@@ -161,7 +227,7 @@ router.patch("/api/admin/finance/:id", guarded(isAdmin, async (req, res) => {
 }));
 
 router.delete("/api/admin/finance/:id", guarded(isAdmin, async (req, res) => {
-  await deleteFinanceEntry(Number(req.params.id));
+  await supprimerEcriture(Number(req.params.id));
   emitAdminEvent("finance");
   res.json({ ok: true });
 }));

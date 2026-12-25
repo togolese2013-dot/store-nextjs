@@ -22,10 +22,10 @@ function Evolution({ value, goodUp, mois }: { value: number; goodUp: boolean; mo
 /** Where the money is: the empty accounts are only named. */
 function Comptes({ soldes }: { soldes: Soldes }) {
   const comptes = [
-    { label: "Espèces",    solde: soldes.especes,           color: "bg-emerald-200" },
-    { label: "Mix by Yas", solde: soldes.mix_by_yas,        color: "bg-amber-400" },
-    { label: "Moov Money", solde: soldes.moov_money,        color: "bg-sky-300" },
-    { label: "Virement",   solde: soldes.virement_bancaire, color: "bg-slate-300" },
+    { label: "Espèces, toutes les caisses", vide: "Espèces", solde: soldes.especes,           color: "bg-emerald-200" },
+    { label: "Mix by Yas", vide: "Mix by Yas", solde: soldes.mix_by_yas,        color: "bg-amber-400" },
+    { label: "Moov Money", vide: "Moov Money", solde: soldes.moov_money,        color: "bg-sky-300" },
+    { label: "Virement",   vide: "Virement",   solde: soldes.virement_bancaire, color: "bg-slate-300" },
   ];
   const used  = comptes.filter(c => Math.round(c.solde) !== 0);
   const empty = comptes.filter(c => Math.round(c.solde) === 0);
@@ -42,7 +42,7 @@ function Comptes({ soldes }: { soldes: Soldes }) {
           </li>
         ))}
       </ul>
-      {empty.length > 0 && <p className="mt-1.5 text-xs text-emerald-100">Vide : {empty.map(c => c.label).join(", ")}</p>}
+      {empty.length > 0 && <p className="mt-1.5 text-xs text-emerald-100">Vide : {empty.map(c => c.vide).join(", ")}</p>}
     </div>
   );
 }
@@ -88,8 +88,8 @@ export default function FinanceStats({ soldes, mois, canClose, onCloture }: Prop
         </Carte>
 
         <Carte title="Clôture de caisse" icon={Lock} value={mois.derniere_cloture ? jourLabel(mois.derniere_cloture) : "Jamais faite"}>
-          <button type="button" onClick={onCloture} className="mt-1 text-xs text-slate-500 underline underline-offset-2 hover:text-slate-800">
-            {canClose ? "Compter la caisse" : "Voir les clôtures"}
+          <button type="button" onClick={onCloture} className="mt-1 text-left text-xs text-slate-500 underline underline-offset-2 hover:text-slate-800">
+            {canClose ? "Compter la caisse principale" : "Voir les clôtures"}
           </button>
         </Carte>
       </div>

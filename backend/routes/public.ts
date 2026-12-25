@@ -3,6 +3,8 @@ import { getProducts, getProductsByIds, getProductCount, getCategories, checkRev
 import {
   subscribeNewsletter, addFidelitePoints, listReviews, createReview, getSettings, getDeliveryZones,
 } from "@/lib/admin-db";
+import { lireCoupon } from "@/lib/coupons";
+import { montantCoupon } from "@/lib/ventes-regles";
 
 const router = express.Router();
 
@@ -395,21 +397,13 @@ router.get("/api/public/coupons/validate", async (req, res) => {
     const total = Number(req.query.total ?? 0);
     if (!code) return res.status(400).json({ valid: false, error: "Code manquant." });
 
-    const [rows] = await (db as import("mysql2/promise").Pool).execute<import("mysql2/promise").RowDataPacket[]>(
-      `SELECT id, code, type, valeur, min_order, max_uses, uses_count, expires_at, actif
-       FROM coupons WHERE code = ? LIMIT 1`, [code]
-    );
-    const c = rows[0];
-    if (!c || !c.actif)                                    return res.json({ valid: false, error: "Code invalide ou inactif." });
-    if (c.expires_at && new Date(c.expires_at) < new Date()) return res.json({ valid: false, error: "Ce code a expiré." });
-    if (c.max_uses > 0 && c.uses_count >= c.max_uses)     return res.json({ valid: false, error: "Ce code a atteint sa limite d'utilisation." });
-    if (total > 0 && total < Number(c.min_order))         return res.json({ valid: false, error: `Commande minimum requise : ${Number(c.min_order).toLocaleString("fr-FR")} FCFA.` });
+    const { coupon, erreur } = await lireCoupon(code);
+    if (!coupon) return res.json({ valid: false, error: erreur });
+    if (total > 0 && total < coupon.min_order) {
+      return res.json({ valid: false, error: `Commande minimum requise : ${coupon.min_order.toLocaleString("fr-FR")} FCFA.` });
+    }
 
-    const remise = c.type === "fixed"
-      ? Math.min(Number(c.valeur), total)
-      : Math.round(total * Number(c.valeur) / 100);
-
-    res.json({ valid: true, type: c.type, valeur: Number(c.valeur), remise, code: c.code });
+    res.json({ valid: true, type: coupon.type, valeur: coupon.valeur, remise: montantCoupon(coupon, total), code: coupon.code });
   } catch (err) {
     res.status(500).json({ valid: false, error: "Erreur serveur." });
   }

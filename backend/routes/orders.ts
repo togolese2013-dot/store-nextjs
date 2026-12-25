@@ -3,6 +3,8 @@ import { emitAdminEvent } from "../lib/admin-events";
 import { createOrder, addOrderEvent, createPaymentPlan, ensureOrderVente, getSetting } from "@/lib/admin-db";
 import { sendOrderNotifications } from "../lib/whatsapp";
 import { db } from "@/lib/db";
+import { lireCoupon, normaliserCode } from "@/lib/coupons";
+import { montantCoupon } from "@/lib/ventes-regles";
 import { getClientSession } from "../lib/client-auth";
 import { ensurePaymentTables } from "./admin/payment-plans";
 import type mysql from "mysql2/promise";
@@ -177,22 +179,8 @@ async function validateOrderPricing(
     let serverRemise = 0;
     if (coupon_code) {
       try {
-        const [coupons] = await pool.execute<mysql.RowDataPacket[]>(
-          `SELECT type, valeur, min_order, max_uses, uses_count, expires_at
-           FROM coupons WHERE code = ? AND actif = 1 LIMIT 1`,
-          [String(coupon_code).trim().toUpperCase()]
-        );
-        const coupon = coupons[0];
-        if (coupon) {
-          const expired    = coupon.expires_at && new Date(coupon.expires_at) < new Date();
-          const maxedOut   = Number(coupon.max_uses) > 0 && Number(coupon.uses_count) >= Number(coupon.max_uses);
-          const underMin   = serverSubtotal < Number(coupon.min_order);
-          if (!expired && !maxedOut && !underMin) {
-            serverRemise = coupon.type === "fixed"
-              ? Math.min(Number(coupon.valeur), serverSubtotal)
-              : Math.round(serverSubtotal * Number(coupon.valeur) / 100);
-          }
-        }
+        const { coupon } = await lireCoupon(normaliserCode(coupon_code));
+        if (coupon && serverSubtotal >= coupon.min_order) serverRemise = montantCoupon(coupon, serverSubtotal);
         // If coupon_remise_claimed > server-calculated remise → fraud attempt
         if (Number(coupon_remise_claimed) > serverRemise + PRICE_TOLERANCE) {
           return { ok: false, error: "Remise coupon invalide." };

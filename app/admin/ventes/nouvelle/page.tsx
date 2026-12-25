@@ -13,7 +13,7 @@ function fromDevis(devis: Devis): { reference: string; brouillon: Brouillon; avi
   const avis: string[] = [];
   for (const i of parseItems(devis.items)) {
     if (!i.produit_id) { avis.push(`${i.nom || "Produit libre"} : pas dans le stock, à ajouter comme produit avant de le vendre.`); continue; }
-    const article = { produit_id: i.produit_id, variant_id: i.variant_id, nom: i.nom, reference: i.reference, prix: Number(i.prix), catalogue: Number(i.prix), stock: 0, qty: Number(i.qty) };
+    const article = { produit_id: i.produit_id, variant_id: i.variant_id, nom: i.nom, reference: i.reference, prix: Number(i.prix), catalogue: Number(i.prix), normal: Number(i.prix), stock: 0, qty: Number(i.qty) };
     const same    = items.get(articleKey(article));
     items.set(articleKey(article), same ? { ...article, qty: same.qty + article.qty } : article);
   }

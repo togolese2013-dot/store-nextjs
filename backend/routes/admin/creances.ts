@@ -80,8 +80,9 @@ router.post("/api/admin/creances/:id/paiement", guarded(["add_paiement"], async 
     montant:      amount(montant, "Montant"),
     mode:         mode_paiement,
     resteAttendu: amount(reste_attendu, "Reste à payer"),
-  }, session);
+  }, { id: session.id, nom: session.nom, compte: session.role === "staff" ? "staff" : "admin" });
   emitAdminEvent("vente");
+  emitAdminEvent("finance");
   res.json({ ok: true, ...result });
 }));
 

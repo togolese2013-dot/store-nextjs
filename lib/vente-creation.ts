@@ -2,9 +2,11 @@ import type mysql from "mysql2/promise";
 import { db } from "./db";
 import { createFinanceEntry, generateVenteRef, invalidateVentesStats, syncBoutiqueClient } from "./admin-db";
 import { CreanceError, inTransaction } from "./creances";
+import { caisseOf } from "./caisse-acces";
 import { ensureVentesSchema, type Actor } from "./ventes";
+import { utiliserCoupon } from "./coupons";
 import { utiliserDemande } from "./remises";
-import { depassePlafond, REMISE_MAX_POURCENT, type ModeVente } from "./ventes-regles";
+import { depassePlafond, prixVente, REMISE_MAX_POURCENT, type ModeVente } from "./ventes-regles";
 
 // Creation of a shop sale. Prices and totals are worked out here, never taken from the
 // browser. Invoice, stock, payments and cash register are saved together, or not at all.
@@ -25,7 +27,8 @@ export interface VenteDemandee {
   client_tel:    string | null;
   livraison:     { adresse: string | null; contact: string | null; lien: string | null } | null;
   lignes:        LigneDemandee[];
-  remise:        number;
+  remise:        number; // typed by the seller, without the coupon
+  coupon_code:   string | null;
   total:         number; // total on the seller's screen
   paiements:     Paiement[];
   /** Expected mode when nothing is paid yet */
@@ -46,14 +49,15 @@ interface LigneVente {
   reference:  string;
   qty:        number;
   prix:       number;
-  catalogue:  number;
+  normal:     number; // without the promotion
+  catalogue:  number; // price of the day, promotion included
   externe:    boolean;
   cout:       number; // unit cost owed to the supplier of an external product
 }
 
 const key = (l: { produit_id: number; variant_id?: number | null }) => `${l.produit_id}_${l.variant_id ?? 0}`;
 
-/** Catalogue price of every line. The stock rows stay locked, always in the same order. */
+/** Price of the day of every line. The stock rows stay locked, always in the same order. */
 async function readLignes(
   conn: mysql.PoolConnection, demandees: LigneDemandee[], prixDevis: Map<string, number> | null
 ): Promise<LigneVente[]> {
@@ -68,13 +72,13 @@ async function readLignes(
   const produitIds = [...new Set(lignes.map(l => l.produit_id))];
 
   const [variants] = variantIds.length === 0 ? [[]] : await conn.query<mysql.RowDataPacket[]>(
-    "SELECT id, produit_id, nom, prix, reference_sku, stock_boutique FROM product_variants WHERE id IN (?) ORDER BY id FOR UPDATE", [variantIds]
+    "SELECT id, produit_id, nom, prix, remise, reference_sku, stock_boutique FROM product_variants WHERE id IN (?) ORDER BY id FOR UPDATE", [variantIds]
   );
   const [stocks] = await conn.query<mysql.RowDataPacket[]>(
     "SELECT produit_id, quantite FROM boutique_stock WHERE produit_id IN (?) ORDER BY produit_id FOR UPDATE", [produitIds]
   );
   const [produits] = await conn.query<mysql.RowDataPacket[]>(
-    "SELECT id, nom, reference, prix_unitaire, entrepot_id, prix_entrepot FROM produits WHERE id IN (?)", [produitIds]
+    "SELECT id, nom, reference, prix_unitaire, remise, entrepot_id, prix_entrepot FROM produits WHERE id IN (?)", [produitIds]
   );
   const produitById = new Map(produits.map(p => [Number(p.id), p]));
   const variantById = new Map(variants.map(v => [Number(v.id), v]));
@@ -88,7 +92,9 @@ async function readLignes(
     }
     const nom       = variant ? `${produit.nom} — ${variant.nom}` : String(produit.nom);
     const externe   = !variant && produit.entrepot_id !== null;
-    const catalogue = Number(variant && Number(variant.prix) > 0 ? variant.prix : produit.prix_unitaire);
+    const normal    = Number(variant && Number(variant.prix) > 0 ? variant.prix : produit.prix_unitaire);
+    // Same prices as the list of the sale screen (getStockBoutiqueList)
+    const catalogue = prixVente({ prix_unitaire: normal, remise: (variant ?? produit).remise });
     const prix      = prixDevis?.get(key(l)) ?? catalogue;
     if (Math.abs(prix - l.prix) > 0.01) {
       throw new CreanceError(`Le prix de « ${nom} » a changé. Retirez l'article, puis ajoutez-le de nouveau.`, 409);
@@ -100,7 +106,7 @@ async function readLignes(
     return {
       produit_id: l.produit_id, variant_id: l.variant_id, nom,
       reference:  String((variant && variant.reference_sku) || produit.reference || ""),
-      qty: l.qty, prix, catalogue, externe,
+      qty: l.qty, prix, normal, catalogue, externe,
       cout: produit.entrepot_id !== null ? Number(produit.prix_entrepot ?? 0) : 0,
     };
   });
@@ -165,13 +171,15 @@ export async function insertVente(
   const sousTotal = lignes.reduce((s, l) => s + l.prix * l.qty, 0);
   const catalogue = lignes.reduce((s, l) => s + l.catalogue * l.qty, 0);
   if (data.remise > sousTotal) throw new CreanceError("La remise dépasse le sous-total.");
-  const total = sousTotal - data.remise;
+  const coupon = data.coupon_code
+    ? await utiliserCoupon(conn, data.coupon_code, { sousTotal, remise: data.remise, articleReduit: lignes.some(l => l.prix < l.normal) }) : null;
+  const total = sousTotal - data.remise - (coupon?.montant ?? 0);
   if (Math.abs(total - data.total) > 0.01) {
     throw new CreanceError("Le total a changé. Vérifiez les articles, puis recommencez.", 409);
   }
 
-  // A proforma below the catalogue prices is a discount too
-  const reduction = Math.max(data.remise, catalogue - total);
+  // A proforma below the prices of the day is a discount too. Promotions and coupons are not: the shop decided them.
+  const reduction = Math.max(data.remise, catalogue - (sousTotal - data.remise));
   if (!actor.admin && depassePlafond(reduction, catalogue) && !data.demande_id) {
     throw new CreanceError(`Remise de plus de ${REMISE_MAX_POURCENT} % : demandez l'accord d'un responsable.`, 403);
   }
@@ -190,9 +198,13 @@ export async function insertVente(
     items:             JSON.stringify(lignes.map(l => ({
       produit_id: l.produit_id, nom: l.nom, reference: l.reference, qty: l.qty, prix: l.prix, total: l.prix * l.qty,
       ...(l.variant_id ? { variant_id: l.variant_id } : {}),
+      ...(l.prix < l.normal ? { prix_normal: l.normal } : {}),
     }))),
     sous_total:        sousTotal,
-    remise:            data.remise,
+    // Everything taken off, so that subtotal - discount = total everywhere; the coupon is its share
+    remise:            data.remise + (coupon?.montant ?? 0),
+    coupon_code:       coupon?.code ?? null,
+    coupon_montant:    coupon?.montant ?? null,
     total,
     avec_livraison:    data.livraison ? 1 : 0,
     adresse_livraison: data.livraison?.adresse ?? null,
@@ -241,6 +253,7 @@ export async function insertVente(
       admin_id:      actor.id ?? undefined,
       admin_nom:     actor.nom,
       facture_id:    id,
+      caisse_id:     caisseOf(actor),
     }, conn);
   }
 

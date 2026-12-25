@@ -19,7 +19,8 @@ export interface BoutiqueDocPrintProps {
   client_tel?: string | null;
   items: PrintItem[];
   sous_total: number;
-  remise?: number;
+  remise?: number; // without the coupon
+  coupon?: { code: string; montant: number } | null;
   total: number;
   // facture
   mode_paiement?: string | null;
@@ -83,7 +84,7 @@ function HexLogo({ size }: { size: number }) {
 
 export default function BoutiqueDocPrint({
   type, format, reference, date, client_nom, client_tel,
-  items, sous_total, remise = 0, total,
+  items, sous_total, remise = 0, coupon = null, total,
   mode_paiement, statut_paiement, adresse_livraison,
   valide_jusqu, note, onClose,
 }: BoutiqueDocPrintProps) {
@@ -274,6 +275,12 @@ export default function BoutiqueDocPrint({
                   <div style={{ display: "flex", justifyContent: "space-between", padding: isA4 ? "5px 14px" : "4px 10px", fontSize: fs.label, color: "#888", fontFamily: "sans-serif" }}>
                     <span>Remise</span>
                     <span>− {fmt(remise)} FCFA</span>
+                  </div>
+                )}
+                {coupon && (
+                  <div style={{ display: "flex", justifyContent: "space-between", padding: isA4 ? "5px 14px" : "4px 10px", fontSize: fs.label, color: "#888", fontFamily: "sans-serif" }}>
+                    <span>Coupon {coupon.code}</span>
+                    <span>− {fmt(coupon.montant)} FCFA</span>
                   </div>
                 )}
                 <div style={{ display: "flex", justifyContent: "space-between", padding: isA4 ? "5px 14px" : "4px 10px", fontSize: fs.label, color: "#555", fontFamily: "sans-serif" }}>

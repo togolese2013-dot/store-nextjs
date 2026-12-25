@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AdminPermissions, ModuleKey } from "@/lib/admin-permissions";
+import { hasCaisse } from "@/lib/caisse-acces";
 import { hasPageAccess } from "@/lib/admin-permissions";
 import { canOpenPage } from "@/lib/admin-access";
 
@@ -220,8 +221,11 @@ function SidebarContent({ nom, role, poste, permissions, waUnread, onClose }: Co
     label:  MODULES[key].label,
     icon:   MODULES[key].icon,
     groups: MODULES[key].groups
-      .map(g => ({ ...g, items: g.items.filter(i =>
-        hasPageAccess(role, permissions, key, hrefToPageId(i.href)) && canOpenPage({ role, permissions }, i.href)) }))
+      .map(g => ({ ...g, items: g.items
+        // The finance page of a team member is their own till
+        .map(i => (i.href === "/admin/finance" && role === "staff" ? { ...i, label: "Ma caisse" } : i))
+        .filter(i => (i.href === "/admin/finance" && role === "staff" ? hasCaisse(role, permissions) : hasPageAccess(role, permissions, key, hrefToPageId(i.href)))
+          && canOpenPage({ role, permissions }, i.href)) }))
       .filter(g => g.items.length > 0),
   })).filter(m => m.groups.length > 0);
 

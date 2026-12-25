@@ -1,26 +1,27 @@
 import { apiGet } from "@/lib/api";
+import CaisseDetail from "@/components/admin/CaisseDetail";
+import { hasCaisse } from "@/lib/caisse-acces";
+import { hasPageAccess } from "@/lib/admin-permissions";
 import FinanceManager from "@/components/admin/FinanceManagerClient";
-import ClotureCaisse from "@/components/admin/ClotureCaisse";
-import { adminCan, getAdminSessionFromCookie } from "@/lib/admin-session";
+import { getAdminSessionFromCookie } from "@/lib/admin-session";
 import type { FinanceData } from "@/components/admin/FinanceManager";
 
 export const metadata = { title: "Finance" };
 export const dynamic  = "force-dynamic";
 
 export default async function FinancePage() {
-  const [session, canRead, canClose] = await Promise.all([
-    getAdminSessionFromCookie(),
-    adminCan("boutique", "finance"),
-    adminCan("boutique", "cloture_caisse"),
-  ]);
+  const session = await getAdminSessionFromCookie();
 
-  if (!canRead) {
+  // A seller only sees their own till (checked again by the API)
+  if (session && hasCaisse(session.role, session.permissions)) {
+    return <CaisseDetail canDepenser={hasPageAccess(session.role, session.permissions, "boutique", "finance")} />;
+  }
+
+  if (!["super_admin", "admin"].includes(session?.role ?? "")) {
     return (
       <div className="space-y-5">
-        <h1 className="text-xl font-bold text-slate-900">{canClose ? "Clôture de caisse" : "Finances"}</h1>
-        {canClose
-          ? <ClotureCaisse canClose />
-          : <p className="text-sm text-slate-500">Vous n&apos;avez pas accès à cette page. Demandez le droit « Finance » à un administrateur.</p>}
+        <h1 className="text-xl font-bold text-slate-900">Finances</h1>
+        <p className="text-sm text-slate-500">Vous n&apos;avez pas accès à cette page. Demandez le droit « Finance » à un administrateur.</p>
       </div>
     );
   }
@@ -33,8 +34,8 @@ export default async function FinancePage() {
     return (
       <FinanceManager
         initialData={data}
-        canCorrect={["super_admin", "admin"].includes(session?.role ?? "")}
-        canClose={canClose}
+        canCorrect
+        canClose
       />
     );
   } catch (err) {

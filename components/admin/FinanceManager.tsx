@@ -3,15 +3,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowLeftRight, ChevronLeft, ChevronRight, Loader2, Wallet } from "lucide-react";
 import type { FinanceEntry, FinanceStats as Soldes } from "@/lib/admin-db";
+import type { CaisseId, CaisseResume, Remise } from "@/lib/caisses";
 import type { FinanceListType, FinanceMois } from "@/lib/finance";
 import { CATEGORIES_DEPENSE, SANS_CATEGORIE } from "@/lib/finance-categories";
 import { formatPrice } from "@/lib/utils";
+import CaisseDetail from "@/components/admin/CaisseDetail";
+import CaissesCartes, { RemisesEnAttente } from "@/components/admin/CaissesCartes";
 import ClotureCaisse from "@/components/admin/ClotureCaisse";
 import FilterBar, { CONTROL, FIELD } from "@/components/admin/FilterBar";
 import { EcritureModal, SuppressionModal, TransfertModal } from "@/components/admin/FinanceModals";
 import FinanceStats from "@/components/admin/FinanceStats";
 import FinanceTable, { COMPTES } from "@/components/admin/FinanceTable";
 import PageHeader from "@/components/admin/PageHeader";
+import { useAdminSSE } from "@/components/admin/useAdminSSE";
 
 export interface FinanceData {
   items:        FinanceEntry[];
@@ -20,6 +24,8 @@ export interface FinanceData {
   stats:        Soldes;
   mois:         FinanceMois;
   utilisateurs: string[];
+  caisses:      CaisseResume[];
+  remises:      Remise[]; // waiting for an answer
 }
 
 interface Props {
@@ -28,7 +34,7 @@ interface Props {
   canClose:    boolean;
 }
 
-type Tab = FinanceListType | "cloture";
+type Tab = FinanceListType | "caisses" | "cloture";
 interface Filters { du: string; au: string; compte: string; categorie: string; utilisateur: string }
 interface View { tab: Tab; q: string; filters: Filters; offset: number }
 
@@ -36,6 +42,7 @@ type Fenetre = { kind: "ecriture"; type: "depense" | "rentree"; entry?: FinanceE
 
 const LIMIT = 50;
 const TABS: { key: Tab; label: string; one: string }[] = [
+  { key: "caisses",   label: "Caisses",    one: "" },
   { key: "depense",   label: "Dépenses",   one: "dépense" },
   { key: "rentree",   label: "Rentrées",   one: "rentrée" },
   { key: "transfert", label: "Transferts", one: "transfert" },
@@ -49,12 +56,13 @@ const defaults = (): Filters => ({ du: `${today().slice(0, 7)}-01`, au: today(),
 
 export default function FinanceManager({ initialData, canCorrect, canClose }: Props) {
   const [data,    setData]    = useState(initialData);
-  const [view,    setView]    = useState<View>(() => ({ tab: "depense", q: "", filters: defaults(), offset: 0 }));
+  const [view,    setView]    = useState<View>(() => ({ tab: "caisses", q: "", filters: defaults(), offset: 0 }));
   const [loading, setLoading] = useState(false);
   const [error,   setError]   = useState("");
   const [flash,   setFlash]   = useState("");
   const [fenetre, setFenetre] = useState<Fenetre | null>(null);
   const [openCloture, setOpenCloture] = useState(0);
+  const [caisse, setCaisse] = useState<CaisseId | undefined>(undefined); // till being read
   const content = useRef<HTMLDivElement>(null);
 
   /* ── List: a newer request replaces the one under way ── */
@@ -62,15 +70,15 @@ export default function FinanceManager({ initialData, canCorrect, canClose }: Pr
   const timer   = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => { clearTimeout(timer.current); pending.current?.abort(); }, []);
 
-  const load = useCallback(async (v: View) => {
+  const load = useCallback(async (v: View, quiet = false) => {
     pending.current?.abort();
     const controller = new AbortController();
     pending.current = controller;
-    setLoading(true);
+    if (!quiet) setLoading(true);
     setError("");
     const params = new URLSearchParams({ limit: String(LIMIT), offset: String(v.offset) });
-    // The closings have their own list: only the figures are needed then
-    params.set("type", v.tab === "cloture" ? "depense" : v.tab);
+    // Tills and closings have their own lists: only the figures are needed then
+    params.set("type", v.tab === "cloture" || v.tab === "caisses" ? "depense" : v.tab);
     if (v.q.trim()) params.set("q", v.q.trim());
     for (const [key, value] of Object.entries(v.filters)) if (value) params.set(key, value);
     try {
@@ -84,6 +92,20 @@ export default function FinanceManager({ initialData, canCorrect, canClose }: Pr
     setLoading(false);
   }, []);
 
+  // A handover or a sale recorded on another device
+  const { subscribe } = useAdminSSE();
+  const latest = useRef(view);
+  latest.current = view;
+  useEffect(() => {
+    let wait: ReturnType<typeof setTimeout> | undefined;
+    const off = subscribe(e => {
+      if (e.type !== "finance" && e.type !== "vente") return;
+      clearTimeout(wait);
+      wait = setTimeout(() => load(latest.current, true), 400);
+    });
+    return () => { off(); clearTimeout(wait); };
+  }, [subscribe, load]);
+
   /** Any change but the page number goes back to the first page. */
   function show(patch: Partial<View>, delay = 0) {
     const next = { ...view, offset: 0, ...patch };
@@ -96,7 +118,7 @@ export default function FinanceManager({ initialData, canCorrect, canClose }: Pr
   }
 
   function search(q: string, delay: number) {
-    show({ q, ...(view.tab === "cloture" && { tab: "depense" as const }) }, delay);
+    show({ q, ...((view.tab === "cloture" || view.tab === "caisses") && { tab: "depense" as const }) }, delay);
   }
 
   function showCloture() {
@@ -116,6 +138,8 @@ export default function FinanceManager({ initialData, canCorrect, canClose }: Pr
     setView(next);
     load(next);
   }
+
+  if (caisse !== undefined) return <CaisseDetail cible={caisse} onBack={() => { setCaisse(undefined); load(view, true); }} />;
 
   const { filters }  = view;
   const base         = defaults();
@@ -147,9 +171,11 @@ export default function FinanceManager({ initialData, canCorrect, canClose }: Pr
         onCtaClick={() => setFenetre({ kind: "ecriture", type: view.tab === "rentree" ? "rentree" : "depense" })}
       />
 
+      <RemisesEnAttente remises={data.remises} onDone={saved} />
+
       <FinanceStats soldes={data.stats} mois={data.mois} canClose={canClose} onCloture={showCloture} />
 
-      <div ref={content} role="group" aria-label="Affichage" className="grid grid-cols-4 gap-1.5 sm:flex sm:gap-2 scroll-mt-4">
+      <div ref={content} role="group" aria-label="Affichage" className="grid grid-cols-3 gap-1.5 sm:flex sm:gap-2 scroll-mt-4">
         {TABS.map(t => (
           <button key={t.key} type="button" aria-pressed={view.tab === t.key} onClick={() => { if (view.tab !== t.key) { setOpenCloture(0); show({ tab: t.key }); } }}
             className={`${CONTROL} max-sm:px-0 max-sm:text-xs font-semibold whitespace-nowrap ${view.tab === t.key ? "bg-emerald-800 text-white" : "bg-slate-200/70 text-slate-700 hover:bg-slate-200"}`}>
@@ -158,7 +184,7 @@ export default function FinanceManager({ initialData, canCorrect, canClose }: Pr
         ))}
       </div>
 
-      {view.tab === "cloture" ? <ClotureCaisse canClose={canClose} openRequest={openCloture} onSaved={() => load(view)} /> : (
+      {view.tab === "caisses" ? <CaissesCartes caisses={data.caisses} onOpen={setCaisse} /> : view.tab === "cloture" ? <ClotureCaisse canClose={canClose} openRequest={openCloture} onSaved={() => load(view)} /> : (
         <>
           <FilterBar
             id="finance-filtres"

@@ -16,6 +16,7 @@ import VentesStats, { type VentesStatsData } from "@/components/admin/VentesStat
 import VentesFilterBar, { fromAddress, hasFilters, toParams } from "@/components/admin/VentesFilterBar";
 import type { VentesFilters } from "@/components/admin/VentesFilterBar";
 import RetourVente from "@/components/admin/RetourVente";
+import { remisesOf } from "@/lib/recu";
 
 /* ─── Types ─── */
 
@@ -491,7 +492,7 @@ export default function VentesManager({
             client_tel={printFacture.client_tel}
             items={parsedItems}
             sous_total={printFacture.sous_total}
-            remise={printFacture.remise}
+            {...remisesOf(printFacture)}
             total={printFacture.total}
             mode_paiement={printFacture.mode_paiement}
             statut_paiement={printFacture.statut_paiement}

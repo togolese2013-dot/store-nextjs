@@ -97,7 +97,12 @@ function Compte({ label, value, onChange }: { label: string; value: string; onCh
 
 interface WindowProps { onClose: () => void; onSaved: (message: string) => void }
 
-export function EcritureModal({ initialType, entry, onClose, onSaved }: WindowProps & { initialType: "depense" | "rentree"; entry?: FinanceEntry }) {
+export function EcritureModal({ initialType, entry, caisseSeule = false, onClose, onSaved }: WindowProps & {
+  initialType:  "depense" | "rentree";
+  entry?:       FinanceEntry;
+  /** Seller: an expense paid in cash from their own till, nothing else to choose */
+  caisseSeule?: boolean;
+}) {
   const [type,        setType]        = useState(initialType);
   const [montant,     setMontant]     = useState(entry ? String(entry.montant) : "");
   const [categorie,   setCategorie]   = useState(entry?.categorie ?? "");
@@ -118,8 +123,8 @@ export function EcritureModal({ initialType, entry, onClose, onSaved }: WindowPr
   }
 
   return (
-    <Fenetre title={!entry ? "Nouvelle écriture" : isDepense ? "Modifier la dépense" : "Modifier la rentrée"} submitLabel="Enregistrer" onSubmit={save} onClose={onClose}>
-      {!entry && (
+    <Fenetre title={caisseSeule ? "Nouvelle dépense" : !entry ? "Nouvelle écriture" : isDepense ? "Modifier la dépense" : "Modifier la rentrée"} submitLabel="Enregistrer" onSubmit={save} onClose={onClose}>
+      {!entry && !caisseSeule && (
         <div role="group" aria-label="Type d'écriture" className="h-11 p-1 grid grid-cols-2 rounded-[10px] bg-slate-200/70 text-sm">
           {([["depense", "Dépense"], ["rentree", "Rentrée"]] as const).map(([value, name]) => (
             <button key={value} type="button" aria-pressed={type === value} onClick={() => setType(value)}
@@ -138,7 +143,7 @@ export function EcritureModal({ initialType, entry, onClose, onSaved }: WindowPr
           </Select>
         </label>
       )}
-      <Compte label="Compte" value={compte} onChange={setCompte} />
+      {!caisseSeule && <Compte label="Compte" value={compte} onChange={setCompte} />}
       <label className={LABEL}>
         Description
         <textarea rows={2} maxLength={1000} value={description} onChange={e => setDescription(e.target.value)}

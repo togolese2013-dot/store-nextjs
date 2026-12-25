@@ -707,7 +707,6 @@ __export(admin_db_exports, {
   deleteDeliveryZone: () => deleteDeliveryZone,
   deleteDevis: () => deleteDevis,
   deleteEntrepot: () => deleteEntrepot,
-  deleteFinanceEntry: () => deleteFinanceEntry,
   deleteFournisseur: () => deleteFournisseur,
   deleteLivraison: () => deleteLivraison,
   deleteLivreur: () => deleteLivreur,
@@ -3210,6 +3209,13 @@ async function financeEntrieCols() {
       if (err.code !== "ER_DUP_FIELDNAME") throw err;
     }
   }
+  if (!names.has("caisse_id")) {
+    try {
+      await db.execute("ALTER TABLE finance_entries ADD COLUMN caisse_id INT NULL, ADD INDEX idx_fe_caisse (caisse_id)");
+    } catch (err) {
+      if (err.code !== "ER_DUP_FIELDNAME") throw err;
+    }
+  }
   try {
     await db.execute(
       `ALTER TABLE finance_entries MODIFY COLUMN type ENUM('caisse','depense','rentree','vente','transfert') NOT NULL`
@@ -3328,6 +3334,10 @@ async function createFinanceEntry(data, executor = db) {
     colNames.push("facture_id");
     colVals.push(data.facture_id);
   }
+  if (data.caisse_id) {
+    colNames.push("caisse_id");
+    colVals.push(data.caisse_id);
+  }
   const [result] = await executor.execute(
     `INSERT INTO finance_entries (${colNames.join(", ")}) VALUES (${colNames.map(() => "?").join(", ")})`,
     colVals
@@ -3361,9 +3371,6 @@ async function updateFinanceEntry(id, data) {
   if (!fields.length) return;
   params.push(id);
   await db.execute(`UPDATE finance_entries SET ${fields.join(", ")} WHERE id = ?`, params);
-}
-async function deleteFinanceEntry(id) {
-  await db.execute("DELETE FROM finance_entries WHERE id = ?", [id]);
 }
 function invalidateVentesStats() {
   _ventesStatsCache = null;
@@ -4880,6 +4887,7 @@ var ADMIN_ROUTES = [
   ["post", "/ventes/factures/:id/retour", "own"],
   ["get", "/ventes/vendeurs", "own"],
   ["get", "/ventes/favoris", ["boutique:create_vente"]],
+  ["get", "/ventes/coupon", ["boutique:create_vente"]],
   ["get", "/ventes/attente", ["boutique:create_vente"]],
   ["post", "/ventes/attente", ["boutique:create_vente"]],
   ["delete", "/ventes/attente/:id", ["boutique:create_vente"]],
@@ -4909,6 +4917,10 @@ var ADMIN_ROUTES = [
   ["get", "/finance", "own"],
   ["post", "/finance", "own"],
   ["delete", "/finance", "own"],
+  ["get", "/finance/caisse", "own"],
+  // a team member only gets their own till
+  ["post", "/finance/remises", "own"],
+  ["patch", "/finance/remises/:id", "own"],
   ["get", "/finance/clotures", "own"],
   ["post", "/finance/clotures", "own"],
   ["patch", "/finance/:id", "own"],
@@ -6627,6 +6639,15 @@ init_admin_db();
 
 // ../lib/creances.ts
 init_db();
+
+// ../lib/caisse-acces.ts
+var RIGHTS = ["finance", "cloture_caisse", "create_vente", "add_paiement", "retour_vente", "edit_vente"];
+function hasCaisse(role, permissions) {
+  return role === "staff" && RIGHTS.some((right) => hasPageAccess(role, permissions, "boutique", right));
+}
+var caisseOf = (actor) => actor.compte === "staff" ? actor.id : null;
+
+// ../lib/creances.ts
 init_admin_db();
 var CreanceError = class extends Error {
   constructor(message, status = 400) {
@@ -6679,9 +6700,9 @@ function parseEcheance(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(raw) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== raw) {
     throw new CreanceError("Date d'\xE9ch\xE9ance invalide.");
   }
-  const today2 = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-  if (raw < today2) throw new CreanceError("L'\xE9ch\xE9ance ne peut pas \xEAtre dans le pass\xE9.");
-  if (date.getTime() - Date.parse(today2) > 730 * DAY_MS) throw new CreanceError("\xC9ch\xE9ance trop lointaine (2 ans maximum).");
+  const today3 = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  if (raw < today3) throw new CreanceError("L'\xE9ch\xE9ance ne peut pas \xEAtre dans le pass\xE9.");
+  if (date.getTime() - Date.parse(today3) > 730 * DAY_MS) throw new CreanceError("\xC9ch\xE9ance trop lointaine (2 ans maximum).");
   return raw;
 }
 function isReachablePhone(telephone) {
@@ -6921,7 +6942,8 @@ async function encaisser(id, data, actor) {
       date_entree: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
       admin_id: actor.id,
       admin_nom: actor.nom,
-      facture_id: id
+      facture_id: id,
+      caisse_id: caisseOf(actor)
     }, conn);
     return apres;
   });
@@ -7017,6 +7039,49 @@ async function updateRelanceStatut(waMessageId, waStatus, erreur) {
   return result.affectedRows > 0;
 }
 
+// ../lib/coupons.ts
+init_db();
+
+// ../lib/ventes-regles.ts
+var MODES_VENTE = ["especes", "mix_by_yas", "moov_money", "virement_bancaire"];
+var isModeVente = (mode) => MODES_VENTE.includes(mode);
+var REMISE_MAX_POURCENT = 10;
+var depassePlafond = (remise, sousTotal) => remise > 0 && remise * 100 > sousTotal * REMISE_MAX_POURCENT;
+var prixVente = (p) => Math.max(0, Number(p.prix_unitaire) - Math.max(0, Number(p.remise) || 0));
+var COUPON_AVEC_PROMO = false;
+function refusCoupon(coupon, sousTotal, articleReduit) {
+  if (articleReduit && !COUPON_AVEC_PROMO) return "Un coupon ne s'applique pas quand un article est d\xE9j\xE0 en promotion.";
+  if (sousTotal < coupon.min_order) return `Ce coupon demande un achat d'au moins ${coupon.min_order.toLocaleString("fr-FR")} FCFA.`;
+  return "";
+}
+var montantCoupon = (coupon, montant) => Math.min(montant, coupon.type === "fixed" ? coupon.valeur : Math.round(montant * coupon.valeur / 100));
+
+// ../lib/coupons.ts
+var SELECT_SQL = "SELECT code, type, valeur, min_order, max_uses, uses_count, expires_at, actif FROM coupons WHERE code = ? LIMIT 1";
+var normaliserCode = (code) => String(code ?? "").trim().toUpperCase().slice(0, 50);
+async function lireCoupon(code, executor = db, lock = false) {
+  const [[c]] = await executor.execute(`${SELECT_SQL}${lock ? " FOR UPDATE" : ""}`, [code]);
+  const refuse = (erreur) => ({ coupon: null, erreur });
+  if (!c || !c.actif) return refuse("Code invalide ou inactif.");
+  if (c.expires_at && new Date(c.expires_at) < /* @__PURE__ */ new Date()) return refuse("Ce code a expir\xE9.");
+  if (Number(c.max_uses) > 0 && Number(c.uses_count) >= Number(c.max_uses)) return refuse("Ce code a atteint sa limite d'utilisation.");
+  return {
+    coupon: { code: c.code, type: c.type === "fixed" ? "fixed" : "percent", valeur: Number(c.valeur), min_order: Number(c.min_order) },
+    erreur: ""
+  };
+}
+async function utiliserCoupon(conn, code, vente) {
+  const { coupon, erreur } = await lireCoupon(code, conn, true);
+  if (!coupon) throw new CreanceError(`Coupon ${code} : ${erreur}`, 409);
+  const refus = refusCoupon(coupon, vente.sousTotal, vente.articleReduit);
+  if (refus) throw new CreanceError(refus, 409);
+  await conn.execute("UPDATE coupons SET uses_count = uses_count + 1 WHERE code = ?", [coupon.code]);
+  return { code: coupon.code, montant: Math.min(montantCoupon(coupon, vente.sousTotal), vente.sousTotal - vente.remise) };
+}
+async function rendreCoupon(conn, code) {
+  if (code) await conn.execute("UPDATE coupons SET uses_count = uses_count - 1 WHERE code = ? AND uses_count > 0", [code]);
+}
+
 // ../lib/vente-creation.ts
 init_db();
 init_admin_db();
@@ -7044,6 +7109,9 @@ async function createSchema2() {
     "factures ADD COLUMN retour_de INT NULL",
     "factures ADD INDEX idx_fac_retour (retour_de)",
     "factures ADD COLUMN vendeur_compte VARCHAR(10) NULL",
+    // Coupon of a shop sale. Its amount is included in factures.remise
+    "factures ADD COLUMN coupon_code VARCHAR(50) NULL",
+    "factures ADD COLUMN coupon_montant DECIMAL(15,2) NULL",
     "devis ADD COLUMN facture_id INT NULL"
   ]) {
     try {
@@ -7102,7 +7170,7 @@ async function readVente(conn, id, lock) {
   const [rows] = await conn.execute(
     `SELECT f.id, f.reference, f.client_nom, f.items, f.sous_total, f.total, f.statut, f.statut_paiement, f.montant_acompte,
             f.mode_paiement, f.source, f.order_id, f.annulee_le, f.created_at,
-            f.client_tel, f.admin_id, f.vendeur_compte, f.avec_livraison,
+            f.client_tel, f.admin_id, f.vendeur_compte, f.avec_livraison, f.coupon_code,
             CASE WHEN f.statut_paiement IN ('paye', 'paye_total') THEN f.total ELSE ${PAYE_SQL} END AS paye,
             (SELECT COUNT(*) FROM facture_paiements x WHERE x.facture_id = f.id) AS nb_paiements
      FROM factures f WHERE f.id = ? ${lock ? "FOR UPDATE" : ""}`,
@@ -7202,6 +7270,7 @@ async function annulerVente(id, actor) {
     if (vente.statut === "annule") throw new CreanceError("Cette vente est d\xE9j\xE0 annul\xE9e.", 409);
     await refuseIfReturned(conn, id);
     await restoreStock(conn, vente, actor);
+    await rendreCoupon(conn, vente.coupon_code);
     const byMode = /* @__PURE__ */ new Map();
     for (const e of await listCashEntries(conn, vente)) byMode.set(e.mode, (byMode.get(e.mode) ?? 0) + e.montant);
     for (const [mode, montant] of byMode) {
@@ -7215,7 +7284,8 @@ async function annulerVente(id, actor) {
         date_entree: today(),
         admin_id: actor.id ?? void 0,
         admin_nom: actor.nom,
-        facture_id: id
+        facture_id: id,
+        caisse_id: caisseOf(actor)
       }, conn);
     }
     await conn.execute(
@@ -7235,7 +7305,10 @@ async function supprimerVente(id, actor) {
     const vente = await readVente(conn, id, true);
     refuseSiteOrder(vente);
     await refuseIfReturned(conn, id);
-    if (!vente.annulee_le) await restoreStock(conn, vente, actor);
+    if (!vente.annulee_le) {
+      await restoreStock(conn, vente, actor);
+      await rendreCoupon(conn, vente.coupon_code);
+    }
     const entries = await listCashEntries(conn, vente);
     if (entries.length > 0) {
       await conn.query("DELETE FROM finance_entries WHERE id IN (?)", [entries.map((e) => e.id)]);
@@ -7421,7 +7494,8 @@ async function encaisserCommande(factureId2, data, actor) {
       date_entree: today(),
       admin_id: actor.id ?? void 0,
       admin_nom: actor.nom,
-      facture_id: factureId2
+      facture_id: factureId2,
+      caisse_id: caisseOf(actor)
     }, conn);
   });
   invalidateVentesStats();
@@ -7516,12 +7590,6 @@ async function utiliserDemande(conn, id, vente) {
   await conn.execute("UPDATE vente_remises SET statut = 'utilisee', facture_id = ? WHERE id = ?", [vente.facture_id, id]);
 }
 
-// ../lib/ventes-regles.ts
-var MODES_VENTE = ["especes", "mix_by_yas", "moov_money", "virement_bancaire"];
-var isModeVente = (mode) => MODES_VENTE.includes(mode);
-var REMISE_MAX_POURCENT = 10;
-var depassePlafond = (remise, sousTotal) => remise > 0 && remise * 100 > sousTotal * REMISE_MAX_POURCENT;
-
 // ../lib/vente-creation.ts
 var key = (l) => `${l.produit_id}_${l.variant_id ?? 0}`;
 async function readLignes(conn, demandees, prixDevis) {
@@ -7534,7 +7602,7 @@ async function readLignes(conn, demandees, prixDevis) {
   const variantIds = lignes.flatMap((l) => l.variant_id ?? []).sort((a, b) => a - b);
   const produitIds = [...new Set(lignes.map((l) => l.produit_id))];
   const [variants] = variantIds.length === 0 ? [[]] : await conn.query(
-    "SELECT id, produit_id, nom, prix, reference_sku, stock_boutique FROM product_variants WHERE id IN (?) ORDER BY id FOR UPDATE",
+    "SELECT id, produit_id, nom, prix, remise, reference_sku, stock_boutique FROM product_variants WHERE id IN (?) ORDER BY id FOR UPDATE",
     [variantIds]
   );
   const [stocks] = await conn.query(
@@ -7542,7 +7610,7 @@ async function readLignes(conn, demandees, prixDevis) {
     [produitIds]
   );
   const [produits] = await conn.query(
-    "SELECT id, nom, reference, prix_unitaire, entrepot_id, prix_entrepot FROM produits WHERE id IN (?)",
+    "SELECT id, nom, reference, prix_unitaire, remise, entrepot_id, prix_entrepot FROM produits WHERE id IN (?)",
     [produitIds]
   );
   const produitById = new Map(produits.map((p) => [Number(p.id), p]));
@@ -7556,7 +7624,8 @@ async function readLignes(conn, demandees, prixDevis) {
     }
     const nom = variant ? `${produit.nom} \u2014 ${variant.nom}` : String(produit.nom);
     const externe = !variant && produit.entrepot_id !== null;
-    const catalogue = Number(variant && Number(variant.prix) > 0 ? variant.prix : produit.prix_unitaire);
+    const normal = Number(variant && Number(variant.prix) > 0 ? variant.prix : produit.prix_unitaire);
+    const catalogue = prixVente({ prix_unitaire: normal, remise: (variant ?? produit).remise });
     const prix = prixDevis?.get(key(l)) ?? catalogue;
     if (Math.abs(prix - l.prix) > 0.01) {
       throw new CreanceError(`Le prix de \xAB ${nom} \xBB a chang\xE9. Retirez l'article, puis ajoutez-le de nouveau.`, 409);
@@ -7572,6 +7641,7 @@ async function readLignes(conn, demandees, prixDevis) {
       reference: String(variant && variant.reference_sku || produit.reference || ""),
       qty: l.qty,
       prix,
+      normal,
       catalogue,
       externe,
       cout: produit.entrepot_id !== null ? Number(produit.prix_entrepot ?? 0) : 0
@@ -7627,11 +7697,12 @@ async function insertVente(conn, data, actor) {
   const sousTotal = lignes.reduce((s, l) => s + l.prix * l.qty, 0);
   const catalogue = lignes.reduce((s, l) => s + l.catalogue * l.qty, 0);
   if (data.remise > sousTotal) throw new CreanceError("La remise d\xE9passe le sous-total.");
-  const total = sousTotal - data.remise;
+  const coupon = data.coupon_code ? await utiliserCoupon(conn, data.coupon_code, { sousTotal, remise: data.remise, articleReduit: lignes.some((l) => l.prix < l.normal) }) : null;
+  const total = sousTotal - data.remise - (coupon?.montant ?? 0);
   if (Math.abs(total - data.total) > 0.01) {
     throw new CreanceError("Le total a chang\xE9. V\xE9rifiez les articles, puis recommencez.", 409);
   }
-  const reduction = Math.max(data.remise, catalogue - total);
+  const reduction = Math.max(data.remise, catalogue - (sousTotal - data.remise));
   if (!actor.admin && depassePlafond(reduction, catalogue) && !data.demande_id) {
     throw new CreanceError(`Remise de plus de ${REMISE_MAX_POURCENT} % : demandez l'accord d'un responsable.`, 403);
   }
@@ -7652,10 +7723,14 @@ async function insertVente(conn, data, actor) {
       qty: l.qty,
       prix: l.prix,
       total: l.prix * l.qty,
-      ...l.variant_id ? { variant_id: l.variant_id } : {}
+      ...l.variant_id ? { variant_id: l.variant_id } : {},
+      ...l.prix < l.normal ? { prix_normal: l.normal } : {}
     }))),
     sous_total: sousTotal,
-    remise: data.remise,
+    // Everything taken off, so that subtotal - discount = total everywhere; the coupon is its share
+    remise: data.remise + (coupon?.montant ?? 0),
+    coupon_code: coupon?.code ?? null,
+    coupon_montant: coupon?.montant ?? null,
     total,
     avec_livraison: data.livraison ? 1 : 0,
     adresse_livraison: data.livraison?.adresse ?? null,
@@ -7699,7 +7774,8 @@ async function insertVente(conn, data, actor) {
       date_entree: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
       admin_id: actor.id ?? void 0,
       admin_nom: actor.nom,
-      facture_id: id
+      facture_id: id,
+      caisse_id: caisseOf(actor)
     }, conn);
   }
   if (data.demande_id) await utiliserDemande(conn, data.demande_id, { facture_id: id, vendeur: actor, reduction, catalogue });
@@ -7933,7 +8009,8 @@ async function insertRetour(conn, venteId, data, actor) {
         date_entree: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
         admin_id: actor.id ?? void 0,
         admin_nom: actor.nom,
-        facture_id: id
+        facture_id: id,
+        caisse_id: caisseOf(actor)
       }, conn);
     }
   }
@@ -8153,6 +8230,7 @@ router6.post("/api/admin/ventes/factures", async (req, res) => {
       paiements,
       total,
       remise: parseMontant(body.remise ?? 0, "Remise"),
+      coupon_code: normaliserCode(body.coupon_code) || null,
       mode: isModeVente(body.mode_paiement) ? body.mode_paiement : null,
       // Credit sales need a due date, so that they can be followed up in "Créances"
       date_echeance: paye < total ? parseEcheance(body.date_echeance) : null,
@@ -8213,6 +8291,7 @@ router6.post("/api/admin/ventes/factures/:id/retour", async (req, res) => {
       echange: body.echange ? {
         lignes: parseLignes(body.echange.items),
         remise: parseMontant(body.echange.remise ?? 0, "Remise"),
+        coupon_code: null,
         total: parseMontant(body.echange.total, "Total"),
         demande_id: null
       } : null
@@ -8254,7 +8333,7 @@ router6.patch("/api/admin/ventes/factures/:id", async (req, res) => {
     const id = Number(req.params.id);
     const { statut, statut_paiement, mode_paiement, montant_acompte, montant_paiement, reste_attendu } = req.body;
     if (statut === "annule") {
-      await annulerVente(id, { id: session.id, nom: session.nom });
+      await annulerVente(id, actorOf(session));
       emitAdminEvent("vente");
       emitAdminEvent("stock");
       emitAdminEvent("finance");
@@ -8279,7 +8358,7 @@ router6.patch("/api/admin/ventes/factures/:id", async (req, res) => {
       await encaisserCommande(
         id,
         { montant: montant_paiement, mode: mode_paiement, resteAttendu: reste_attendu },
-        { id: session.id, nom: session.nom }
+        actorOf(session)
       );
       emitAdminEvent("vente");
       emitAdminEvent("finance");
@@ -8548,6 +8627,13 @@ function requireId(value) {
   return id;
 }
 router7.get("/api/admin/ventes/favoris", handle(async () => ({ items: await getFavoris() })));
+router7.get("/api/admin/ventes/coupon", handle(async (req) => {
+  const code = normaliserCode(req.query.code);
+  if (!code) throw new CreanceError("Saisissez un code.");
+  const { coupon, erreur } = await lireCoupon(code);
+  if (!coupon) throw new CreanceError(erreur, 404);
+  return { coupon };
+}));
 router7.get("/api/admin/ventes/attente", handle(async () => ({ items: await listAttente() })));
 router7.post("/api/admin/ventes/attente", handle(async (req, session) => {
   const { id, client_nom, articles, total, contenu } = req.body ?? {};
@@ -8660,8 +8746,9 @@ router8.post("/api/admin/creances/:id/paiement", guarded(["add_paiement"], async
     montant: amount(montant, "Montant"),
     mode: mode_paiement,
     resteAttendu: amount(reste_attendu, "Reste \xE0 payer")
-  }, session);
+  }, { id: session.id, nom: session.nom, compte: session.role === "staff" ? "staff" : "admin" });
   emitAdminEvent("vente");
+  emitAdminEvent("finance");
   res.json({ ok: true, ...result });
 }));
 router8.post("/api/admin/creances/:id/echeance", guarded(["creances"], async (req, res, session) => {
@@ -8690,6 +8777,9 @@ router8.post("/api/admin/creances/:id/relance", guarded(["creances"], async (req
   res.json({ ok: true });
 }));
 var creances_default = router8;
+
+// ../lib/caisses.ts
+init_admin_db();
 
 // ../lib/clotures.ts
 init_db();
@@ -8726,37 +8816,45 @@ async function createSchema3() {
       FOREIGN KEY (cloture_id) REFERENCES caisse_clotures(id) ON DELETE CASCADE
     )
   `);
+  try {
+    await db.execute("ALTER TABLE caisse_clotures ADD COLUMN caisse_id INT NULL, ADD INDEX idx_cc_caisse (caisse_id)");
+  } catch (err) {
+    if (err.code !== "ER_DUP_FIELDNAME") throw err;
+  }
 }
 var MOUVEMENTS_SQL = `
-  SELECT id, IF(mode_paiement = 'tmoney', 'mix_by_yas', COALESCE(mode_paiement, 'especes')) AS mode,
+  SELECT id, date_entree, IF(COALESCE(mode_paiement, 'especes') = 'especes', caisse_id, NULL) AS caisse,
+         IF(mode_paiement = 'tmoney', 'mix_by_yas', COALESCE(mode_paiement, 'especes')) AS mode,
          IF(type IN ('caisse', 'rentree', 'vente'), montant, -montant) AS montant
   FROM finance_entries
   UNION ALL
-  SELECT id, IF(compte_destination = 'tmoney', 'mix_by_yas', compte_destination), montant
+  SELECT id, date_entree, NULL, IF(compte_destination = 'tmoney', 'mix_by_yas', compte_destination), montant
   FROM finance_entries WHERE type = 'transfert' AND compte_destination IS NOT NULL`;
 var emptyMontants = () => ({ especes: 0, mix_by_yas: 0, moov_money: 0, virement_bancaire: 0 });
 var isMode = (mode) => CLOTURE_MODES.includes(mode);
-async function getAttendu(executor = db) {
+async function getAttendu(caisse, executor = db) {
   const [rows] = await executor.query(
-    `SELECT mode, SUM(montant) AS total FROM (${MOUVEMENTS_SQL}) m GROUP BY mode`
+    `SELECT mode, SUM(montant) AS total FROM (${MOUVEMENTS_SQL}) m WHERE caisse <=> ? GROUP BY mode`,
+    [caisse]
   );
   const attendu = emptyMontants();
   for (const r of rows) if (isMode(r.mode)) attendu[r.mode] = Number(r.total);
   return attendu;
 }
 var same = (a, b) => CLOTURE_MODES.every((m) => Math.abs(a[m] - b[m]) < 0.01);
-async function getClotures() {
+async function getClotures(caisse = null) {
   await ensureCloturesSchema();
-  const recent = `SELECT * FROM caisse_clotures ORDER BY id DESC LIMIT ${HISTORIQUE_LIMIT}`;
+  const recent = `SELECT * FROM caisse_clotures WHERE caisse_id <=> ? ORDER BY id DESC LIMIT ${HISTORIQUE_LIMIT}`;
   const [attendu, [rows], [montants], [recalcul]] = await Promise.all([
-    getAttendu(),
-    db.query(recent),
-    db.query(`SELECT m.* FROM caisse_cloture_montants m JOIN (${recent}) c ON c.id = m.cloture_id`),
+    getAttendu(caisse),
+    db.query(recent, [caisse]),
+    db.query(`SELECT m.* FROM caisse_cloture_montants m JOIN (${recent}) c ON c.id = m.cloture_id`, [caisse]),
     // Balance today of the entries that existed at closing time: differs if one was changed since
     db.query(
       `SELECT c.id, m.mode, SUM(m.montant) AS total
-       FROM (${recent}) c JOIN (${MOUVEMENTS_SQL}) m ON m.id <= c.last_entry_id
-       GROUP BY c.id, m.mode`
+       FROM (${recent}) c JOIN (${MOUVEMENTS_SQL}) m ON m.id <= c.last_entry_id AND m.caisse <=> c.caisse_id
+       GROUP BY c.id, m.mode`,
+      [caisse]
     )
   ]);
   const byId = (source, idKey, valueKey, id) => {
@@ -8781,11 +8879,11 @@ async function getClotures() {
     })
   };
 }
-async function cloturer(data, actor) {
+async function cloturer(data, actor, caisse = null) {
   await ensureCloturesSchema();
   return inTransaction(async (conn) => {
     const [[last]] = await conn.query("SELECT COALESCE(MAX(id), 0) AS id FROM finance_entries");
-    const attendu = await getAttendu(conn);
+    const attendu = await getAttendu(caisse, conn);
     if (!same(attendu, data.attendu)) {
       throw new CreanceError("La caisse vient de changer. V\xE9rifiez les nouveaux montants attendus.", 409);
     }
@@ -8793,14 +8891,224 @@ async function cloturer(data, actor) {
       throw new CreanceError("Indiquez le motif de l'\xE9cart.");
     }
     const [result] = await conn.execute(
-      "INSERT INTO caisse_clotures (admin_id, admin_nom, motif, last_entry_id) VALUES (?,?,?,?)",
-      [actor.id, actor.nom, data.motif || null, last.id]
+      "INSERT INTO caisse_clotures (admin_id, admin_nom, motif, last_entry_id, caisse_id) VALUES (?,?,?,?,?)",
+      [actor.id, actor.nom, data.motif || null, last.id, caisse]
     );
     await conn.query(
       "INSERT INTO caisse_cloture_montants (cloture_id, mode, attendu, compte) VALUES ?",
-      [CLOTURE_MODES.map((m) => [result.insertId, m, attendu[m], data.compte[m]])]
+      [CLOTURE_MODES.filter((m) => caisse === null || m === "especes").map((m) => [result.insertId, m, attendu[m], data.compte[m]])]
     );
     return result.insertId;
+  });
+}
+
+// ../lib/caisses.ts
+init_db();
+var PAGE = 50;
+var schemaReady4 = null;
+function ensureCaissesSchema() {
+  schemaReady4 ??= createSchema4().catch((err) => {
+    schemaReady4 = null;
+    throw err;
+  });
+  return schemaReady4;
+}
+async function createSchema4() {
+  await ensureCloturesSchema();
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS caisse_remises (
+      id               INT AUTO_INCREMENT PRIMARY KEY,
+      created_at       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      staff_id         INT           NOT NULL,
+      staff_nom        VARCHAR(150)  NOT NULL,
+      montant          DECIMAL(15,2) NOT NULL,
+      note             VARCHAR(500)  NULL,
+      statut           ENUM('attente','recue','refusee') NOT NULL DEFAULT 'attente',
+      traite_le        DATETIME      NULL,
+      traite_par       VARCHAR(150)  NULL,
+      finance_entry_id INT           NULL,
+      INDEX idx_cr_statut (statut),
+      INDEX idx_cr_staff (staff_id),
+      INDEX idx_cr_entry (finance_entry_id)
+    )
+  `);
+}
+var today2 = () => (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+var parsePermissions = (value) => {
+  if (typeof value !== "string") return value ?? null;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+};
+async function listCaisses() {
+  await ensureCaissesSchema();
+  const jour = today2();
+  const cash = "COALESCE(mode_paiement, 'especes') = 'especes'";
+  const [[equipe], [soldes], [jours], [clotures], [attentes], [recues]] = await Promise.all([
+    db.query("SELECT id, nom, actif, permissions FROM utilisateurs ORDER BY nom"),
+    db.query(
+      `SELECT caisse, SUM(montant) AS solde, SUM(IF(date_entree = ?, montant, 0)) AS net
+       FROM (${MOUVEMENTS_SQL}) m WHERE mode = 'especes' GROUP BY caisse`,
+      [jour]
+    ),
+    db.query(
+      `SELECT caisse_id AS caisse,
+              SUM(IF(type = 'vente' AND ${cash}, montant, 0)) AS ventes,
+              SUM(IF(type = 'vente' AND NOT (${cash}), montant, 0)) AS autres_modes,
+              SUM(IF(type = 'vente' AND mode_paiement = 'virement_bancaire', montant, 0)) AS virement,
+              SUM(type = 'vente' AND montant > 0) AS paiements,
+              SUM(IF(type = 'depense' AND ${cash}, montant, 0)) AS depenses,
+              SUM(type = 'depense' AND ${cash}) AS nb_depenses
+       FROM finance_entries WHERE date_entree = ? GROUP BY caisse_id`,
+      [jour]
+    ),
+    db.query(
+      `SELECT c.caisse_id AS caisse, c.created_at, SUM(m.compte - m.attendu) AS ecart
+       FROM caisse_clotures c JOIN caisse_cloture_montants m ON m.cloture_id = c.id
+       WHERE c.id IN (SELECT MAX(id) FROM caisse_clotures GROUP BY caisse_id)
+       GROUP BY c.id, c.caisse_id, c.created_at`
+    ),
+    db.query("SELECT staff_id, SUM(montant) AS montant FROM caisse_remises WHERE statut = 'attente' GROUP BY staff_id"),
+    db.query(
+      `SELECT DATE_FORMAT(traite_le, '%Y-%m-%d') AS jour, SUM(montant) AS montant
+       FROM caisse_remises WHERE statut = 'recue' GROUP BY jour ORDER BY jour DESC LIMIT 1`
+    )
+  ]);
+  const find = (rows, id) => rows.find((r) => (r.caisse === null ? null : Number(r.caisse)) === id);
+  const resume = (id, nom) => {
+    const s = find(soldes, id), j = find(jours, id), c = find(clotures, id);
+    const solde = Number(s?.solde ?? 0), net = Number(s?.net ?? 0);
+    const ventes = Number(j?.ventes ?? 0), depenses = Number(j?.depenses ?? 0);
+    return {
+      id,
+      nom,
+      solde,
+      en_attente: Number(attentes.find((a) => Number(a.staff_id) === id)?.montant ?? 0),
+      jour: {
+        debut: solde - net,
+        ventes,
+        depenses,
+        autres_modes: Number(j?.autres_modes ?? 0),
+        virement: Number(j?.virement ?? 0),
+        paiements: Number(j?.paiements ?? 0),
+        nb_depenses: Number(j?.nb_depenses ?? 0),
+        autres: net - ventes + depenses
+      },
+      derniere_cloture: c ? { created_at: c.created_at, ecart: Number(c.ecart) } : null,
+      remises_recues: id === null && recues[0] ? { jour: String(recues[0].jour), montant: Number(recues[0].montant) } : null
+    };
+  };
+  return [
+    resume(null, "Caisse principale"),
+    ...equipe.map((u) => ({ caisse: resume(Number(u.id), String(u.nom)), active: !!u.actif && hasCaisse("staff", parsePermissions(u.permissions)) })).filter(({ caisse, active }) => active || Math.abs(caisse.solde) >= 0.01 || caisse.en_attente > 0).map(({ caisse }) => caisse)
+  ];
+}
+async function listVentesCaisse(caisse, offset) {
+  await ensureCaissesSchema();
+  const where = "WHERE f.type = 'vente' AND f.caisse_id <=> ?";
+  const [[rows], [[count]]] = await Promise.all([
+    db.query(
+      `SELECT f.id, f.date_entree, f.created_at, f.description, f.montant,
+              IF(f.mode_paiement = 'tmoney', 'mix_by_yas', COALESCE(f.mode_paiement, 'especes')) AS mode,
+              v.reference, v.client_nom
+       FROM finance_entries f LEFT JOIN factures v ON v.id = f.facture_id
+       ${where} ORDER BY f.date_entree DESC, f.id DESC LIMIT ${PAGE} OFFSET ${Number(offset)}`,
+      [caisse]
+    ),
+    db.query(`SELECT COUNT(*) AS total FROM finance_entries f ${where}`, [caisse])
+  ]);
+  return {
+    total: Number(count.total),
+    items: rows.map((r) => ({
+      id: Number(r.id),
+      date_entree: r.date_entree,
+      created_at: r.created_at,
+      client: r.client_nom || r.description || "Vente",
+      reference: r.reference ?? "",
+      mode: String(r.mode),
+      montant: Number(r.montant)
+    }))
+  };
+}
+var toRemise = (r) => ({
+  id: Number(r.id),
+  created_at: r.created_at,
+  staff_id: Number(r.staff_id),
+  staff_nom: r.staff_nom,
+  montant: Number(r.montant),
+  note: r.note,
+  statut: r.statut,
+  traite_par: r.traite_par
+});
+async function listRemises(caisse, offset) {
+  await ensureCaissesSchema();
+  const where = caisse === null ? "" : "WHERE staff_id = ?";
+  const params = caisse === null ? [] : [caisse];
+  const [[rows], [[count]]] = await Promise.all([
+    db.query(`SELECT * FROM caisse_remises ${where} ORDER BY id DESC LIMIT ${PAGE} OFFSET ${Number(offset)}`, params),
+    db.query(`SELECT COUNT(*) AS total FROM caisse_remises ${where}`, params)
+  ]);
+  return { items: rows.map(toRemise), total: Number(count.total) };
+}
+async function listRemisesEnAttente() {
+  await ensureCaissesSchema();
+  const [rows] = await db.query("SELECT * FROM caisse_remises WHERE statut = 'attente' ORDER BY id");
+  return rows.map(toRemise);
+}
+async function remettre(staff, montant, note) {
+  await ensureCaissesSchema();
+  return inTransaction(async (conn) => {
+    await conn.query("SELECT id FROM utilisateurs WHERE id = ? FOR UPDATE", [staff.id]);
+    const { especes } = await getAttendu(staff.id, conn);
+    const [[attente]] = await conn.query(
+      "SELECT COALESCE(SUM(montant), 0) AS total FROM caisse_remises WHERE staff_id = ? AND statut = 'attente'",
+      [staff.id]
+    );
+    if (montant > especes - Number(attente.total) + 0.01) {
+      throw new CreanceError("Montant sup\xE9rieur \xE0 l'argent disponible dans votre caisse.", 409);
+    }
+    const [result] = await conn.execute(
+      "INSERT INTO caisse_remises (staff_id, staff_nom, montant, note) VALUES (?,?,?,?)",
+      [staff.id, staff.nom, montant, note]
+    );
+    return result.insertId;
+  });
+}
+async function repondreRemise(id, recu, actor) {
+  await ensureCaissesSchema();
+  await inTransaction(async (conn) => {
+    const [[remise]] = await conn.query("SELECT * FROM caisse_remises WHERE id = ? FOR UPDATE", [id]);
+    if (!remise) throw new CreanceError("Remise introuvable.", 404);
+    if (remise.statut !== "attente") throw new CreanceError("Cette remise a d\xE9j\xE0 une r\xE9ponse.", 409);
+    const entryId = !recu ? null : await createFinanceEntry({
+      type: "transfert",
+      mode_paiement: "especes",
+      compte_destination: "especes",
+      description: `Remise de ${remise.staff_nom}${remise.note ? ` \u2013 ${remise.note}` : ""}`,
+      montant: Number(remise.montant),
+      date_entree: today2(),
+      admin_id: actor.id,
+      admin_nom: actor.nom,
+      caisse_id: Number(remise.staff_id)
+    }, conn);
+    await conn.execute(
+      "UPDATE caisse_remises SET statut = ?, traite_le = NOW(), traite_par = ?, finance_entry_id = ? WHERE id = ?",
+      [recu ? "recue" : "refusee", actor.nom, entryId, id]
+    );
+  });
+}
+async function isRemiseEntry(entryId) {
+  await ensureCaissesSchema();
+  const [rows] = await db.query("SELECT id FROM caisse_remises WHERE finance_entry_id = ?", [entryId]);
+  return rows.length > 0;
+}
+async function supprimerEcriture(entryId) {
+  await ensureCaissesSchema();
+  await inTransaction(async (conn) => {
+    await conn.execute("UPDATE caisse_remises SET statut = 'refusee', finance_entry_id = NULL WHERE finance_entry_id = ?", [entryId]);
+    await conn.execute("DELETE FROM finance_entries WHERE id = ?", [entryId]);
   });
 }
 
@@ -8934,6 +9242,11 @@ async function listFinance(query) {
   if (query.utilisateur) add(`${NOM_SQL} = ?`, query.utilisateur);
   if (query.categorie === SANS_CATEGORIE) add("COALESCE(f.categorie, '') = ''");
   else if (query.categorie) add("f.categorie = ?", query.categorie);
+  if (query.caisse === null) add("f.caisse_id IS NULL");
+  else if (query.caisse) {
+    conditions.push("f.caisse_id = ?");
+    params.push(query.caisse);
+  }
   if (query.search) {
     const like = `%${query.search.replace(/[\\%_]/g, "\\$&")}%`;
     add("(f.description LIKE ? OR f.categorie LIKE ? OR f.reference LIKE ?)", like, like, like);
@@ -8964,11 +9277,11 @@ var isoDay = (d) => d.toISOString().slice(0, 10);
 async function getFinanceMois() {
   await ensureCloturesSchema();
   const now = /* @__PURE__ */ new Date();
-  const [year, month, today2] = [now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()];
+  const [year, month, today3] = [now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()];
   const debut = isoDay(new Date(Date.UTC(year, month, 1)));
   const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const debutPrecedent = isoDay(new Date(Date.UTC(year, month - 1, 1)));
-  const finPrecedent = isoDay(new Date(Date.UTC(year, month - 1, Math.min(today2, lastDay))));
+  const finPrecedent = isoDay(new Date(Date.UTC(year, month - 1, Math.min(today3, lastDay))));
   const [[rows], [clotures]] = await Promise.all([
     db.query(
       `SELECT DATE_FORMAT(date_entree, '%Y-%m-%d') AS jour,
@@ -8979,10 +9292,10 @@ async function getFinanceMois() {
        GROUP BY date_entree`,
       [debut, isoDay(now), debutPrecedent, finPrecedent]
     ),
-    db.query("SELECT created_at FROM caisse_clotures ORDER BY id DESC LIMIT 1")
+    db.query("SELECT created_at FROM caisse_clotures WHERE caisse_id IS NULL ORDER BY id DESC LIMIT 1")
   ]);
   const byDay = new Map(rows.map((r) => [String(r.jour), { entrees: Number(r.entrees), depenses: Number(r.depenses) }]));
-  const jours = Array.from({ length: today2 }, (_, i) => {
+  const jours = Array.from({ length: today3 }, (_, i) => {
     const jour = isoDay(new Date(Date.UTC(year, month, i + 1)));
     return { jour, ...byDay.get(jour) ?? { entrees: 0, depenses: 0 } };
   });
@@ -9005,6 +9318,9 @@ var ENTRY_TYPES = ["caisse", "depense", "rentree", "transfert"];
 var LIST_TYPES = ["depense", "rentree", "transfert"];
 var isAdmin = (s) => ["super_admin", "admin"].includes(s.role);
 var can2 = (s, ...permissions) => isAdmin(s) || permissions.some((p) => hasPageAccess(s.role, s.permissions, "boutique", p));
+var hasOwnCaisse = (s) => hasCaisse(s.role, s.permissions);
+var canUseCaisse = (s) => isAdmin(s) || hasOwnCaisse(s);
+var ownCaisse = (s) => isAdmin(s) ? null : s.id;
 function guarded2(allowed, handler) {
   return async (req, res) => {
     const session = await getSession(req);
@@ -9021,11 +9337,11 @@ function guarded2(allowed, handler) {
 }
 var isMode2 = (value) => CLOTURE_MODES.includes(value);
 var isDay = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().startsWith(value);
-router10.get("/api/admin/finance", guarded2((s) => can2(s, "finance"), async (req, res) => {
+router10.get("/api/admin/finance", guarded2(isAdmin, async (req, res) => {
   const text = (key2) => typeof req.query[key2] === "string" ? req.query[key2].trim().slice(0, 150) : "";
   const type = LIST_TYPES.find((t) => t === text("type"));
   const du = text("du"), au = text("au"), compte = text("compte"), categorie = text("categorie");
-  const [list, stats, mois, utilisateurs] = await Promise.all([
+  const [list, stats, mois, utilisateurs, caisses, remises] = await Promise.all([
     listFinance({
       type,
       search: text("q") || void 0,
@@ -9039,9 +9355,48 @@ router10.get("/api/admin/finance", guarded2((s) => can2(s, "finance"), async (re
     }),
     getFinanceStats(),
     getFinanceMois(),
-    getFinanceUtilisateurs()
+    getFinanceUtilisateurs(),
+    listCaisses(),
+    listRemisesEnAttente()
   ]);
-  res.json({ ...list, stats, mois, utilisateurs });
+  res.json({ ...list, stats, mois, utilisateurs, caisses, remises });
+}));
+var ONGLETS = ["ventes", "depenses", "remises", "clotures"];
+function parseCaisse(session, value) {
+  if (!isAdmin(session)) return session.id;
+  if (value === "principale") return null;
+  const id = Number(value);
+  if (!Number.isInteger(id) || id <= 0) throw new CreanceError("Caisse invalide.");
+  return id;
+}
+router10.get("/api/admin/finance/caisse", guarded2(canUseCaisse, async (req, res, session) => {
+  const id = parseCaisse(session, req.query.id);
+  const onglet = ONGLETS.find((o) => o === req.query.onglet) ?? "ventes";
+  const offset = Math.max(0, Math.trunc(Number(req.query.offset)) || 0);
+  const list = async () => {
+    if (onglet === "ventes") return listVentesCaisse(id, offset);
+    if (onglet === "depenses") return listFinance({ type: "depense", caisse: id, limit: PAGE, offset });
+    if (onglet === "remises") return listRemises(id, offset);
+    const { clotures } = await getClotures(id);
+    return { items: clotures, total: clotures.length };
+  };
+  const [caisses, page] = await Promise.all([listCaisses(), list()]);
+  const caisse = caisses.find((c) => c.id === id);
+  if (!caisse) throw new CreanceError("Caisse introuvable.", 404);
+  res.json({ caisse, ...page });
+}));
+router10.post("/api/admin/finance/remises", guarded2(hasOwnCaisse, async (req, res, session) => {
+  const note = parseDescription(req.body?.note);
+  if (note && note.length > 500) throw new CreanceError("Note trop longue (500 caract\xE8res maximum).");
+  const id = await remettre({ id: session.id, nom: session.nom }, parseMontant2(req.body?.montant), note);
+  emitAdminEvent("finance");
+  res.status(201).json({ ok: true, id });
+}));
+router10.patch("/api/admin/finance/remises/:id", guarded2(isAdmin, async (req, res, session) => {
+  if (typeof req.body?.recu !== "boolean") throw new CreanceError("R\xE9ponse invalide.");
+  await repondreRemise(Number(req.params.id), req.body.recu, { id: session.id, nom: session.nom });
+  emitAdminEvent("finance");
+  res.json({ ok: true });
 }));
 function parseMontant2(value) {
   const montant = Number(value);
@@ -9068,6 +9423,9 @@ router10.post("/api/admin/finance", guarded2((s) => can2(s, "finance"), async (r
   if (!type) throw new CreanceError("Type d'\xE9criture invalide.");
   if (!isDay(body.date_entree)) throw new CreanceError("Date invalide.");
   const mode = parseMode(body.mode_paiement ?? "especes");
+  if (!isAdmin(session) && (type !== "depense" || mode !== "especes")) {
+    throw new CreanceError("Vous pouvez seulement enregistrer une d\xE9pense en esp\xE8ces.", 403);
+  }
   const destination = type === "transfert" ? parseMode(body.compte_destination) : null;
   if (destination === mode) throw new CreanceError("Les deux comptes du transfert doivent \xEAtre diff\xE9rents.");
   const id = await createFinanceEntry({
@@ -9079,7 +9437,8 @@ router10.post("/api/admin/finance", guarded2((s) => can2(s, "finance"), async (r
     montant: parseMontant2(body.montant),
     date_entree: body.date_entree,
     admin_id: session.id,
-    admin_nom: session.nom
+    admin_nom: session.nom,
+    caisse_id: ownCaisse(session)
   });
   emitAdminEvent("finance");
   res.status(201).json({ ok: true, id });
@@ -9095,21 +9454,24 @@ function parseMontants(value, label) {
   });
   return Object.fromEntries(entries);
 }
-router10.get("/api/admin/finance/clotures", guarded2((s) => can2(s, "finance", "cloture_caisse"), async (_req, res) => {
-  res.json(await getClotures());
+router10.get("/api/admin/finance/clotures", guarded2(canUseCaisse, async (_req, res, session) => {
+  res.json(await getClotures(ownCaisse(session)));
 }));
-router10.post("/api/admin/finance/clotures", guarded2((s) => can2(s, "cloture_caisse"), async (req, res, session) => {
-  const compte = parseMontants(req.body?.compte, "Montant compt\xE9");
-  const attendu = parseMontants(req.body?.attendu, "Montant attendu");
+router10.post("/api/admin/finance/clotures", guarded2(canUseCaisse, async (req, res, session) => {
+  const caisse = ownCaisse(session);
+  const read = (value, label) => caisse === null ? parseMontants(value, label) : { ...emptyMontants(), especes: parseMontants({ ...emptyMontants(), ...value }, label).especes };
+  const compte = read(req.body?.compte, "Montant compt\xE9");
+  const attendu = read(req.body?.attendu, "Montant attendu");
   if (CLOTURE_MODES.some((m) => compte[m] < 0)) throw new CreanceError("Un montant compt\xE9 ne peut pas \xEAtre n\xE9gatif.");
   const motif = String(req.body?.motif ?? "").trim();
   if (motif.length > 500) throw new CreanceError("Motif trop long (500 caract\xE8res maximum).");
-  const id = await cloturer({ compte, attendu, motif }, { id: session.id, nom: session.nom });
+  const id = await cloturer({ compte, attendu, motif }, { id: session.id, nom: session.nom }, caisse);
   emitAdminEvent("finance");
   res.status(201).json({ ok: true, id });
 }));
 router10.patch("/api/admin/finance/:id", guarded2(isAdmin, async (req, res) => {
   const body = req.body ?? {};
+  if (await isRemiseEntry(Number(req.params.id))) throw new CreanceError("Une remise re\xE7ue ne se modifie pas. Supprimez-la pour l'annuler.", 409);
   await updateFinanceEntry(Number(req.params.id), {
     ...body.mode_paiement !== void 0 && { mode_paiement: parseMode(body.mode_paiement) },
     ...body.categorie !== void 0 && { categorie: parseCategorie(body.categorie) },
@@ -9120,7 +9482,7 @@ router10.patch("/api/admin/finance/:id", guarded2(isAdmin, async (req, res) => {
   res.json({ ok: true });
 }));
 router10.delete("/api/admin/finance/:id", guarded2(isAdmin, async (req, res) => {
-  await deleteFinanceEntry(Number(req.params.id));
+  await supprimerEcriture(Number(req.params.id));
   emitAdminEvent("finance");
   res.json({ ok: true });
 }));
@@ -10500,13 +10862,13 @@ router26.get("/api/livreur/stats", async (req, res) => {
     const gainToday = await q(`SELECT COALESCE(SUM(delivery_fee),0) AS gain FROM orders WHERE livreur_id = ? AND livraison_statut = 'livre' AND DATE(updated_at) = CURDATE()`, [id]);
     const gainWeek = await q(`SELECT COALESCE(SUM(delivery_fee),0) AS gain FROM orders WHERE livreur_id = ? AND livraison_statut = 'livre' AND updated_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)`, [id]);
     const gainTotal = await q(`SELECT COALESCE(SUM(delivery_fee),0) AS gain FROM orders WHERE livreur_id = ? AND livraison_statut = 'livre'`, [id]);
-    const today2 = todayOrders + todayLiv;
+    const today3 = todayOrders + todayLiv;
     const week = weekOrders + weekLiv;
     const total = totalOrders + totalLiv;
     const enCours = enCoursOrders + enCoursLiv;
     const assigned = assignedOrders + assignedLiv;
     const tauxReussite = assigned > 0 ? Math.round(total / assigned * 100) : 0;
-    res.json({ today: today2, week, total, enCours, tauxReussite, gainToday, gainWeek, gainTotal });
+    res.json({ today: today3, week, total, enCours, tauxReussite, gainToday, gainWeek, gainTotal });
   } catch (err) {
     console.error("[livreur]", err);
     res.status(500).json({ error: "Erreur serveur." });
@@ -11090,18 +11452,12 @@ router27.get("/api/public/coupons/validate", async (req, res) => {
     const code = String(req.query.code ?? "").trim().toUpperCase();
     const total = Number(req.query.total ?? 0);
     if (!code) return res.status(400).json({ valid: false, error: "Code manquant." });
-    const [rows] = await db.execute(
-      `SELECT id, code, type, valeur, min_order, max_uses, uses_count, expires_at, actif
-       FROM coupons WHERE code = ? LIMIT 1`,
-      [code]
-    );
-    const c = rows[0];
-    if (!c || !c.actif) return res.json({ valid: false, error: "Code invalide ou inactif." });
-    if (c.expires_at && new Date(c.expires_at) < /* @__PURE__ */ new Date()) return res.json({ valid: false, error: "Ce code a expir\xE9." });
-    if (c.max_uses > 0 && c.uses_count >= c.max_uses) return res.json({ valid: false, error: "Ce code a atteint sa limite d'utilisation." });
-    if (total > 0 && total < Number(c.min_order)) return res.json({ valid: false, error: `Commande minimum requise : ${Number(c.min_order).toLocaleString("fr-FR")} FCFA.` });
-    const remise = c.type === "fixed" ? Math.min(Number(c.valeur), total) : Math.round(total * Number(c.valeur) / 100);
-    res.json({ valid: true, type: c.type, valeur: Number(c.valeur), remise, code: c.code });
+    const { coupon, erreur } = await lireCoupon(code);
+    if (!coupon) return res.json({ valid: false, error: erreur });
+    if (total > 0 && total < coupon.min_order) {
+      return res.json({ valid: false, error: `Commande minimum requise : ${coupon.min_order.toLocaleString("fr-FR")} FCFA.` });
+    }
+    res.json({ valid: true, type: coupon.type, valeur: coupon.valeur, remise: montantCoupon(coupon, total), code: coupon.code });
   } catch (err) {
     res.status(500).json({ valid: false, error: "Erreur serveur." });
   }
@@ -11738,20 +12094,8 @@ async function validateOrderPricing(items, zone_livraison, delivery_fee_claimed,
     let serverRemise = 0;
     if (coupon_code) {
       try {
-        const [coupons] = await pool2.execute(
-          `SELECT type, valeur, min_order, max_uses, uses_count, expires_at
-           FROM coupons WHERE code = ? AND actif = 1 LIMIT 1`,
-          [String(coupon_code).trim().toUpperCase()]
-        );
-        const coupon = coupons[0];
-        if (coupon) {
-          const expired = coupon.expires_at && new Date(coupon.expires_at) < /* @__PURE__ */ new Date();
-          const maxedOut = Number(coupon.max_uses) > 0 && Number(coupon.uses_count) >= Number(coupon.max_uses);
-          const underMin = serverSubtotal < Number(coupon.min_order);
-          if (!expired && !maxedOut && !underMin) {
-            serverRemise = coupon.type === "fixed" ? Math.min(Number(coupon.valeur), serverSubtotal) : Math.round(serverSubtotal * Number(coupon.valeur) / 100);
-          }
-        }
+        const { coupon } = await lireCoupon(normaliserCode(coupon_code));
+        if (coupon && serverSubtotal >= coupon.min_order) serverRemise = montantCoupon(coupon, serverSubtotal);
         if (Number(coupon_remise_claimed) > serverRemise + PRICE_TOLERANCE) {
           return { ok: false, error: "Remise coupon invalide." };
         }
@@ -14557,8 +14901,8 @@ function startNightlyScheduler() {
   setInterval(async () => {
     const now = /* @__PURE__ */ new Date();
     const hour = now.getUTCHours();
-    const today2 = now.toISOString().slice(0, 10);
-    const alreadyRanToday = lastNightlyRun !== null && lastNightlyRun.toISOString().slice(0, 10) === today2;
+    const today3 = now.toISOString().slice(0, 10);
+    const alreadyRanToday = lastNightlyRun !== null && lastNightlyRun.toISOString().slice(0, 10) === today3;
     if (hour === 2 && !alreadyRanToday) {
       console.log("[backup] Starting nightly backup\u2026");
       try {
@@ -14729,9 +15073,10 @@ async function getAnomalies() {
       [PERIOD_DAYS]
     ),
     db.query(
-      `SELECT id, reference, remise, ROUND(remise / sous_total * 100) AS pourcent
+      // A coupon is decided by the shop, not by the seller
+      `SELECT id, reference, (remise - COALESCE(coupon_montant, 0)) AS remise, ROUND((remise - COALESCE(coupon_montant, 0)) / sous_total * 100) AS pourcent
        FROM factures
-       WHERE created_at >= NOW() - INTERVAL ? DAY AND statut <> 'annule' AND sous_total > 0 AND remise > sous_total * 0.2
+       WHERE created_at >= NOW() - INTERVAL ? DAY AND statut <> 'annule' AND sous_total > 0 AND (remise - COALESCE(coupon_montant, 0)) > sous_total * 0.2
        ORDER BY id DESC`,
       [PERIOD_DAYS]
     ),
@@ -15167,10 +15512,10 @@ app.listen(PORT, async () => {
     console.error("[backend] ensureVentesSchema failed:", e);
   }
   try {
-    await ensureCloturesSchema();
-    console.log("[backend] clotures schema OK");
+    await ensureCaissesSchema();
+    console.log("[backend] caisses schema OK");
   } catch (e) {
-    console.error("[backend] ensureCloturesSchema failed:", e);
+    console.error("[backend] ensureCaissesSchema failed:", e);
   }
   startReviewNotifier();
   startDailySummary().catch((e) => console.error("[daily-summary] startup error:", e));

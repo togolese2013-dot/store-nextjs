@@ -109,9 +109,10 @@ async function getAnomalies(): Promise<Anomalie[]> {
        WHERE a.created_at >= NOW() - INTERVAL ? DAY AND a.statut <> 'annule' AND b.statut <> 'annule' AND a.retour_de IS NULL
        ORDER BY b.id DESC`, [PERIOD_DAYS]),
     db.query<mysql.RowDataPacket[]>(
-      `SELECT id, reference, remise, ROUND(remise / sous_total * 100) AS pourcent
+      // A coupon is decided by the shop, not by the seller
+      `SELECT id, reference, (remise - COALESCE(coupon_montant, 0)) AS remise, ROUND((remise - COALESCE(coupon_montant, 0)) / sous_total * 100) AS pourcent
        FROM factures
-       WHERE created_at >= NOW() - INTERVAL ? DAY AND statut <> 'annule' AND sous_total > 0 AND remise > sous_total * 0.2
+       WHERE created_at >= NOW() - INTERVAL ? DAY AND statut <> 'annule' AND sous_total > 0 AND (remise - COALESCE(coupon_montant, 0)) > sous_total * 0.2
        ORDER BY id DESC`, [PERIOD_DAYS]),
     db.query<mysql.RowDataPacket[]>(
       `SELECT p.id, p.nom, LEAST(COALESCE(p.stock_magasin, 0), COALESCE(bs.quantite, 0), COALESCE(v.mini, 0)) AS stock

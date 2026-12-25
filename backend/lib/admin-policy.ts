@@ -114,6 +114,7 @@ export const ADMIN_ROUTES: [Method, string, RouteRule][] = [
   ["post",   "/ventes/factures/:id/retour",        "own"],
   ["get",    "/ventes/vendeurs",                   "own"],
   ["get",    "/ventes/favoris",                    ["boutique:create_vente"]],
+  ["get",    "/ventes/coupon",                     ["boutique:create_vente"]],
   ["get",    "/ventes/attente",                    ["boutique:create_vente"]],
   ["post",   "/ventes/attente",                    ["boutique:create_vente"]],
   ["delete", "/ventes/attente/:id",                ["boutique:create_vente"]],
@@ -141,6 +142,9 @@ export const ADMIN_ROUTES: [Method, string, RouteRule][] = [
   ["get",    "/finance",                           "own"],
   ["post",   "/finance",                           "own"],
   ["delete", "/finance",                           "own"],
+  ["get",    "/finance/caisse",                    "own"], // a team member only gets their own till
+  ["post",   "/finance/remises",                   "own"],
+  ["patch",  "/finance/remises/:id",               "own"],
   ["get",    "/finance/clotures",                  "own"],
   ["post",   "/finance/clotures",                  "own"],
   ["patch",  "/finance/:id",                       "own"],

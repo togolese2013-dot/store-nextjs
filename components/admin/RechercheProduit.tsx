@@ -7,6 +7,8 @@ import { formatPrice } from "@/lib/utils";
 import { articleKey, trouverProduit } from "@/lib/vente-brouillon";
 import { AMBER, Tag } from "@/components/admin/VentesTable";
 import { INPUT } from "@/components/admin/ui";
+import PrixPromo from "@/components/admin/PrixPromo";
+import { prixVente } from "@/lib/ventes-regles";
 
 export type StockState = "loading" | "ready" | "failed";
 
@@ -101,7 +103,7 @@ export default function RechercheProduit({ stock, state, onRetry, onChoose, onHo
                   {p.entrepot_nom && <Tag label={`Ext. ${p.entrepot_nom}`} color={AMBER} />}
                 </span>
                 <span className="shrink-0 text-right">
-                  <span className="block font-semibold text-slate-900 tabular-nums">{formatPrice(p.prix_unitaire)}</span>
+                  <span className="block font-semibold text-slate-900 tabular-nums max-sm:[&_s]:block"><PrixPromo prix={prixVente(p)} normal={p.prix_unitaire} /></span>
                   <span className={`block mt-0.5 text-[13px] ${p.quantite <= 0 ? "text-red-700" : p.quantite <= 3 ? "text-amber-800" : "text-slate-600"}`}>
                     {p.quantite <= 0 ? "Épuisé" : p.externe ? "Disponible" : `${p.quantite} en stock`}
                   </span>

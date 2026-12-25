@@ -1,5 +1,6 @@
 import type mysql from "mysql2/promise";
 import { db } from "./db";
+import { caisseOf } from "./caisse-acces";
 import { createFinanceEntry } from "./admin-db";
 import { CreanceError, keepOlderDeposit } from "./creances";
 import { ensureVentesSchema, listCashEntries, readVente, refuseSiteOrder, restoreStock, sumCash } from "./ventes";
@@ -111,7 +112,7 @@ export interface RetourData {
   mode:    ModeVente;
   motif:   string | null;
   /** Articles taken instead. The refund pays for them, the client adds the difference. */
-  echange: Pick<VenteDemandee, "lignes" | "remise" | "total" | "demande_id"> | null;
+  echange: Pick<VenteDemandee, "lignes" | "remise" | "coupon_code" | "total" | "demande_id"> | null;
 }
 
 export interface RetourResult { id: number; reference: string; valeur: number; dette: number; rembourse: number; echange_id: number | null }
@@ -202,6 +203,7 @@ async function insertRetour(conn: mysql.PoolConnection, venteId: number, data: R
         admin_id:      actor.id ?? undefined,
         admin_nom:     actor.nom,
         facture_id:    id,
+        caisse_id:     caisseOf(actor),
       }, conn);
     }
   }

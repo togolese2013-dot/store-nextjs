@@ -4,6 +4,8 @@ import {
   createFinanceEntry, invalidateVentesStats, orderPaymentModeToFinanceMode, parseOrderItems,
 } from "./admin-db";
 import type { FinanceEntry, LivraisonAdmin } from "./admin-db";
+import { caisseOf } from "./caisse-acces";
+import { rendreCoupon } from "./coupons";
 import { CreanceError, PAYE_SQL, ensureCreancesSchema, inTransaction, keepOlderDeposit } from "./creances";
 
 // Sale reversal and delivery settlement. Status, stock and cash register always
@@ -49,6 +51,9 @@ async function createSchema(): Promise<void> {
     "factures ADD COLUMN retour_de INT NULL",
     "factures ADD INDEX idx_fac_retour (retour_de)",
     "factures ADD COLUMN vendeur_compte VARCHAR(10) NULL",
+    // Coupon of a shop sale. Its amount is included in factures.remise
+    "factures ADD COLUMN coupon_code VARCHAR(50) NULL",
+    "factures ADD COLUMN coupon_montant DECIMAL(15,2) NULL",
     "devis ADD COLUMN facture_id INT NULL",
   ]) {
     try {
@@ -113,7 +118,7 @@ export async function readVente(conn: mysql.PoolConnection, id: number, lock: bo
   const [rows] = await conn.execute<mysql.RowDataPacket[]>(
     `SELECT f.id, f.reference, f.client_nom, f.items, f.sous_total, f.total, f.statut, f.statut_paiement, f.montant_acompte,
             f.mode_paiement, f.source, f.order_id, f.annulee_le, f.created_at,
-            f.client_tel, f.admin_id, f.vendeur_compte, f.avec_livraison,
+            f.client_tel, f.admin_id, f.vendeur_compte, f.avec_livraison, f.coupon_code,
             CASE WHEN f.statut_paiement IN ('paye', 'paye_total') THEN f.total ELSE ${PAYE_SQL} END AS paye,
             (SELECT COUNT(*) FROM facture_paiements x WHERE x.facture_id = f.id) AS nb_paiements
      FROM factures f WHERE f.id = ? ${lock ? "FOR UPDATE" : ""}`, [id]
@@ -240,6 +245,7 @@ export async function annulerVente(id: number, actor: Actor): Promise<void> {
     await refuseIfReturned(conn, id);
 
     await restoreStock(conn, vente, actor);
+    await rendreCoupon(conn, vente.coupon_code);
 
     const byMode = new Map<string, number>();
     for (const e of await listCashEntries(conn, vente)) byMode.set(e.mode, (byMode.get(e.mode) ?? 0) + e.montant);
@@ -255,6 +261,7 @@ export async function annulerVente(id: number, actor: Actor): Promise<void> {
         admin_id:      actor.id ?? undefined,
         admin_nom:     actor.nom,
         facture_id:    id,
+        caisse_id:     caisseOf(actor),
       }, conn);
     }
 
@@ -275,7 +282,10 @@ export async function supprimerVente(id: number, actor: Actor): Promise<void> {
     const vente = await readVente(conn, id, true);
     refuseSiteOrder(vente);
     await refuseIfReturned(conn, id);
-    if (!vente.annulee_le) await restoreStock(conn, vente, actor);
+    if (!vente.annulee_le) {
+      await restoreStock(conn, vente, actor);
+      await rendreCoupon(conn, vente.coupon_code);
+    }
 
     const entries = await listCashEntries(conn, vente);
     if (entries.length > 0) {
@@ -497,6 +507,7 @@ export async function encaisserCommande(
       admin_id:      actor.id ?? undefined,
       admin_nom:     actor.nom,
       facture_id:    factureId,
+      caisse_id:     caisseOf(actor),
     }, conn);
   });
   invalidateVentesStats();

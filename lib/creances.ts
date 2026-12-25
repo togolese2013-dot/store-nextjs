@@ -1,5 +1,6 @@
 import type mysql from "mysql2/promise";
 import { db } from "./db";
+import { caisseOf } from "./caisse-acces";
 import {
   createFinanceEntry, ensureFacturePaiementsTable, financeEntrieCols, invalidateVentesStats, phoneKey,
 } from "./admin-db";
@@ -319,7 +320,7 @@ export async function getHistorique(factureId: number): Promise<HistoriqueEntry[
 
 // ─── Writes ───────────────────────────────────────────────────────────────────
 
-type Actor = { id: number; nom: string };
+type Actor = { id: number; nom: string; compte?: "admin" | "staff" };
 
 async function lockOpenFacture(conn: mysql.PoolConnection, id: number): Promise<mysql.RowDataPacket> {
   // Lock the row first, so that the paid amount read next includes any concurrent payment.
@@ -404,6 +405,7 @@ export async function encaisser(id: number, data: { montant: number; mode: strin
       admin_id:      actor.id,
       admin_nom:     actor.nom,
       facture_id:    id,
+      caisse_id:     caisseOf(actor),
     }, conn);
     return apres;
   });

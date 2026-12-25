@@ -69,7 +69,7 @@ function ClotureModal({ attendu, previous, onClose, onSaved, onStale }: {
         className="bg-white rounded-[12px] shadow-xl w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <div className="flex items-start justify-between px-5 py-4 border-b border-slate-100">
           <div>
-            <h2 id="cloture-title" className="font-bold text-lg text-slate-900">Clôturer la caisse</h2>
+            <h2 id="cloture-title" className="font-bold text-lg text-slate-900">Clôturer la caisse principale</h2>
             <p className="text-sm text-slate-500">Saisissez ce que vous avez réellement compté.</p>
           </div>
           <button type="button" aria-label="Fermer" onClick={onClose} className="p-2 rounded-[10px] hover:bg-slate-100 text-slate-500">
@@ -165,7 +165,7 @@ export default function ClotureCaisse({ canClose, openRequest = 0, onSaved }: { 
       {canClose && (
         <button type="button" onClick={openForm}
           className="w-full sm:w-auto h-11 px-5 inline-flex items-center justify-center gap-2 rounded-[10px] bg-emerald-800 hover:bg-emerald-700 text-white text-sm font-bold">
-          <Lock className="w-4 h-4" /> Clôturer la caisse
+          <Lock className="w-4 h-4" /> Clôturer la caisse principale
         </button>
       )}
 

@@ -2,6 +2,7 @@ import express from "express";
 import { getSession, type AdminPayload } from "../../lib/auth";
 import { emitAdminEvent } from "../../lib/admin-events";
 import { actorOf, parseId, parseMontant, parseText } from "../../lib/ventes-input";
+import { lireCoupon, normaliserCode } from "@/lib/coupons";
 import { CreanceError } from "@/lib/creances";
 import { getMonObjectif, getObjectifs, setObjectif } from "@/lib/objectifs";
 import { demanderRemise, getDemande, listDemandes, repondreDemande } from "@/lib/remises";
@@ -35,6 +36,15 @@ function requireId(value: unknown): number {
 }
 
 router.get("/api/admin/ventes/favoris", handle(async () => ({ items: await getFavoris() })));
+
+/** Rules of a coupon typed by the seller. The sale checks it again, and only then counts the use. */
+router.get("/api/admin/ventes/coupon", handle(async req => {
+  const code = normaliserCode(req.query.code);
+  if (!code) throw new CreanceError("Saisissez un code.");
+  const { coupon, erreur } = await lireCoupon(code);
+  if (!coupon) throw new CreanceError(erreur, 404);
+  return { coupon };
+}));
 
 // ── Held sales ────────────────────────────────────────────────────────────
 router.get("/api/admin/ventes/attente", handle(async () => ({ items: await listAttente() })));

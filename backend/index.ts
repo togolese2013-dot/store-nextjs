@@ -21,7 +21,7 @@ import adminStockBoutiqueRoutes from "./routes/admin/stock-boutique";
 import adminVentesRoutes    from "./routes/admin/ventes";
 import adminVentesOutilsRoutes from "./routes/admin/ventes-outils";
 import adminCreancesRoutes  from "./routes/admin/creances";
-import { ensureCloturesSchema } from "@/lib/clotures";
+import { ensureCaissesSchema } from "@/lib/caisses";
 import { ensureVentesSchema } from "@/lib/ventes";
 import adminLivraisonsRoutes from "./routes/admin/livraisons";
 import adminFinanceRoutes   from "./routes/admin/finance";
@@ -310,10 +310,10 @@ try {
     console.error("[backend] ensureVentesSchema failed:", e);
   }
   try {
-    await ensureCloturesSchema();
-    console.log("[backend] clotures schema OK");
+    await ensureCaissesSchema(); // includes the closings schema
+    console.log("[backend] caisses schema OK");
   } catch (e) {
-    console.error("[backend] ensureCloturesSchema failed:", e);
+    console.error("[backend] ensureCaissesSchema failed:", e);
   }
   startReviewNotifier();
   startDailySummary().catch(e => console.error("[daily-summary] startup error:", e));

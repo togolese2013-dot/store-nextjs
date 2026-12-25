@@ -3,6 +3,7 @@ import { Package, Plus } from "lucide-react";
 import type { BoutiqueStockItem } from "@/lib/admin-db";
 import { formatPrice } from "@/lib/utils";
 import { articleKey, type VenteArticle } from "@/lib/vente-brouillon";
+import { prixVente } from "@/lib/ventes-regles";
 
 /** Very wide screens show 6, so that every row is full. */
 export const FAVORIS_MAX = 8;
@@ -24,7 +25,7 @@ export default function FavorisVente({ produits, items, onChoose }: {
           return (
             <li key={key} className="min-w-0">
               <button type="button" onClick={() => onChoose(p)} disabled={max} title={p.nom}
-                aria-label={`Ajouter ${p.nom}, ${formatPrice(p.prix_unitaire)}${qty ? `, ${qty} dans la vente` : ""}${max ? ", stock atteint" : ""}`}
+                aria-label={`Ajouter ${p.nom}, ${formatPrice(prixVente(p))}${qty ? `, ${qty} dans la vente` : ""}${max ? ", stock atteint" : ""}`}
                 className={`group w-full h-full flex flex-col overflow-hidden rounded-[12px] bg-white text-left transition-shadow
                   enabled:hover:shadow-md disabled:cursor-not-allowed focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600
                   ${qty ? "ring-2 ring-emerald-700" : "ring-1 ring-slate-200"}`}>
@@ -40,7 +41,7 @@ export default function FavorisVente({ produits, items, onChoose }: {
                 </span>
                 <span className="flex-1 flex flex-col p-2.5">
                   <span className="text-[13px] leading-snug text-slate-700 line-clamp-2 break-words">{p.nom}</span>
-                  <span className="mt-auto pt-1 text-sm font-bold text-slate-900 tabular-nums">{formatPrice(p.prix_unitaire)}</span>
+                  <span className="mt-auto pt-1 text-sm font-bold text-slate-900 tabular-nums">{formatPrice(prixVente(p))}</span>
                 </span>
               </button>
             </li>

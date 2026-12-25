@@ -16,7 +16,7 @@ export interface VenteFaite extends Recu {
   sousTotal: number;
   adresse:   string;
   paiements: { mode: ModeVente; montant: number }[];
-  articles:  { nom: string; reference: string; qty: number; prix: number; total: number }[];
+  articles:  { nom: string; reference: string; qty: number; prix: number; total: number; prix_normal?: number }[];
 }
 
 /** Shown right after a sale: receipt, printing, next sale. */
@@ -50,6 +50,7 @@ export default function VenteEnregistree({ vente, onNext }: { vente: VenteFaite;
             <li key={i} className="flex justify-between gap-3"><span className="min-w-0 break-words text-slate-600">{a.qty} × {a.nom}</span><span className="shrink-0 font-semibold text-slate-900 tabular-nums">{formatPrice(a.total)}</span></li>
           ))}
           {vente.remise > 0 && <li className="flex justify-between gap-3"><span className="text-slate-600">Remise</span><span className="font-semibold text-slate-900 tabular-nums">− {formatPrice(vente.remise)}</span></li>}
+          {vente.coupon && <li className="flex justify-between gap-3"><span className="text-slate-600">Coupon {vente.coupon.code}</span><span className="font-semibold text-slate-900 tabular-nums">− {formatPrice(vente.coupon.montant)}</span></li>}
         </ul>
       </section>
 
@@ -62,7 +63,7 @@ export default function VenteEnregistree({ vente, onNext }: { vente: VenteFaite;
 
       {printing && (
         <BoutiqueDocPrint type="facture" format="A5" reference={vente.reference} date={vente.date} client_nom={vente.client_nom} client_tel={vente.client_tel}
-          items={vente.articles} sous_total={vente.sousTotal} remise={vente.remise} total={vente.total}
+          items={vente.articles} sous_total={vente.sousTotal} remise={vente.remise} coupon={vente.coupon} total={vente.total}
           mode_paiement={vente.paiements.length > 1 ? "mixte" : vente.paiements[0]?.mode} statut_paiement={reste <= 0 ? "paye_total" : vente.paye > 0 ? "acompte" : "non_paye"}
           adresse_livraison={vente.adresse || null} onClose={() => setPrinting(false)} />
       )}
