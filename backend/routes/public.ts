@@ -110,19 +110,15 @@ async function loadBestsellerProducts(limit: number) {
 }
 
 // ── Health ────────────────────────────────────────────────────────────────
+// Public: says only whether the database answers. The details stay in the logs.
 router.get("/api/health", async (_req, res) => {
-  let dbStatus = "untested";
-  let tables: string[] = [];
   try {
-    const [rows] = await (db as import("mysql2/promise").Pool).execute<import("mysql2/promise").RowDataPacket[]>(
-      "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME"
-    );
-    tables    = rows.map((r) => r.TABLE_NAME as string);
-    dbStatus  = "connected";
-  } catch (e) {
-    dbStatus = `error: ${e instanceof Error ? e.message : String(e)}`;
+    await db.query("SELECT 1");
+    res.json({ status: "ok" });
+  } catch (err) {
+    console.error("[health] database", err);
+    res.status(503).json({ status: "error" });
   }
-  res.json({ status: "ok", db_status: dbStatus, tables });
 });
 
 // ── Products ──────────────────────────────────────────────────────────────
