@@ -9,6 +9,9 @@ export function cleanPhone(num: string): string {
   return digits;
 }
 
+/** WhatsApp refuses a template (#132018) whose values hold a line break, a tab or many spaces. */
+const surUneLigne = (text: string) => text.trim().replace(/\s*[\r\n]+\s*/g, ", ").replace(/\s+/g, " ");
+
 /* ── Send a template message ──────────────────────────────────────────────── */
 export async function sendWaTemplate({
   to, templateName, languageCode = "fr", bodyParams,
@@ -35,7 +38,7 @@ export async function sendWaTemplate({
         language: { code: languageCode },
         components: bodyParams.length > 0 ? [{
           type:       "body",
-          parameters: bodyParams.map(text => ({ type: "text", text })),
+          parameters: bodyParams.map(text => ({ type: "text", text: surUneLigne(text) })),
         }] : [],
       },
     };
@@ -242,7 +245,7 @@ export async function sendBoutiqueVenteNotif({
     const languageCode = lang || "fr";
     const baseUrl      = (siteUrl || process.env.FRONTEND_URL || process.env.NEXT_PUBLIC_SITE_URL || "https://togolese.tg").replace(/\/$/, "");
     const fmt          = (n: number) => new Intl.NumberFormat("fr-FR").format(n) + " FCFA";
-    const articlesList = items.map(i => `${i.qty}x ${i.nom} - ${fmt(i.total)}`).join("\n");
+    const articlesList = items.map(i => `${i.qty}x ${i.nom.trim()} - ${fmt(i.total)}`).join(", ");
 
     let result: { success: boolean; error?: string } | undefined;
     if (statut_paiement === "acompte" && templateAcompte) {
@@ -381,8 +384,8 @@ export async function sendWaDeliveryConfirmation(order: {
       const name = item.nom || "Produit";
       const qty  = item.qty ?? item.quantite ?? 1;
       const prix = item.total ?? (item.prix_unitaire ?? item.prix ?? 0) * qty;
-      return `• ${qty}x ${name} — ${fmt(prix)}`;
-    }).join("\n");
+      return `${qty}x ${name.trim()} - ${fmt(prix)}`;
+    }).join(", ");
 
     const livraisonStr = order.delivery_fee > 0
       ? `${order.zone_livraison || "Livraison"} — ${fmt(order.delivery_fee)}`
