@@ -23,16 +23,26 @@ existante (`backend/`, servie sur api.togolese.tg) et ne peut rien modifier.
   `/api/admin/products/search`. Toute autre route ou méthode avec cette clé répond 401.
   Sans `MCP_API_KEY` sur le backend, aucune clé n'est acceptée et rien ne change.
 
-## Mise en ligne sur Railway
+## Mise en ligne sur le serveur Hetzner (Docker + Caddy + Cloudflare)
 
-1. Créer deux secrets, par exemple avec `openssl rand -hex 32` (une fois pour chacun).
-2. Service backend existant : ajouter la variable `MCP_API_KEY` (premier secret), puis redéployer.
-3. Nouveau service dans le même projet Railway, à partir de ce dépôt, avec **Root Directory = `/mcp`** :
-   variables `API_URL=https://api.togolese.tg`, `MCP_API_KEY` (le même premier secret),
-   `MCP_PATH_SECRET` (le second). Lui donner un domaine, par exemple `mcp.togolese.tg`.
-4. Vérifier que `https://<hôte>/` répond `{"status":"ok","service":"togolese-mcp"}`.
-5. Dans Claude : Réglages > Plugins > Ajouter un connecteur personnalisé, adresse
-   `https://<hôte>/mcp/<MCP_PATH_SECRET>`.
+1. Créer deux secrets sur le serveur, avec `openssl rand -hex 32` (une fois pour chacun).
+2. Backend : ajouter `MCP_API_KEY=<premier secret>` dans son `.env`, puis le redémarrer avec cette branche.
+3. Dans `mcp/`, créer `.env` à partir de `.env.example` : `API_URL=https://api.togolese.tg`,
+   `MCP_API_KEY=<premier secret>`, `MCP_PATH_SECRET=<second secret>`. Puis `docker compose up -d --build`.
+   Le service écoute sur `127.0.0.1:3333`, seulement en local.
+4. Cloudflare : ajouter un enregistrement DNS `mcp` vers l'adresse du serveur, comme pour les autres sous-domaines.
+5. Caddy : ajouter ce bloc, puis recharger Caddy :
+
+   ```
+   mcp.togolese.tg {
+       reverse_proxy localhost:3333
+       encode gzip
+       header -Server
+   }
+   ```
+6. Vérifier que `https://mcp.togolese.tg/` répond `{"status":"ok","service":"togolese-mcp"}`.
+7. Dans Claude : Réglages > Plugins > Ajouter un connecteur personnalisé, adresse
+   `https://mcp.togolese.tg/mcp/<MCP_PATH_SECRET>`.
 
 ## En local
 

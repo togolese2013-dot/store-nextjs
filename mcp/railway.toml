@@ -1,7 +1,0 @@
-# Second Railway service, with its root directory set to /mcp
-[build]
-buildCommand = "npm ci && npm run build"
-
-[deploy]
-startCommand = "npm start"
-healthcheckPath = "/"
