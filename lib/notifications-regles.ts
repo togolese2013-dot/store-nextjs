@@ -44,3 +44,36 @@ export function activiteDe(action: string, domaine: Domaine, id?: unknown): { ty
 
 export const isTypeNotification = (value: unknown): value is TypeNotification =>
   typeof value === "string" && Object.hasOwn(NOTIFICATIONS, value);
+
+/** What a notification says in place of the words of the history. `titre` follows the name of the author. */
+export interface Annonce { titre: string; texte: string }
+
+const MODES: Record<string, string> = { especes: "espèces", mix_by_yas: "Mixx by Yas", tmoney: "Mixx by Yas", moov_money: "Moov Money", virement_bancaire: "virement" };
+const ARTICLES_MAX = 2, NOM_MAX = 45;
+const francs = (n: number) => `${Math.round(n).toLocaleString("fr-FR").replace(/[\u202f\u00a0]/g, " ")} F`;
+const abrege = (nom: string) => {
+  const court = nom.replace(/\s+/g, " ").trim();
+  return court.length > NOM_MAX ? `${court.slice(0, NOM_MAX - 1).trimEnd()}…` : court;
+};
+
+/** A phone only shows a few lines: amount, customer and articles come first. */
+export function annonceVente(vente: {
+  client: string; reference: string; total: number; remise: number;
+  items: { nom: string; qty: number }[]; paiements: { mode: string; montant: number }[];
+}): Annonce {
+  const { client, reference, total, remise, items, paiements } = vente;
+  const autres = items.length - ARTICLES_MAX;
+  const paye   = paiements.reduce((sum, p) => sum + p.montant, 0);
+  const modes  = [...new Set(paiements.filter(p => p.montant > 0).map(p => MODES[p.mode] ?? p.mode))].join(" et ");
+  const reglement = paye <= 0 && total > 0 ? "À crédit, rien de payé"
+    : paye < total ? `Acompte ${francs(paye)} (${modes}), reste ${francs(total - paye)}`
+    : modes ? `Payé : ${modes}` : "Payé";
+  return {
+    titre: `vente de ${francs(total)}`,
+    texte: [
+      [client.trim(), ...items.slice(0, ARTICLES_MAX).map(i => `${i.qty} × ${abrege(i.nom)}`)].join(" · ")
+        + (autres > 0 ? ` + ${autres} autre${autres > 1 ? "s" : ""}` : ""),
+      `${reglement}${remise > 0 ? ` · Remise ${francs(remise)}` : ""} · ${reference}`,
+    ].join("\n"),
+  };
+}

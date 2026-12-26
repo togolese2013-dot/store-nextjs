@@ -14,6 +14,7 @@ import { CreanceError, parseEcheance } from "@/lib/creances";
 import { normaliserCode } from "@/lib/coupons";
 import { creerVente } from "@/lib/vente-creation";
 import { creerRetour, previewRetour } from "@/lib/retours";
+import { annonceVente } from "@/lib/notifications-regles";
 import { isModeVente } from "@/lib/ventes-regles";
 import { actorOf, parseCle, parseId, parseLignes, parseLignesDevis, parseLignesRetour, parseMontant, parsePacks, parsePaiements, parsePoints, parseText, parseVenduLe } from "../../lib/ventes-input";
 import { annulerVente, encaisserCommande, previewAnnulation, supprimerVente } from "@/lib/ventes";
@@ -146,12 +147,14 @@ router.post("/api/admin/ventes/factures", async (req, res) => {
       vendu_le:      parseVenduLe(body.vendu_le),
     }, actorOf(session));
 
+    const saved = await getFactureById(vente.id);
+    const items = (typeof saved?.items === "string" ? JSON.parse(saved.items) : saved?.items ?? []) as { nom: string; qty: number; total: number }[];
+    res.locals.annonce = annonceVente({ client: client_nom, reference: vente.reference, total, remise: Number(saved?.remise ?? 0), items, paiements });
+
     // Already saved by an earlier attempt: nothing more to announce
     if (vente.nouvelle) {
       emitAdminEvent("vente");
       emitAdminEvent("stock");
-      const saved = await getFactureById(vente.id);
-      const items = (typeof saved?.items === "string" ? JSON.parse(saved.items) : saved?.items ?? []) as { nom: string; qty: number; total: number }[];
       sendBoutiqueVenteNotif({
         telephone: client_tel!, nom: client_nom, reference: vente.reference, total,
         montant_acompte: saved?.montant_acompte != null ? Number(saved.montant_acompte) : null,

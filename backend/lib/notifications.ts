@@ -6,7 +6,7 @@ import type { AdminPermissions } from "@/lib/admin-permissions";
 import { CreanceError } from "@/lib/creances";
 import { db, formatPrice } from "@/lib/db";
 import { libelleAction, type Domaine } from "@/lib/journal-regles";
-import { activiteDe, isTypeNotification, NOTIFICATIONS, type TypeNotification } from "@/lib/notifications-regles";
+import { activiteDe, isTypeNotification, NOTIFICATIONS, type Annonce, type TypeNotification } from "@/lib/notifications-regles";
 import type { Compte } from "@/lib/ventes";
 import { adminEmitter } from "./admin-events";
 
@@ -161,12 +161,12 @@ export async function notifier(type: TypeNotification, notification: Notificatio
 }
 
 /** Tells the administrators what somebody else has just done. Never throws. */
-export async function notifierActivite(fait: { auteur: Personne & { nom: string }; action: string; domaine: Domaine; cible: string | null; details: string[]; /** What was acted on */ id?: unknown }): Promise<void> {
+export async function notifierActivite(fait: { auteur: Personne & { nom: string }; action: string; domaine: Domaine; cible: string | null; details: string[]; /** What was acted on */ id?: unknown; annonce?: Annonce }): Promise<void> {
   const activite = activiteDe(fait.action, fait.domaine, fait.id);
   if (!activite) return;
   await notifier(activite.type, {
-    titre: `${fait.auteur.nom} : ${libelleAction(fait.action)}`,
-    texte: [fait.cible, ...fait.details].filter(Boolean).join(", ").slice(0, 200),
+    titre: `${fait.auteur.nom.trim()} : ${fait.annonce?.titre ?? libelleAction(fait.action)}`,
+    texte: (fait.annonce?.texte ?? [fait.cible, ...fait.details].filter(Boolean).join(", ")).slice(0, fait.annonce ? 400 : 200),
     url:   activite.url,
     tag:   `activite-${randomUUID()}`, // each one is kept
   }, fait.auteur);

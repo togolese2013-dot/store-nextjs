@@ -5683,6 +5683,28 @@ function activiteDe(action, domaine, id) {
   }
 }
 var isTypeNotification = (value) => typeof value === "string" && Object.hasOwn(NOTIFICATIONS, value);
+var MODES = { especes: "esp\xE8ces", mix_by_yas: "Mixx by Yas", tmoney: "Mixx by Yas", moov_money: "Moov Money", virement_bancaire: "virement" };
+var ARTICLES_MAX = 2;
+var NOM_MAX = 45;
+var francs = (n) => `${Math.round(n).toLocaleString("fr-FR").replace(/[\u202f\u00a0]/g, " ")} F`;
+var abrege = (nom) => {
+  const court = nom.replace(/\s+/g, " ").trim();
+  return court.length > NOM_MAX ? `${court.slice(0, NOM_MAX - 1).trimEnd()}\u2026` : court;
+};
+function annonceVente(vente) {
+  const { client, reference, total: total2, remise, items, paiements } = vente;
+  const autres = items.length - ARTICLES_MAX;
+  const paye = paiements.reduce((sum2, p) => sum2 + p.montant, 0);
+  const modes = [...new Set(paiements.filter((p) => p.montant > 0).map((p) => MODES[p.mode] ?? p.mode))].join(" et ");
+  const reglement = paye <= 0 && total2 > 0 ? "\xC0 cr\xE9dit, rien de pay\xE9" : paye < total2 ? `Acompte ${francs(paye)} (${modes}), reste ${francs(total2 - paye)}` : modes ? `Pay\xE9 : ${modes}` : "Pay\xE9";
+  return {
+    titre: `vente de ${francs(total2)}`,
+    texte: [
+      [client.trim(), ...items.slice(0, ARTICLES_MAX).map((i) => `${i.qty} \xD7 ${abrege(i.nom)}`)].join(" \xB7 ") + (autres > 0 ? ` + ${autres} autre${autres > 1 ? "s" : ""}` : ""),
+      `${reglement}${remise > 0 ? ` \xB7 Remise ${francs(remise)}` : ""} \xB7 ${reference}`
+    ].join("\n")
+  };
+}
 
 // lib/admin-events.ts
 var import_events = require("events");
@@ -5834,8 +5856,8 @@ async function notifierActivite(fait) {
   const activite = activiteDe(fait.action, fait.domaine, fait.id);
   if (!activite) return;
   await notifier(activite.type, {
-    titre: `${fait.auteur.nom} : ${libelleAction(fait.action)}`,
-    texte: [fait.cible, ...fait.details].filter(Boolean).join(", ").slice(0, 200),
+    titre: `${fait.auteur.nom.trim()} : ${fait.annonce?.titre ?? libelleAction(fait.action)}`,
+    texte: (fait.annonce?.texte ?? [fait.cible, ...fait.details].filter(Boolean).join(", ")).slice(0, fait.annonce ? 400 : 200),
     url: activite.url,
     tag: `activite-${(0, import_crypto3.randomUUID)()}`
     // each one is kept
@@ -6074,7 +6096,7 @@ async function suivre(action, req, res) {
         const domaine = connue?.[0] ?? "reglages";
         const details = precision.details ?? (action === "post /settings" ? [] : avant && apres && !same(avant, apres) && !req.method.startsWith("POST") ? comparer(avant, apres) : saisie(body));
         await noterAction({ ...auteur, domaine, action, cible, details });
-        void notifierActivite({ auteur: { compte: auteur.compte, id: auteur.auteur_id, nom: auteur.auteur_nom }, action, domaine, cible, details, id: id ?? reponse?.id });
+        void notifierActivite({ auteur: { compte: auteur.compte, id: auteur.auteur_id, nom: auteur.auteur_nom }, action, domaine, cible, details, id: id ?? reponse?.id, annonce: res.locals.annonce });
         await surveiller({ auteur, action, cible, avant, apres, body });
       })().catch((err) => console.error("[journal]", action, err instanceof Error ? err.message : err));
     });
@@ -9074,19 +9096,19 @@ async function getHistoriquePoints(clientId2) {
       [clientId2]
     )
   ]);
-  const francs2 = (n) => `${n.toLocaleString("fr-FR")} F`;
+  const francs3 = (n) => `${n.toLocaleString("fr-FR")} F`;
   const lignes = ventes.flatMap((v) => [
     ...Number(v.points_gagnes) > 0 ? [{
       cle: `g${v.id}`,
       titre: `Achat ${v.reference}`,
-      detail: `${francs2(Number(v.net))} pay\xE9s`,
+      detail: `${francs3(Number(v.net))} pay\xE9s`,
       date: v.date,
       points: Number(v.points_gagnes)
     }] : [],
     ...Number(v.points_utilises) > 0 ? [{
       cle: `u${v.id}`,
       titre: "Points utilis\xE9s",
-      detail: `${francs2(valeurPoints(Number(v.points_utilises)))} de r\xE9duction`,
+      detail: `${francs3(valeurPoints(Number(v.points_utilises)))} de r\xE9duction`,
       date: v.date,
       points: -Number(v.points_utilises)
     }] : []
@@ -9909,11 +9931,12 @@ router6.post("/api/admin/ventes/factures", async (req, res) => {
       attente_id: parseId(body.attente_id),
       vendu_le: parseVenduLe(body.vendu_le)
     }, actorOf(session));
+    const saved = await getFactureById(vente.id);
+    const items = typeof saved?.items === "string" ? JSON.parse(saved.items) : saved?.items ?? [];
+    res.locals.annonce = annonceVente({ client: client_nom, reference: vente.reference, total: total2, remise: Number(saved?.remise ?? 0), items, paiements });
     if (vente.nouvelle) {
       emitAdminEvent("vente");
       emitAdminEvent("stock");
-      const saved = await getFactureById(vente.id);
-      const items = typeof saved?.items === "string" ? JSON.parse(saved.items) : saved?.items ?? [];
       sendBoutiqueVenteNotif({
         telephone: client_tel,
         nom: client_nom,
@@ -15251,8 +15274,8 @@ var assistant_default = router32;
 var import_express34 = __toESM(require("express"));
 init_creances();
 var router33 = import_express34.default.Router();
-var francs = (n) => `${String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, " ")} FCFA`;
-var dire = (p) => [`Mois : ${p.mois.split("-").reverse().join("/")}`, `Montant : ${francs(p.montant)}`];
+var francs2 = (n) => `${String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, " ")} FCFA`;
+var dire = (p) => [`Mois : ${p.mois.split("-").reverse().join("/")}`, `Montant : ${francs2(p.montant)}`];
 router33.post("/api/admin/commissions/valider", handle(async (req, session, res) => {
   const { type, compte } = req.body ?? {};
   const id = requireId(req.body?.id), mois = parseMois(req.body?.mois), montant = parseMontant(req.body?.montant, "Montant");
