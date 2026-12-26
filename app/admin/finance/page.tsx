@@ -1,5 +1,5 @@
 import { apiGet } from "@/lib/api";
-import CaisseDetail from "@/components/admin/CaisseDetail";
+import CaisseVendeur from "@/components/admin/CaisseVendeur";
 import { hasCaisse } from "@/lib/caisse-acces";
 import { hasPageAccess } from "@/lib/admin-permissions";
 import FinanceManager from "@/components/admin/FinanceManagerClient";
@@ -14,7 +14,7 @@ export default async function FinancePage() {
 
   // A seller only sees their own till (checked again by the API)
   if (session && hasCaisse(session.role, session.permissions)) {
-    return <CaisseDetail canDepenser={hasPageAccess(session.role, session.permissions, "boutique", "finance")} />;
+    return <CaisseVendeur canDepenser={hasPageAccess(session.role, session.permissions, "boutique", "finance")} />;
   }
 
   if (!["super_admin", "admin"].includes(session?.role ?? "")) {

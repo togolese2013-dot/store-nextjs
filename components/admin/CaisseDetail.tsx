@@ -1,20 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeftRight, ArrowUpRight, ChevronLeft, Loader2, Lock, ShoppingCart, Smartphone, Wallet } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, Loader2, Lock, ShoppingCart, Smartphone, Wallet } from "lucide-react";
 import type { FinanceEntry } from "@/lib/admin-db";
-import type { CaisseId, CaisseResume, CompteVendeur, Remise, VenteCaisse } from "@/lib/caisses";
+import type { CaisseResume, Remise, VenteCaisse } from "@/lib/caisses";
 import type { Cloture } from "@/lib/clotures";
-import { nomSemaine, type Rappel } from "@/lib/semaine-caisse";
 import { formatPrice } from "@/lib/utils";
-import { ComptageModal, RemiseModal } from "@/components/admin/CaisseFenetres";
-import { Chargement, Erreur, Flash } from "@/components/admin/Fenetre";
+import { Chargement, Erreur } from "@/components/admin/Fenetre";
 import { CONTROL } from "@/components/admin/FilterBar";
-import { EcritureModal, TransfertModal } from "@/components/admin/FinanceModals";
 import FinanceTable, { compteLabel, jourLabel } from "@/components/admin/FinanceTable";
 import { MOBILE_CARDS } from "@/components/admin/mobileCards";
 import PageHeader from "@/components/admin/PageHeader";
-import { CARD, EMPTY, PRIMARY, ROW_CARDS, SECONDARY, TABLE_BOX, TD, TH, TH_END, THEAD } from "@/components/admin/ui";
+import { CARD, EMPTY, ROW_CARDS, SECONDARY, TABLE_BOX, TD, TH, TH_END, THEAD } from "@/components/admin/ui";
 import { useAdminSSE } from "@/components/admin/useAdminSSE";
 import { Carte } from "@/components/admin/VentesStats";
 import { AMBER, GREEN, RED, Tag } from "@/components/admin/VentesTable";
@@ -49,22 +46,21 @@ const REMISES = {
   refusee: { label: "Pas reçu",   color: RED },
 };
 
-function Solde({ caisse, mienne, onRemettre }: { caisse: CaisseResume; mienne: boolean; onRemettre?: () => void }) {
-  const { periode, semaine } = caisse;
+function Solde({ caisse }: { caisse: CaisseResume }) {
+  const { periode } = caisse;
   const lignes: [string, string][] = [
-    [semaine ? "Au début de la semaine" : "Au début de la journée", formatPrice(periode.debut).replace("-", "− ")],
+    ["Au début de la journée", formatPrice(periode.debut).replace("-", "− ")],
     ["Ventes en espèces", signed(periode.ventes)],
     ["Rentrées (anciennes ventes)", signed(periode.encaissements)],
     ["Dépenses en espèces", `− ${formatPrice(periode.depenses)}`],
     ...(Math.abs(periode.transferts) >= 0.01 ? [["Transferts", signed(periode.transferts)] as [string, string]] : []),
-    ...(Math.abs(periode.autres) >= 0.01 ? [[caisse.id === null ? "Remises et autres" : "Remises", signed(periode.autres)] as [string, string]] : []),
+    ...(Math.abs(periode.autres) >= 0.01 ? [["Remises et autres", signed(periode.autres)] as [string, string]] : []),
   ];
   return (
     <div className="flex flex-col bg-emerald-800 text-white rounded-[12px] p-4 sm:p-5">
-      <p className="text-sm text-emerald-100">{mienne ? "Dans ma caisse, en espèces" : "En espèces"}</p>
+      <p className="text-sm text-emerald-100">En espèces</p>
       <p className="mt-0.5 text-3xl font-bold tabular-nums whitespace-nowrap">{formatPrice(caisse.solde).replace("-", "− ")}</p>
-      <p className="mt-1 text-xs text-emerald-100">{signed(periode.ventes + periode.encaissements - periode.depenses + periode.transferts)} {semaine ? "cette semaine" : "aujourd'hui"}</p>
-      {semaine && <p className="mt-1 text-xs text-emerald-100">{nomSemaine(semaine)}</p>}
+      <p className="mt-1 text-xs text-emerald-100">{signed(periode.ventes + periode.encaissements - periode.depenses + periode.transferts)} aujourd&apos;hui</p>
       <dl className="mt-auto pt-4 space-y-1 text-sm">
         {lignes.map(([label, value]) => (
           <div key={label} className="flex items-center justify-between gap-3">
@@ -72,60 +68,6 @@ function Solde({ caisse, mienne, onRemettre }: { caisse: CaisseResume; mienne: b
           </div>
         ))}
       </dl>
-      {onRemettre && (
-        <button type="button" onClick={onRemettre} disabled={caisse.solde - caisse.en_attente <= 0}
-          className="mt-4 h-11 w-full rounded-[10px] bg-white text-emerald-900 text-sm font-bold hover:bg-emerald-50 disabled:opacity-60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300">
-          Remettre l&apos;argent
-        </button>
-      )}
-    </div>
-  );
-}
-
-/** The accounts shared by the shop: what they hold, and what this seller did on them. */
-function Comptes({ comptes, mienne }: { comptes: CompteVendeur[]; mienne: boolean }) {
-  return (
-    <section aria-label="Mixx, Moov et virement" className="grid grid-cols-1 md:grid-cols-3 gap-2 sm:gap-3">
-      {comptes.map(c => (
-        <div key={c.mode} className={`${CARD} min-w-0 p-4`}>
-          <div className="flex md:block items-baseline justify-between gap-3">
-            <h2 className="font-bold text-slate-900">{compteLabel(c.mode)}</h2>
-            <p className="text-lg font-bold text-slate-900 tabular-nums whitespace-nowrap">{formatPrice(c.disponible).replace("-", "− ")}</p>
-          </div>
-          <p className="text-xs text-slate-500 max-md:text-right">Disponible, toute la boutique</p>
-          <dl className="mt-3 pt-3 border-t border-slate-100 space-y-1 text-sm text-slate-600">
-            {([
-              [mienne ? "J'ai encaissé" : "Encaissé", signed(c.encaisse)],
-              [mienne ? "J'ai dépensé" : "Dépensé", `− ${formatPrice(c.depense)}`],
-              ...(Math.abs(c.transfere) >= 0.01 ? [[mienne ? "J'ai transféré" : "Transféré", signed(c.transfere)]] : []),
-            ]).map(([label, value]) => (
-              <div key={label} className="flex justify-between gap-3"><dt>{label}</dt><dd className="tabular-nums whitespace-nowrap">{value}</dd></div>
-            ))}
-            <div className="flex justify-between gap-3 font-bold text-slate-900">
-              <dt>{mienne ? "Mon total de la semaine" : "Total de la semaine"}</dt><dd className="tabular-nums whitespace-nowrap">{signed(c.encaisse - c.depense + c.transfere)}</dd>
-            </div>
-          </dl>
-        </div>
-      ))}
-    </section>
-  );
-}
-
-/** What is left to do at the end of the week. Stays until it is done. */
-function RappelSemaine({ rappel, mienne, onRemettre, onCompter }: { rappel: Rappel; mienne: boolean; onRemettre: () => void; onCompter: () => void }) {
-  const { montant, cloture, retard, semaine } = rappel;
-  return (
-    <div className={`flex flex-wrap items-center gap-3 px-4 py-3 rounded-[12px] text-sm ${retard ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-900"}`}>
-      <div className="flex-1 min-w-[200px]">
-        <p className="font-bold">{montant > 0 ? `${formatPrice(montant)} à remettre` : "Caisse à clôturer"}</p>
-        <p>{nomSemaine(semaine)}{retard ? ", terminée" : ""}{montant > 0 && cloture ? ". La caisse est aussi à clôturer" : ""}.</p>
-      </div>
-      {mienne && (
-        <div className="flex flex-wrap gap-2">
-          {montant > 0 && <button type="button" onClick={onRemettre} className={PRIMARY}>Remettre l&apos;argent</button>}
-          {cloture && <button type="button" onClick={onCompter} className={montant > 0 ? `${SECONDARY} bg-white` : PRIMARY}>Clôturer ma caisse</button>}
-        </div>
-      )}
     </div>
   );
 }
@@ -166,7 +108,7 @@ function Ventes({ items }: { items: VenteCaisse[] }) {
   );
 }
 
-function Remises({ items, avecNom }: { items: Remise[]; avecNom: boolean }) {
+export function Remises({ items, avecNom = false }: { items: Remise[]; avecNom?: boolean }) {
   return (
     <ul className={`${CARD} px-4 divide-y divide-slate-100`}>
       {items.map(r => (
@@ -184,7 +126,7 @@ function Remises({ items, avecNom }: { items: Remise[]; avecNom: boolean }) {
   );
 }
 
-function Clotures({ items }: { items: Cloture[] }) {
+export function Clotures({ items }: { items: Cloture[] }) {
   return (
     <div className={TABLE_BOX}>
       <table className={`${MOBILE_CARDS} ${ROW_CARDS} w-full text-sm`}>
@@ -213,36 +155,25 @@ function Clotures({ items }: { items: Cloture[] }) {
   );
 }
 
-function Liste({ page, avecNom }: { page: Page; avecNom: boolean }) {
+function Liste({ page }: { page: Page }) {
   switch (page.onglet) {
     case "ventes":   return <Ventes items={page.items} />;
     case "rentrees":
     case "transferts":
     case "depenses": return <FinanceTable items={page.items} canCorrect={false} onEdit={() => {}} onDelete={() => {}} />;
-    case "remises":  return <Remises items={page.items} avecNom={avecNom} />;
+    case "remises":  return <Remises items={page.items} avecNom />;
     case "clotures": return <Clotures items={page.items} />;
   }
 }
 
-interface Props {
-  /** Left out: the seller's own till, with its actions. Given: read by an administrator. */
-  cible?:       CaisseId;
-  canDepenser?: boolean;
-  onBack?:      () => void;
-}
-
-/** One till: its cash, its day and its lists. */
-export default function CaisseDetail({ cible, canDepenser = false, onBack }: Props) {
-  const mienne = cible === undefined;
+/** The main till, read by an administrator: its cash, its day and its lists. */
+export default function CaisseDetail({ onBack }: { onBack: () => void }) {
   const [caisse,  setCaisse]  = useState<CaisseResume | null>(null);
-  const [comptes, setComptes] = useState<CompteVendeur[]>([]);
   const [page,    setPage]    = useState<Page | null>(null);
   const [total,   setTotal]   = useState(0);
   const [onglet,  setOnglet]  = useState<Onglet>("ventes");
   const [error,   setError]   = useState("");
-  const [flash,   setFlash]   = useState("");
   const [more,    setMore]    = useState(false);
-  const [fenetre, setFenetre] = useState<"depense" | "transfert" | "remise" | "comptage" | null>(null);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
 
@@ -252,14 +183,12 @@ export default function CaisseDetail({ cible, canDepenser = false, onBack }: Pro
     pending.current = controller;
     setError("");
     setMore(!!previous);
-    const params = new URLSearchParams({ onglet: o, offset: String(previous?.items.length ?? 0) });
-    if (cible !== undefined) params.set("id", cible === null ? "principale" : String(cible));
+    const params = new URLSearchParams({ id: "principale", onglet: o, offset: String(previous?.items.length ?? 0) });
     try {
       const res  = await fetch(`/api/admin/finance/caisse?${params}`, { signal: controller.signal });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error);
       setCaisse(body.caisse);
-      setComptes(body.comptes ?? []);
       setTotal(body.total);
       setPage({ onglet: o, items: [...(previous?.items ?? []), ...body.items] } as Page);
     } catch (err) {
@@ -267,7 +196,7 @@ export default function CaisseDetail({ cible, canDepenser = false, onBack }: Pro
       setError(err instanceof Error && !(err instanceof TypeError) && err.message ? err.message : "La caisse n'a pas pu être chargée. Vérifiez la connexion puis réessayez.");
     }
     setMore(false);
-  }, [cible]);
+  }, []);
 
   useEffect(() => { load(onglet); }, [load, onglet]);
 
@@ -283,63 +212,39 @@ export default function CaisseDetail({ cible, canDepenser = false, onBack }: Pro
     return () => { off(); clearTimeout(timer); };
   }, [subscribe, load, onglet]);
 
-  const close = useCallback(() => setFenetre(null), []);
-  function saved(message: string) {
-    const next: Onglet = fenetre === "depense" ? "depenses" : fenetre === "transfert" ? "transferts" : fenetre === "remise" ? "remises" : "clotures";
-    setFenetre(null);
-    setFlash(message);
-    setTimeout(() => setFlash(""), 3500);
-    if (next === onglet) load(next); else setOnglet(next);
-  }
-
-  const header = mienne
-    ? <PageHeader title="Ma caisse" {...(canDepenser && {
-        ctaLabel: "Nouvelle dépense", ctaShortLabel: "Dépense", onCtaClick: () => setFenetre("depense"),
-        extra: <button type="button" onClick={() => setFenetre("transfert")} className={SECONDARY}><ArrowLeftRight className="w-4 h-4" /> Transfert</button>,
-      })} />
-    : <PageHeader title={caisse ? (caisse.id === null ? caisse.nom : `Caisse de ${caisse.nom}`) : "Caisse"}
-        extra={<button type="button" onClick={onBack} className={SECONDARY}><ChevronLeft className="w-4 h-4" /> Toutes les caisses</button>} />;
+  const header = <PageHeader title="Caisse principale"
+    extra={<button type="button" onClick={onBack} className={SECONDARY}><ChevronLeft className="w-4 h-4" /> Toutes les caisses</button>} />;
 
   if (!caisse) return <div className="space-y-5">{header}{error ? <Erreur message={error} onRetry={() => load(onglet)} /> : <Chargement />}</div>;
 
-  const { periode, semaine, rappel, derniere_cloture: cloture } = caisse;
-  const duree = semaine ? "de la semaine" : "du jour";
-  const de = mienne ? "Mes " : "", current = ONGLETS.find(o => o.key === onglet)!;
-  const titre = (text: string) => (mienne ? `${de}${text}` : text[0].toUpperCase() + text.slice(1));
-  const disponibles = Object.fromEntries([["especes", caisse.solde - caisse.en_attente], ...comptes.map(c => [c.mode, c.disponible])]);
+  const { periode, derniere_cloture: cloture } = caisse;
+  const current = ONGLETS.find(o => o.key === onglet)!;
   const ready = page?.onglet === onglet;
   const anciennes = periode.encaissements + periode.encaissements_autres;
 
   return (
     <div className="space-y-5">
-      <Flash message={flash} />
       {header}
 
-      {rappel && <RappelSemaine rappel={rappel} mienne={mienne} onRemettre={() => setFenetre("remise")} onCompter={() => setFenetre("comptage")} />}
-
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-2 sm:gap-3">
-        <Solde caisse={caisse} mienne={mienne} onRemettre={mienne ? () => setFenetre("remise") : undefined} />
+        <Solde caisse={caisse} />
         <div className="grid grid-cols-2 gap-2 sm:gap-3">
-          <Carte title={titre(`ventes ${duree}`)} icon={ShoppingCart} value={formatPrice(periode.ventes + periode.autres_modes - periode.encaissements_autres)}>
+          <Carte title="Ventes du jour" icon={ShoppingCart} value={formatPrice(periode.ventes + periode.autres_modes - periode.encaissements_autres)}>
             <p className="mt-1 text-xs text-slate-500">{periode.paiements ? plural(periode.paiements, "paiement reçu") : "Aucun paiement reçu"}</p>
             {anciennes > 0 && <p className="text-xs text-slate-500">Rentrées : {formatPrice(anciennes)} d&apos;anciennes ventes</p>}
           </Carte>
-          <Carte title={titre(`dépenses ${duree}`)} icon={ArrowUpRight} value={formatPrice(periode.depenses + periode.depenses_autres)}>
+          <Carte title="Dépenses du jour" icon={ArrowUpRight} value={formatPrice(periode.depenses + periode.depenses_autres)}>
             <p className="mt-1 text-xs text-slate-500">{periode.nb_depenses ? plural(periode.nb_depenses, "dépense") : "Aucune dépense"}</p>
             {periode.depenses_autres > 0 && <p className="text-xs text-slate-500">Dont {formatPrice(periode.depenses_autres)} hors espèces</p>}
           </Carte>
-          {caisse.id === null && <Carte title={periode.virement ? "Mixx, Moov et virement" : `Mixx et Moov ${duree}`} icon={Smartphone} value={formatPrice(periode.autres_modes)}>
+          <Carte title={periode.virement ? "Mixx, Moov et virement" : "Mixx et Moov du jour"} icon={Smartphone} value={formatPrice(periode.autres_modes)}>
             <p className="mt-1 text-xs text-slate-500">Déjà sur les comptes de la boutique</p>
-          </Carte>}
-          <div className={caisse.id === null ? "contents" : "col-span-2 grid"}><Carte title={mienne ? "Ma dernière clôture" : "Dernière clôture"} icon={Lock} value={cloture ? quand(cloture.created_at) : "Jamais faite"}>
-            {mienne
-              ? <button type="button" onClick={() => setFenetre("comptage")} className="mt-1 text-left text-xs text-slate-500 underline underline-offset-2 hover:text-slate-800">Compter ma caisse</button>
-              : cloture && <p className={`mt-1 text-xs ${Math.abs(cloture.ecart) < 0.01 ? "text-slate-500" : "font-semibold text-red-700"}`}>{Math.abs(cloture.ecart) < 0.01 ? "Compte juste" : `Écart ${signed(cloture.ecart)}`}</p>}
-          </Carte></div>
+          </Carte>
+          <Carte title="Dernière clôture" icon={Lock} value={cloture ? quand(cloture.created_at) : "Jamais faite"}>
+            {cloture && <p className={`mt-1 text-xs ${Math.abs(cloture.ecart) < 0.01 ? "text-slate-500" : "font-semibold text-red-700"}`}>{Math.abs(cloture.ecart) < 0.01 ? "Compte juste" : `Écart ${signed(cloture.ecart)}`}</p>}
+          </Carte>
         </div>
       </div>
-
-      {comptes.length > 0 && <Comptes comptes={comptes} mienne={mienne} />}
 
       <div role="group" aria-label="Affichage" className="grid grid-cols-3 gap-1.5 sm:flex sm:gap-2">
         {ONGLETS.map(o => (
@@ -350,19 +255,12 @@ export default function CaisseDetail({ cible, canDepenser = false, onBack }: Pro
         ))}
       </div>
 
-      {mienne && onglet === "remises" && caisse.en_attente > 0 && (
-        <div className="px-4 py-3 rounded-[12px] bg-amber-100 text-amber-900 text-sm">
-          <p className="font-bold">{formatPrice(caisse.en_attente)} en attente</p>
-          <p>Votre caisse baissera quand un responsable confirmera.</p>
-        </div>
-      )}
-
       {error && <Erreur message={error} onRetry={() => load(onglet)} />}
       {!ready ? !error && <Chargement /> : page.items.length === 0 ? (
         <div className={EMPTY}><Wallet className="w-10 h-10 opacity-30" /><p className="font-semibold">{current.vide}</p></div>
       ) : (
         <>
-          <Liste page={page} avecNom={caisse.id === null} />
+          <Liste page={page} />
           {page.items.length < total && (
             <button type="button" disabled={more} onClick={() => load(onglet, page)} className={`${SECONDARY} w-full sm:w-auto`}>
               {more && <Loader2 className="w-4 h-4 animate-spin" />} Voir plus
@@ -370,11 +268,6 @@ export default function CaisseDetail({ cible, canDepenser = false, onBack }: Pro
           )}
         </>
       )}
-
-      {fenetre === "depense"  && <EcritureModal initialType="depense" caisseSeule disponibles={disponibles} onClose={close} onSaved={saved} />}
-      {fenetre === "transfert" && <TransfertModal disponibles={disponibles} onClose={close} onSaved={saved} />}
-      {fenetre === "remise"   && <RemiseModal   caisse={caisse} onClose={close} onSaved={saved} onStale={() => load(onglet)} />}
-      {fenetre === "comptage" && <ComptageModal caisse={caisse} onClose={close} onSaved={saved} onStale={() => load(onglet)} />}
     </div>
   );
 }

@@ -8,6 +8,7 @@ import type { FinanceListType, FinanceMois } from "@/lib/finance";
 import { CATEGORIES_DEPENSE, SANS_CATEGORIE } from "@/lib/finance-categories";
 import { formatPrice } from "@/lib/utils";
 import CaisseDetail from "@/components/admin/CaisseDetail";
+import CaisseVendeur from "@/components/admin/CaisseVendeur";
 import CaissesCartes, { RemisesEnAttente } from "@/components/admin/CaissesCartes";
 import ClotureCaisse from "@/components/admin/ClotureCaisse";
 import FilterBar, { CONTROL, FIELD } from "@/components/admin/FilterBar";
@@ -139,7 +140,10 @@ export default function FinanceManager({ initialData, canCorrect, canClose }: Pr
     load(next);
   }
 
-  if (caisse !== undefined) return <CaisseDetail cible={caisse} onBack={() => { setCaisse(undefined); load(view, true); }} />;
+  if (caisse !== undefined) {
+    const back = () => { setCaisse(undefined); load(view, true); };
+    return caisse === null ? <CaisseDetail onBack={back} /> : <CaisseVendeur id={caisse} onBack={back} />;
+  }
 
   const { filters }  = view;
   const base         = defaults();

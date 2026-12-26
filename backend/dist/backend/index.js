@@ -8756,28 +8756,67 @@ async function listCaisses() {
     ...equipe.map((u) => ({ caisse: resume(Number(u.id), String(u.nom)), active: !!u.actif && hasCaisse("staff", parsePermissions(u.permissions)) })).filter(({ caisse, active }) => active || Math.abs(caisse.solde) >= 0.01 || caisse.en_attente > 0).map(({ caisse }) => caisse)
   ];
 }
+var compteSql = (column) => `IF(e.${column} = 'tmoney', 'mix_by_yas', COALESCE(e.${column}, 'especes'))`;
+var OPERATIONS_SQL = `
+  SELECT e.id, e.type, e.date_entree, e.created_at, e.categorie, e.description, e.facture_id, FALSE AS don,
+         ${compteSql("mode_paiement")} AS mode, IF(e.type = 'transfert', ${compteSql("compte_destination")}, NULL) AS autre,
+         IF(e.type IN ('caisse', 'rentree', 'vente'), e.montant, -e.montant) AS montant
+  FROM finance_entries e WHERE e.caisse_id = ?
+  UNION ALL
+  SELECT e.id, e.type, e.date_entree, e.created_at, e.categorie, e.description, e.facture_id, e.caisse_destination IS NOT NULL,
+         ${compteSql("compte_destination")}, ${compteSql("mode_paiement")}, e.montant
+  FROM finance_entries e
+  WHERE e.type = 'transfert' AND e.compte_destination IS NOT NULL
+    AND COALESCE(e.caisse_destination, IF(${compteSql("mode_paiement")} = 'especes' AND e.compte_destination = 'especes', NULL, e.caisse_id)) = ?`;
 async function listComptesVendeur(staffId) {
   await ensureCaissesSchema();
   const jour = today();
-  const [soldes, [rows]] = await Promise.all([
+  const [caisse, boutique, [rows]] = await Promise.all([
+    getAttendu(staffId),
     getAttendu(null),
     db.query(
-      `SELECT mode, SUM(IF(type = 'vente', montant, 0)) AS encaisse, SUM(IF(type = 'depense', montant, 0)) AS depense,
-              SUM(CASE type WHEN 'sortie' THEN -montant WHEN 'entree' THEN montant ELSE 0 END) AS transfere
-       FROM (
-         SELECT IF(mode_paiement = 'tmoney', 'mix_by_yas', mode_paiement) AS mode, IF(type = 'transfert', 'sortie', type) AS type, montant
-         FROM finance_entries WHERE caisse_id = ? AND date_entree BETWEEN ? AND ?
-         UNION ALL
-         SELECT IF(compte_destination = 'tmoney', 'mix_by_yas', compte_destination), 'entree', montant
-         FROM finance_entries WHERE type = 'transfert' AND caisse_id = ? AND date_entree BETWEEN ? AND ?
-       ) m GROUP BY mode`,
-      [staffId, lundiDe(jour), jour, staffId, lundiDe(jour), jour]
+      `SELECT mode, SUM(IF(type = 'vente' OR montant > 0, montant, 0)) AS entrees, SUM(IF(type <> 'vente' AND montant < 0, -montant, 0)) AS sorties
+       FROM (${OPERATIONS_SQL}) o WHERE date_entree BETWEEN ? AND ? GROUP BY mode`,
+      [staffId, staffId, lundiDe(jour), jour]
     )
   ]);
-  return ["mix_by_yas", "moov_money", "virement_bancaire"].map((mode) => {
+  return CLOTURE_MODES.map((mode) => {
     const r = rows.find((row) => row.mode === mode);
-    return { mode, disponible: soldes[mode], encaisse: Number(r?.encaisse ?? 0), depense: Number(r?.depense ?? 0), transfere: Number(r?.transfere ?? 0) };
+    return { mode, disponible: (mode === "especes" ? caisse : boutique)[mode], entrees: Number(r?.entrees ?? 0), sorties: Number(r?.sorties ?? 0) };
   });
+}
+async function listOperations(staffId, mode, offset) {
+  await ensureCaissesSchema();
+  const params = [staffId, staffId, mode];
+  const [[rows], [[count]]] = await Promise.all([
+    db.query(
+      `SELECT e.*, ${ENCAISSEMENT_SQL} AS encaissement, f.reference, f.client_nom
+       FROM (${OPERATIONS_SQL}) e LEFT JOIN factures f ON f.id = e.facture_id
+       WHERE e.mode = ? ORDER BY e.date_entree DESC, e.id DESC LIMIT ${PAGE} OFFSET ${Number(offset)}`,
+      params
+    ),
+    db.query(`SELECT COUNT(*) AS total FROM (${OPERATIONS_SQL}) e WHERE e.mode = ?`, params)
+  ]);
+  const genre = (r) => {
+    if (r.type === "vente") return r.encaissement ? "encaissement" : Number(r.montant) < 0 ? "annulation" : "vente";
+    if (r.type === "transfert") return r.don ? "don" : r.mode === r.autre ? "remise" : "transfert";
+    return r.type === "depense" ? "depense" : "rentree";
+  };
+  return {
+    total: Number(count.total),
+    items: rows.map((r) => ({
+      id: Number(r.id),
+      genre: genre(r),
+      date_entree: r.date_entree,
+      created_at: r.created_at,
+      client: r.client_nom,
+      reference: r.reference,
+      categorie: r.categorie,
+      description: r.description,
+      autre: r.autre,
+      montant: Number(r.montant)
+    }))
+  };
 }
 async function listVentesCaisse(caisse, offset) {
   await ensureCaissesSchema();
@@ -11711,7 +11750,9 @@ router10.get("/api/admin/finance/caisse", guarded2(canUseCaisse, async (req, res
   const id = parseCaisse(session, req.query.id);
   const onglet = ONGLETS.find((o) => o === req.query.onglet) ?? "ventes";
   const offset = Math.max(0, Math.trunc(Number(req.query.offset)) || 0);
+  const compte = req.query.compte;
   const list = async () => {
+    if (id !== null && isMode2(compte)) return listOperations(id, compte, offset);
     if (onglet === "ventes") return listVentesCaisse(id, offset);
     if (onglet === "rentrees") return listFinance({ type: "rentree", caisse: id, limit: PAGE, offset });
     if (onglet === "depenses") return listFinance({ type: "depense", caisse: id, limit: PAGE, offset });
@@ -11720,10 +11761,10 @@ router10.get("/api/admin/finance/caisse", guarded2(canUseCaisse, async (req, res
     const { clotures } = await getClotures(id);
     return { items: clotures, total: clotures.length };
   };
-  const [caisses, comptes, page] = await Promise.all([listCaisses(), id === null ? [] : listComptesVendeur(id), list()]);
+  const [caisses, soldes, page] = await Promise.all([listCaisses(), id === null ? [] : listComptesVendeur(id), list()]);
   const caisse = caisses.find((c) => c.id === id);
   if (!caisse) throw new CreanceError("Caisse introuvable.", 404);
-  res.json({ caisse, comptes, ...page });
+  res.json({ caisse, soldes, ...page });
 }));
 router10.post("/api/admin/finance/remises", guarded2(hasOwnCaisse, async (req, res, session) => {
   const note = parseDescription(req.body?.note);

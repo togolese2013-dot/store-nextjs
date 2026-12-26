@@ -109,17 +109,18 @@ function Disponible({ compte, disponibles }: { compte: string; disponibles?: Dis
 }
 interface WindowProps { onClose: () => void; onSaved: (message: string) => void }
 
-export function EcritureModal({ initialType, entry, caisseSeule = false, disponibles, onClose, onSaved }: WindowProps & {
+export function EcritureModal({ initialType, entry, caisseSeule = false, compteInitial = "especes", disponibles, onClose, onSaved }: WindowProps & {
   initialType:  "depense" | "rentree";
   entry?:       FinanceEntry;
   /** Seller: expenses only, paid in cash from their own till or from an account of the shop */
   caisseSeule?: boolean;
+  compteInitial?: string;
   disponibles?: Disponibles;
 }) {
   const [type,        setType]        = useState(initialType);
   const [montant,     setMontant]     = useState(entry ? String(entry.montant) : "");
   const [categorie,   setCategorie]   = useState(entry?.categorie ?? "");
-  const [compte,      setCompte]      = useState<string>(entry?.mode_paiement === "tmoney" ? "mix_by_yas" : entry?.mode_paiement ?? "especes");
+  const [compte,      setCompte]      = useState<string>(entry?.mode_paiement === "tmoney" ? "mix_by_yas" : entry?.mode_paiement ?? compteInitial);
   const [description, setDescription] = useState(entry?.description ?? "");
   const isDepense = type === "depense";
 
@@ -171,9 +172,9 @@ export function EcritureModal({ initialType, entry, caisseSeule = false, disponi
 }
 
 /** `vendeurs`: tills an administrator can give money to. Left out for a seller. */
-export function TransfertModal({ vendeurs = [], disponibles, onClose, onSaved }: WindowProps & { vendeurs?: Vendeur[]; disponibles?: Disponibles }) {
-  const [source,      setSource]      = useState("especes");
-  const [destination, setDestination] = useState("mix_by_yas");
+export function TransfertModal({ vendeurs = [], compteInitial = "especes", disponibles, onClose, onSaved }: WindowProps & { vendeurs?: Vendeur[]; compteInitial?: string; disponibles?: Disponibles }) {
+  const [source,      setSource]      = useState(compteInitial);
+  const [destination, setDestination] = useState(compteInitial === "especes" ? "mix_by_yas" : "especes");
   const [montant,     setMontant]     = useState("");
   const [description, setDescription] = useState("");
   const vendeur = vendeurs.find(v => `caisse-${v.id}` === destination);

@@ -9,7 +9,7 @@ import {
 } from "@/lib/admin-db";
 import { hasCaisse } from "@/lib/caisse-acces";
 import {
-  depenserCompte, donner, isDonEntry, isRemiseEntry, isVenteEntry, listCaisses, listComptesVendeur, listRemises, listRemisesEnAttente, listVentesCaisse, PAGE, remettre, repondreRemise, supprimerEcriture, transferer,
+  depenserCompte, donner, isDonEntry, isRemiseEntry, isVenteEntry, listCaisses, listComptesVendeur, listOperations, listRemises, listRemisesEnAttente, listVentesCaisse, PAGE, remettre, repondreRemise, supprimerEcriture, transferer,
 } from "@/lib/caisses";
 import type { CaisseId } from "@/lib/caisses";
 import { CLOTURE_MODES, cloturer, emptyMontants, getClotures } from "@/lib/clotures";
@@ -103,7 +103,9 @@ router.get("/api/admin/finance/caisse", guarded(canUseCaisse, async (req, res, s
   const id     = parseCaisse(session, req.query.id);
   const onglet = ONGLETS.find(o => o === req.query.onglet) ?? "ventes";
   const offset = Math.max(0, Math.trunc(Number(req.query.offset)) || 0);
+  const compte = req.query.compte;
   const list = async (): Promise<{ items: unknown[]; total: number }> => {
+    if (id !== null && isMode(compte)) return listOperations(id, compte, offset);
     if (onglet === "ventes")   return listVentesCaisse(id, offset);
     if (onglet === "rentrees") return listFinance({ type: "rentree", caisse: id, limit: PAGE, offset });
     if (onglet === "depenses") return listFinance({ type: "depense", caisse: id, limit: PAGE, offset });
@@ -113,10 +115,10 @@ router.get("/api/admin/finance/caisse", guarded(canUseCaisse, async (req, res, s
     return { items: clotures, total: clotures.length };
   };
   // The shared accounts have one number for the whole shop: sellers see what they hold, never the cash of the main till
-  const [caisses, comptes, page] = await Promise.all([listCaisses(), id === null ? [] : listComptesVendeur(id), list()]);
+  const [caisses, soldes, page] = await Promise.all([listCaisses(), id === null ? [] : listComptesVendeur(id), list()]);
   const caisse = caisses.find(c => c.id === id);
   if (!caisse) throw new CreanceError("Caisse introuvable.", 404);
-  res.json({ caisse, comptes, ...page });
+  res.json({ caisse, soldes, ...page });
 }));
 
 router.post("/api/admin/finance/remises", guarded(hasOwnCaisse, async (req, res, session) => {
