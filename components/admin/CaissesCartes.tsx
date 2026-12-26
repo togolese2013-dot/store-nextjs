@@ -7,10 +7,13 @@ import { formatPrice } from "@/lib/utils";
 import { quand, signed } from "@/components/admin/CaisseDetail";
 import { jourLabel } from "@/components/admin/FinanceTable";
 import { CARD, PRIMARY, SECONDARY } from "@/components/admin/ui";
-import { AMBER, Tag } from "@/components/admin/VentesTable";
+import { AMBER, RED, Tag } from "@/components/admin/VentesTable";
 
 const solde = (n: number) => formatPrice(n).replace("-", "− ");
 const juste = (c: CaisseResume) => !c.derniere_cloture || Math.abs(c.derniere_cloture.ecart) < 0.01;
+
+/** The week is over and its money is still in the till */
+const enRetard = (c: CaisseResume) => !!c.rappel?.retard && c.rappel.montant > 0;
 
 /** Handovers waiting for an answer, at the top of the finance page. */
 export function RemisesEnAttente({ remises, onDone }: { remises: Remise[]; onDone: (message: string) => void }) {
@@ -56,6 +59,7 @@ function Ligne({ label, children }: { label: string; children: React.ReactNode }
 
 function resumeCourt(c: CaisseResume): string {
   if (c.en_attente > 0) return "Remise en attente";
+  if (enRetard(c)) return "Argent pas remis";
   if (!c.derniere_cloture) return "Jamais clôturée";
   const jour = jourLabel(c.derniere_cloture.created_at).toLowerCase();
   return juste(c) ? `Clôture ${jour}` : `Écart ${jour} : ${signed(c.derniere_cloture.ecart)}`;
@@ -84,7 +88,7 @@ export default function CaissesCartes({ caisses, onOpen }: { caisses: CaisseResu
           <div key={c.id ?? "principale"} className={`${CARD} min-w-0 p-4 flex flex-col`}>
             <div className="min-h-6 flex items-start justify-between gap-2">
               <h2 className="min-w-0 font-bold text-slate-900 break-words">{c.nom}</h2>
-              {c.en_attente > 0 && <Tag label="Remise en attente" color={AMBER} />}
+              {c.en_attente > 0 ? <Tag label="Remise en attente" color={AMBER} /> : enRetard(c) && <Tag label="Argent pas remis" color={RED} />}
             </div>
             <p className="mt-1 mb-2.5 text-2xl font-bold text-slate-900 tabular-nums whitespace-nowrap">{solde(c.solde)}</p>
             <div className="mb-3.5 space-y-1">
@@ -92,7 +96,7 @@ export default function CaissesCartes({ caisses, onOpen }: { caisses: CaisseResu
                 ? <Ligne label={c.remises_recues ? `Remises reçues ${/^\d/.test(jourLabel(c.remises_recues.jour)) ? "le " : ""}${jourLabel(c.remises_recues.jour).toLowerCase()}` : "Remises reçues"}>
                     {c.remises_recues ? formatPrice(c.remises_recues.montant) : "Aucune"}
                   </Ligne>
-                : <Ligne label="Aujourd'hui">{signed(c.jour.ventes + c.jour.encaissements - c.jour.depenses)}</Ligne>}
+                : <Ligne label="Cette semaine">{signed(c.periode.ventes + c.periode.encaissements - c.periode.depenses)}</Ligne>}
               <Ligne label="Dernière clôture">
                 {!c.derniere_cloture ? "Jamais faite" : juste(c) ? quand(c.derniere_cloture.created_at)
                   : <span className="text-red-700">{jourLabel(c.derniere_cloture.created_at)}, {signed(c.derniere_cloture.ecart)}</span>}

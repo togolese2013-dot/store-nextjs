@@ -6,7 +6,7 @@ import type { Compte } from "@/lib/ventes";
 import { notifier } from "./notifications";
 
 // Suspicious deletions: several in a row, at night, or a sale already paid. Each one is written
-// in the history and sent to the administrators, the author included (the account may be stolen).
+// in the history and sent to the administrators, except the author.
 
 const RAFALE = 3, MINUTES = 10;
 /** Togo is on UTC, like the server */
@@ -52,7 +52,8 @@ async function examiner({ auteur, action, cible, avant, apres, body }: Fait): Pr
   }
   for (const [type, texte] of alertes) {
     await noterAction({ ...auteur, domaine: "alertes", action: `alerte ${type}`, cible, details: type === "payee" ? [] : [texte] });
-    await notifier("securite", { titre: libelleAction(`alerte ${type}`), texte, url: "/admin/journal", tag: `alerte-${type}-${auteur.compte}-${auteur.auteur_id}` });
+    await notifier("securite", { titre: libelleAction(`alerte ${type}`), texte, url: "/admin/journal", tag: `alerte-${type}-${auteur.compte}-${auteur.auteur_id}` },
+      { compte: auteur.compte, id: auteur.auteur_id });
   }
 }
 

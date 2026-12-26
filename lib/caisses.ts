@@ -6,6 +6,8 @@ import { MOUVEMENTS_SQL, ensureCloturesSchema, getAttendu } from "./clotures";
 import type { ClotureMode } from "./clotures";
 import { CreanceError, inTransaction } from "./creances";
 import { db } from "./db";
+import { lirePlannings } from "./presence";
+import { lundiDe, plusJours, rappelDe, type Rappel } from "./semaine-caisse";
 
 // One cash till per seller. `null` is the main till, which also holds everything recorded
 // before the tills existed. The balance always comes from finance_entries.
@@ -17,9 +19,10 @@ export interface CaisseResume {
   nom:        string;
   solde:      number; // cash
   en_attente: number; // handed over, not confirmed yet: still in the balance
-  jour: {
+  /** Today for the main till, the week from Monday for a seller */
+  periode: {
     debut:         number;
-    ventes:        number; // cash, sales of the day only
+    ventes:        number; // cash, sales of the period only
     encaissements: number; // cash, received for older sales
     encaissements_autres: number; // same, other ways of paying: part of autres_modes
     autres_modes:  number;
@@ -30,6 +33,10 @@ export interface CaisseResume {
     transferts:    number; // cash in minus cash out, between accounts
     autres:        number; // handovers, and for the main till manual entries
   };
+  /** Monday of the week shown; null for the main till, which goes by the day */
+  semaine:          string | null;
+  /** What the seller still has to do for the week that ends */
+  rappel:           Rappel | null;
   derniere_cloture: { created_at: string; ecart: number } | null;
   /** Main till: last day on which handovers were received */
   remises_recues:   { jour: string; montant: number } | null;
@@ -86,6 +93,16 @@ async function createSchema(): Promise<void> {
       INDEX idx_cr_entry (finance_entry_id)
     )
   `);
+  // Reminders already sent, so that none is sent twice
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS caisse_rappels (
+      staff_id   INT         NOT NULL,
+      semaine    DATE        NOT NULL,
+      etape      VARCHAR(10) NOT NULL,
+      created_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (staff_id, semaine, etape)
+    )
+  `);
 }
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
@@ -100,13 +117,17 @@ const parsePermissions = (value: unknown): AdminPermissions | null => {
 /** The main till first, then every active seller, and anyone whose till still holds cash. */
 export async function listCaisses(): Promise<CaisseResume[]> {
   await ensureCaissesSchema();
-  const jour = today();
+  const maintenant = new Date().toISOString().slice(0, 16).replace("T", " ");
+  const jour = maintenant.slice(0, 10), lundi = lundiDe(jour), precedent = plusJours(lundi, -7);
+  // First day shown: today for the main till, Monday for a seller
+  const depuis = (caisse: string) => `BETWEEN IF(${caisse} IS NULL, ?, ?) AND ?`, bornes = [jour, lundi, jour];
   const cash = "COALESCE(e.mode_paiement, 'especes') = 'especes'";
-  const [[equipe], [soldes], [jours], [clotures], [attentes], [recues]] = await Promise.all([
+  const [[equipe], [soldes], [jours], [clotures], [attentes], [recues], plannings] = await Promise.all([
     db.query<mysql.RowDataPacket[]>("SELECT id, nom, actif, permissions FROM utilisateurs ORDER BY nom"),
     db.query<mysql.RowDataPacket[]>(
-      `SELECT caisse, SUM(montant) AS solde, SUM(IF(date_entree = ?, montant, 0)) AS net
-       FROM (${MOUVEMENTS_SQL}) m WHERE mode = 'especes' GROUP BY caisse`, [jour]
+      `SELECT caisse, SUM(montant) AS solde, SUM(IF(date_entree ${depuis("caisse")}, montant, 0)) AS net,
+              SUM(date_entree BETWEEN ? AND ?) AS actif, SUM(date_entree >= ? AND date_entree < ?) AS actif_avant
+       FROM (${MOUVEMENTS_SQL}) m WHERE mode = 'especes' GROUP BY caisse`, [...bornes, lundi, jour, precedent, lundi]
     ),
     db.query<mysql.RowDataPacket[]>(
       `SELECT e.caisse_id AS caisse,
@@ -118,8 +139,9 @@ export async function listCaisses(): Promise<CaisseResume[]> {
               SUM(e.type = 'vente' AND e.montant > 0 AND NOT ${ENCAISSEMENT_SQL}) AS paiements,
               SUM(IF(e.type = 'depense' AND ${cash}, e.montant, 0)) AS depenses,
               SUM(e.type = 'depense' AND ${cash}) AS nb_depenses,
-              SUM(IF(e.type = 'transfert', IF(e.compte_destination = 'especes', e.montant, 0) - IF(${cash}, e.montant, 0), 0)) AS transferts
-       FROM finance_entries e LEFT JOIN factures f ON f.id = e.facture_id WHERE e.date_entree = ? GROUP BY e.caisse_id`, [jour]
+              SUM(IF(e.type = 'transfert', IF(e.compte_destination = 'especes', e.montant, 0) - IF(${cash}, e.montant, 0), 0)) AS transferts,
+              SUM(IF(e.type = 'transfert' AND ${cash} AND e.compte_destination = 'especes', e.montant, 0)) AS remises
+       FROM finance_entries e LEFT JOIN factures f ON f.id = e.facture_id WHERE e.date_entree ${depuis("e.caisse_id")} GROUP BY e.caisse_id`, bornes
     ),
     db.query<mysql.RowDataPacket[]>(
       `SELECT c.caisse_id AS caisse, c.created_at, SUM(m.compte - m.attendu) AS ecart
@@ -132,6 +154,7 @@ export async function listCaisses(): Promise<CaisseResume[]> {
       `SELECT DATE_FORMAT(traite_le, '%Y-%m-%d') AS jour, SUM(montant) AS montant
        FROM caisse_remises WHERE statut = 'recue' GROUP BY jour ORDER BY jour DESC LIMIT 1`
     ),
+    lirePlannings(precedent, plusJours(lundi, 6)),
   ]);
 
   const find = (rows: mysql.RowDataPacket[], id: CaisseId) => rows.find(r => (r.caisse === null ? null : Number(r.caisse)) === id);
@@ -140,10 +163,19 @@ export async function listCaisses(): Promise<CaisseResume[]> {
     const solde = Number(s?.solde ?? 0), net = Number(s?.net ?? 0);
     const ventes = Number(j?.ventes ?? 0), encaissements = Number(j?.encaissements ?? 0), depenses = Number(j?.depenses ?? 0);
     const transferts = Number(j?.transferts ?? 0); // a handover, from cash to cash, counts for nothing here
+    const en_attente = Number(attentes.find(a => Number(a.staff_id) === id)?.montant ?? 0);
     return {
-      id, nom, solde,
-      en_attente: Number(attentes.find(a => Number(a.staff_id) === id)?.montant ?? 0),
-      jour: {
+      id, nom, solde, en_attente,
+      semaine: id === null ? null : lundi,
+      rappel:  id === null ? null : rappelDe({
+        maintenant, dispo: solde - en_attente,
+        avant:       solde - net - Number(j?.remises ?? 0) - en_attente,
+        planning:    plannings.get(id) ?? { horaires: [], conges: [] },
+        cloture_le:  c ? new Date(c.created_at).toISOString().slice(0, 10) : null,
+        actif:       Number(s?.actif ?? 0) > 0,
+        actif_avant: Number(s?.actif_avant ?? 0) > 0,
+      }),
+      periode: {
         debut:        solde - net,
         ventes, encaissements, depenses, transferts,
         encaissements_autres: Number(j?.encaissements_autres ?? 0),
@@ -298,6 +330,12 @@ export async function repondreRemise(id: number, recu: boolean, actor: { id: num
       [recu ? "recue" : "refusee", actor.nom, entryId, id]
     );
   });
+}
+
+/** True the first time only: the reminder is then to be sent. */
+export async function noterRappel(staffId: number, semaine: string, etape: "fin" | "retard"): Promise<boolean> {
+  const [result] = await db.execute<mysql.ResultSetHeader>("INSERT IGNORE INTO caisse_rappels (staff_id, semaine, etape) VALUES (?,?,?)", [staffId, semaine, etape]);
+  return result.affectedRows > 0;
 }
 
 export async function isRemiseEntry(entryId: number): Promise<boolean> {

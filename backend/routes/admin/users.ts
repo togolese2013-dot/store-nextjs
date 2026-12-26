@@ -147,7 +147,7 @@ function reinitialiser(compte: "admin" | "staff") {
       if (compte === "admin" && id === session.id) return res.status(400).json({ error: "Demandez à un autre super administrateur." });
       if (!await retirerDoubleAuth({ compte, id })) return res.status(409).json({ error: "La double authentification n'est pas active sur ce compte." });
       logSecurityEvent("double_auth_reset", user.username ?? user.nom, "", undefined, `by=${session.username}`);
-      notifier("securite", { titre: "Double authentification réinitialisée", texte: `${session.nom} l'a retirée du compte de ${user.nom}.`, url: "/admin/journal", tag: "double-auth" });
+      notifier("securite", { titre: "Double authentification réinitialisée", texte: `${session.nom} l'a retirée du compte de ${user.nom}.`, url: "/admin/journal", tag: "double-auth" }, { compte: "admin", id: session.id });
       res.json({ ok: true });
     } catch (err) {
       console.error("[users] double auth", err);

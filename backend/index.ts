@@ -80,6 +80,7 @@ import { ensureDoubleAuthSchema } from "@/lib/double-auth";
 import adminNotificationsRoutes from "./routes/admin/notifications";
 import { startNotifications } from "./lib/notifications";
 import { startReviewNotifier } from "./lib/review-notifier";
+import { startRappelsCaisse } from "./lib/rappels-caisse";
 import { startDailySummary } from "./lib/daily-summary";
 
 logUnhandledRejections();
@@ -361,6 +362,7 @@ try {
   }
   startNotifications().catch(e => console.error("[notifications] startup error:", e));
   startSauvegardes().catch(e => console.error("[backup] startup error:", e));
+  startRappelsCaisse();
   startReviewNotifier();
   startDailySummary().catch(e => console.error("[daily-summary] startup error:", e));
   // Fix old MM orders where payment was confirmed but order status stayed pending

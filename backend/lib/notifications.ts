@@ -136,8 +136,11 @@ async function envoyer(appareils: mysql.RowDataPacket[], notification: Notificat
   return results.filter(Boolean).length;
 }
 
-/** Rights are read now, not when the device was added. Never throws: the action itself is done. */
-export async function notifier(type: TypeNotification, notification: Notification, sauf?: Personne): Promise<void> {
+/**
+ * Rights are read now, not when the device was added. `seulement` keeps the persons concerned.
+ * Never throws: the action itself is done.
+ */
+export async function notifier(type: TypeNotification, notification: Notification, sauf?: Personne, seulement?: (personne: Personne) => boolean): Promise<void> {
   if (!clePublique) return;
   try {
     await ensureNotificationsSchema();
@@ -150,6 +153,7 @@ export async function notifier(type: TypeNotification, notification: Notificatio
     const rule: AccessRule = NOTIFICATIONS[type].rule;
     const permis = rows.filter(r => {
       if (sauf && sauf.compte === r.compte && sauf.id === Number(r.auteur_id)) return false;
+      if (seulement && !seulement({ compte: r.compte, id: Number(r.auteur_id) })) return false;
       let permissions: AdminPermissions | null = null;
       try { permissions = r.permissions ? JSON.parse(r.permissions) : null; } catch { /* no rights */ }
       return isAllowed({ role: r.role, permissions }, rule);

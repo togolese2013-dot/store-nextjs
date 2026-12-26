@@ -1,7 +1,8 @@
 import type { AccessRule } from "./admin-access";
+import { CAISSE_RULE } from "./caisse-acces";
 import type { Domaine } from "./journal-regles";
 
-export type TypeNotification = "commande" | "message" | "remise" | "stock" | "securite"
+export type TypeNotification = "commande" | "message" | "remise" | "stock" | "securite" | "caisse"
   | "act_ventes" | "act_argent" | "act_stock" | "act_presence" | "act_autres";
 
 /** Notifications sent to the phones and computers of the team, and who may receive each. */
@@ -10,6 +11,7 @@ export const NOTIFICATIONS: Record<TypeNotification, { label: string; rule: Acce
   message:  { label: "Message WhatsApp",      rule: ["boutique:whatsapp"] },
   remise:   { label: "Remise à valider",      rule: "admins" },
   stock:    { label: "Stock bas en boutique", rule: ["boutique:stock-boutique"] },
+  caisse:   { label: "Argent de la semaine à remettre", rule: CAISSE_RULE },
   securite: { label: "Alerte de sécurité",    rule: "admins" },
   // What the others do in the admin
   act_ventes:   { label: "Activité : ventes et proformas",        rule: "admins" },

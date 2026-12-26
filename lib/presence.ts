@@ -3,6 +3,7 @@ import { CreanceError } from "./creances";
 import { db } from "./db";
 import { listPersonnes, type Personne } from "./journal";
 import type { Horaire, Presence, Semaine } from "./presence-regles";
+import type { Planning } from "./semaine-caisse";
 import type { Compte } from "./ventes";
 
 // Arrivals and departures, noted by each person from their own account.
@@ -67,6 +68,24 @@ export async function getPresences(mois: string, only?: Qui): Promise<{ personne
       horaires: horaires.filter(de(p)).map(h => ({ depuis: String(h.depuis), semaine: (typeof h.semaine === "string" ? JSON.parse(h.semaine) : h.semaine) as Semaine })),
     })),
   };
+}
+
+/** Schedules of the team, with the days off between two dates. Someone without either is left out. */
+export async function lirePlannings(du: string, au: string): Promise<Map<number, Planning>> {
+  await ensurePresenceSchema();
+  const [[horaires], [conges]] = await Promise.all([
+    db.query<mysql.RowDataPacket[]>("SELECT personne_id, DATE_FORMAT(depuis, '%Y-%m-%d') AS depuis, semaine FROM presence_horaires WHERE compte = 'staff'"),
+    db.query<mysql.RowDataPacket[]>("SELECT personne_id, DATE_FORMAT(jour, '%Y-%m-%d') AS jour FROM presences WHERE compte = 'staff' AND conge = 1 AND jour BETWEEN ? AND ?", [du, au]),
+  ]);
+  const plannings = new Map<number, Planning>();
+  const de = (r: mysql.RowDataPacket) => {
+    const id = Number(r.personne_id), planning = plannings.get(id) ?? { horaires: [], conges: [] };
+    plannings.set(id, planning);
+    return planning;
+  };
+  for (const h of horaires) de(h).horaires.push({ depuis: String(h.depuis), semaine: typeof h.semaine === "string" ? JSON.parse(h.semaine) : h.semaine });
+  for (const c of conges) de(c).conges.push(String(c.jour));
+  return plannings;
 }
 
 async function lireJour(qui: Qui, jour: string): Promise<Presence | null> {

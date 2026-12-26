@@ -5,6 +5,7 @@ import { ArrowLeftRight, ArrowUpRight, ChevronLeft, Loader2, Lock, ShoppingCart,
 import type { FinanceEntry } from "@/lib/admin-db";
 import type { CaisseId, CaisseResume, Remise, VenteCaisse } from "@/lib/caisses";
 import type { Cloture } from "@/lib/clotures";
+import { nomSemaine, type Rappel } from "@/lib/semaine-caisse";
 import { formatPrice } from "@/lib/utils";
 import { ComptageModal, RemiseModal } from "@/components/admin/CaisseFenetres";
 import { Chargement, Erreur, Flash } from "@/components/admin/Fenetre";
@@ -13,7 +14,7 @@ import { EcritureModal, TransfertModal } from "@/components/admin/FinanceModals"
 import FinanceTable, { compteLabel, jourLabel } from "@/components/admin/FinanceTable";
 import { MOBILE_CARDS } from "@/components/admin/mobileCards";
 import PageHeader from "@/components/admin/PageHeader";
-import { CARD, EMPTY, ROW_CARDS, SECONDARY, TABLE_BOX, TD, TH, TH_END, THEAD } from "@/components/admin/ui";
+import { CARD, EMPTY, PRIMARY, ROW_CARDS, SECONDARY, TABLE_BOX, TD, TH, TH_END, THEAD } from "@/components/admin/ui";
 import { useAdminSSE } from "@/components/admin/useAdminSSE";
 import { Carte } from "@/components/admin/VentesStats";
 import { AMBER, GREEN, RED, Tag } from "@/components/admin/VentesTable";
@@ -49,20 +50,21 @@ const REMISES = {
 };
 
 function Solde({ caisse, mienne, onRemettre }: { caisse: CaisseResume; mienne: boolean; onRemettre?: () => void }) {
-  const { jour } = caisse;
+  const { periode, semaine } = caisse;
   const lignes: [string, string][] = [
-    ["Au début de la journée", formatPrice(jour.debut).replace("-", "− ")],
-    ["Ventes en espèces", signed(jour.ventes)],
-    ["Rentrées (anciennes ventes)", signed(jour.encaissements)],
-    ["Dépenses", `− ${formatPrice(jour.depenses)}`],
-    ...(Math.abs(jour.transferts) >= 0.01 ? [["Transferts", signed(jour.transferts)] as [string, string]] : []),
-    ...(Math.abs(jour.autres) >= 0.01 ? [[caisse.id === null ? "Remises et autres" : "Remises", signed(jour.autres)] as [string, string]] : []),
+    [semaine ? "Au début de la semaine" : "Au début de la journée", formatPrice(periode.debut).replace("-", "− ")],
+    ["Ventes en espèces", signed(periode.ventes)],
+    ["Rentrées (anciennes ventes)", signed(periode.encaissements)],
+    ["Dépenses", `− ${formatPrice(periode.depenses)}`],
+    ...(Math.abs(periode.transferts) >= 0.01 ? [["Transferts", signed(periode.transferts)] as [string, string]] : []),
+    ...(Math.abs(periode.autres) >= 0.01 ? [[caisse.id === null ? "Remises et autres" : "Remises", signed(periode.autres)] as [string, string]] : []),
   ];
   return (
     <div className="flex flex-col bg-emerald-800 text-white rounded-[12px] p-4 sm:p-5">
       <p className="text-sm text-emerald-100">{mienne ? "Dans ma caisse, en espèces" : "En espèces"}</p>
       <p className="mt-0.5 text-3xl font-bold tabular-nums whitespace-nowrap">{formatPrice(caisse.solde).replace("-", "− ")}</p>
-      <p className="mt-1 text-xs text-emerald-100">{signed(jour.ventes + jour.encaissements - jour.depenses)} aujourd&apos;hui</p>
+      <p className="mt-1 text-xs text-emerald-100">{signed(periode.ventes + periode.encaissements - periode.depenses)} {semaine ? "cette semaine" : "aujourd'hui"}</p>
+      {semaine && <p className="mt-1 text-xs text-emerald-100">{nomSemaine(semaine)}</p>}
       <dl className="mt-auto pt-4 space-y-1 text-sm">
         {lignes.map(([label, value]) => (
           <div key={label} className="flex items-center justify-between gap-3">
@@ -75,6 +77,25 @@ function Solde({ caisse, mienne, onRemettre }: { caisse: CaisseResume; mienne: b
           className="mt-4 h-11 w-full rounded-[10px] bg-white text-emerald-900 text-sm font-bold hover:bg-emerald-50 disabled:opacity-60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300">
           Remettre l&apos;argent
         </button>
+      )}
+    </div>
+  );
+}
+
+/** What is left to do at the end of the week. Stays until it is done. */
+function RappelSemaine({ rappel, mienne, onRemettre, onCompter }: { rappel: Rappel; mienne: boolean; onRemettre: () => void; onCompter: () => void }) {
+  const { montant, cloture, retard, semaine } = rappel;
+  return (
+    <div className={`flex flex-wrap items-center gap-3 px-4 py-3 rounded-[12px] text-sm ${retard ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-900"}`}>
+      <div className="flex-1 min-w-[200px]">
+        <p className="font-bold">{montant > 0 ? `${formatPrice(montant)} à remettre` : "Caisse à clôturer"}</p>
+        <p>{nomSemaine(semaine)}{retard ? ", terminée" : ""}{montant > 0 && cloture ? ". La caisse est aussi à clôturer" : ""}.</p>
+      </div>
+      {mienne && (
+        <div className="flex flex-wrap gap-2">
+          {montant > 0 && <button type="button" onClick={onRemettre} className={PRIMARY}>Remettre l&apos;argent</button>}
+          {cloture && <button type="button" onClick={onCompter} className={montant > 0 ? `${SECONDARY} bg-white` : PRIMARY}>Clôturer ma caisse</button>}
+        </div>
       )}
     </div>
   );
@@ -250,28 +271,31 @@ export default function CaisseDetail({ cible, canDepenser = false, onBack }: Pro
 
   if (!caisse) return <div className="space-y-5">{header}{error ? <Erreur message={error} onRetry={() => load(onglet)} /> : <Chargement />}</div>;
 
-  const { jour, derniere_cloture: cloture } = caisse;
+  const { periode, semaine, rappel, derniere_cloture: cloture } = caisse;
+  const duree = semaine ? "de la semaine" : "du jour";
   const de = mienne ? "Mes " : "", current = ONGLETS.find(o => o.key === onglet)!;
   const titre = (text: string) => (mienne ? `${de}${text}` : text[0].toUpperCase() + text.slice(1));
   const ready = page?.onglet === onglet;
-  const anciennes = jour.encaissements + jour.encaissements_autres;
+  const anciennes = periode.encaissements + periode.encaissements_autres;
 
   return (
     <div className="space-y-5">
       <Flash message={flash} />
       {header}
 
+      {rappel && <RappelSemaine rappel={rappel} mienne={mienne} onRemettre={() => setFenetre("remise")} onCompter={() => setFenetre("comptage")} />}
+
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-2 sm:gap-3">
         <Solde caisse={caisse} mienne={mienne} onRemettre={mienne ? () => setFenetre("remise") : undefined} />
         <div className="grid grid-cols-2 gap-2 sm:gap-3">
-          <Carte title={titre("ventes du jour")} icon={ShoppingCart} value={formatPrice(jour.ventes + jour.autres_modes - jour.encaissements_autres)}>
-            <p className="mt-1 text-xs text-slate-500">{jour.paiements ? plural(jour.paiements, "paiement reçu") : "Aucun paiement reçu"}</p>
+          <Carte title={titre(`ventes ${duree}`)} icon={ShoppingCart} value={formatPrice(periode.ventes + periode.autres_modes - periode.encaissements_autres)}>
+            <p className="mt-1 text-xs text-slate-500">{periode.paiements ? plural(periode.paiements, "paiement reçu") : "Aucun paiement reçu"}</p>
             {anciennes > 0 && <p className="text-xs text-slate-500">Rentrées : {formatPrice(anciennes)} d&apos;anciennes ventes</p>}
           </Carte>
-          <Carte title={titre("dépenses du jour")} icon={ArrowUpRight} value={formatPrice(jour.depenses)}>
-            <p className="mt-1 text-xs text-slate-500">{jour.nb_depenses ? plural(jour.nb_depenses, "dépense") : "Aucune dépense"}</p>
+          <Carte title={titre(`dépenses ${duree}`)} icon={ArrowUpRight} value={formatPrice(periode.depenses)}>
+            <p className="mt-1 text-xs text-slate-500">{periode.nb_depenses ? plural(periode.nb_depenses, "dépense") : "Aucune dépense"}</p>
           </Carte>
-          <Carte title={jour.virement ? "Mixx, Moov et virement" : "Mixx et Moov du jour"} icon={Smartphone} value={formatPrice(jour.autres_modes)}>
+          <Carte title={periode.virement ? "Mixx, Moov et virement" : `Mixx et Moov ${duree}`} icon={Smartphone} value={formatPrice(periode.autres_modes)}>
             <p className="mt-1 text-xs text-slate-500">Déjà sur les comptes de la boutique</p>
           </Carte>
           <Carte title={mienne ? "Ma dernière clôture" : "Dernière clôture"} icon={Lock} value={cloture ? quand(cloture.created_at) : "Jamais faite"}>
