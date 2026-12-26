@@ -43,6 +43,10 @@ export async function middleware(request: NextRequest) {
       requestHeaders.set("x-nonce", nonce);
       return NextResponse.next({ request: { headers: requestHeaders } });
     }
+    // Description of the app, read when its icon is added to the home screen
+    if (pathname === "/manifest.json" || pathname === "/site.webmanifest") {
+      return NextResponse.rewrite(new URL("/site.webmanifest", request.url));
+    }
     // Already on an /admin path — let normal auth middleware handle it
     if (pathname.startsWith("/admin")) {
       // fall through to standard middleware below

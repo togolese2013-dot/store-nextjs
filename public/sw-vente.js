@@ -67,6 +67,9 @@ self.addEventListener("push", event => {
 // keep the names in step).
 const CLIC = "notification-ouverte", NOTE = "/page";
 const pause = ms => new Promise(done => setTimeout(done, ms));
+const ATTENTE_MS = 2000; // an iPhone may refuse to show the app, or never answer
+const auPlus = action => Promise.race([action, pause(ATTENTE_MS)]).catch(() => {});
+const PREVENIR = { type: "notification-ouverte" };
 const pagesAdmin = async () => (await self.clients.matchAll({ type: "window", includeUncontrolled: true }))
   .filter(p => /^\/admin(\/|$)/.test(new URL(p.url).pathname));
 
@@ -81,9 +84,10 @@ async function ouvrir(url) {
 
   const note = new Response(JSON.stringify({ page: url.pathname + url.search, date: Date.now() }));
   await caches.open(CLIC).then(cache => cache.put(NOTE, note)).catch(() => {});
-  // Refused by some browsers: the note is enough
-  await (libre ? libre.focus() : self.clients.openWindow(url.href)).catch(() => {});
-  for (const page of await pagesAdmin()) page.postMessage({ type: "notification-ouverte" });
+  // Told before the app is shown: the answer of the iPhone must not hold the page back
+  libre?.postMessage(PREVENIR);
+  await auPlus(libre ? libre.focus() : self.clients.openWindow(url.href));
+  for (const page of await pagesAdmin()) page.postMessage(PREVENIR);
   if (!libre) return;
 
   // Still there: the page has no reader (signed out, or opened before this version)

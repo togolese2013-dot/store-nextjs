@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react";
 import { effacerPage } from "@/lib/page-hors-ligne";
@@ -27,6 +27,21 @@ function safeRedirect(raw: string | null): string {
   }
 }
 
+const PASSAGE = "connexion_passee", PASSAGE_MS = 10_000;
+
+/** Opened from its icon on the home screen, not in a browser tab */
+const depuisIcone = () => window.matchMedia("(display-mode: standalone)").matches
+  || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+
+/** Sent on a moment ago and back here: stay, rather than go round in circles */
+function dejaPasse(): boolean {
+  try {
+    if (Date.now() - Number(sessionStorage.getItem(PASSAGE)) < PASSAGE_MS) return true;
+    sessionStorage.setItem(PASSAGE, String(Date.now()));
+    return false;
+  } catch { return true; }
+}
+
 export default function AdminLoginPage() {
   const params = useSearchParams();
   const [username, setUsername] = useState("");
@@ -38,6 +53,16 @@ export default function AdminLoginPage() {
   const [codeStep, setCodeStep] = useState(false);
   const [code,     setCode]     = useState("");
   const [remember, setRemember] = useState(true);
+
+  // The icon of an iPhone may start here, even for someone still signed in
+  useEffect(() => {
+    if (!depuisIcone()) return;
+    const controller = new AbortController();
+    fetch("/api/admin/auth/me", { cache: "no-store", signal: controller.signal })
+      .then(res => { if (res.ok && !dejaPasse()) window.location.replace(safeRedirect(params.get("redirect"))); })
+      .catch(() => { /* the form is there */ });
+    return () => controller.abort();
+  }, [params]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();

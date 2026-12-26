@@ -124,7 +124,8 @@ export async function verifierAppareil(compte: CompteAppareil): Promise<void> {
 // public/sw-vente.js notes the page to show, because an iPhone may open the app elsewhere.
 
 const CLIC = "notification-ouverte", NOTE = "/page"; // same names in sw-vente.js
-const NOTE_MS = 60_000; // an older click is forgotten
+const NOTE_MS = 3 * 60_000; // an older click is forgotten; leaves the time to sign in
+const ESSAIS_MS = [300, 1000, 2000, 4000]; // the note may be written after the app is back on screen
 const SAISIE  = "/admin/ventes/nouvelle"; // a sale being typed must not be replaced
 
 async function pageNotee(): Promise<string | null> {
@@ -150,19 +151,23 @@ export function suivreClics(aller: (page: string) => void): () => void {
     const page = document.visibilityState === "visible" ? await pageNotee() : null;
     if (page && !fini) aller(page);
   };
-  const message = (event: MessageEvent) => { if (event.data?.type === CLIC) lire(); };
+  let timers: ReturnType<typeof setTimeout>[] = [];
+  const guetter = () => {
+    timers.forEach(clearTimeout);
+    lire();
+    timers = ESSAIS_MS.map(ms => setTimeout(lire, ms));
+  };
+  const message = (event: MessageEvent) => { if (event.data?.type === CLIC) guetter(); };
   const worker = "serviceWorker" in navigator ? navigator.serviceWorker : null;
   worker?.addEventListener("message", message);
-  document.addEventListener("visibilitychange", lire);
-  window.addEventListener("pageshow", lire);
-  lire();
-  // The click may be told after the app has started
-  const timers = [1000, 3000].map(ms => setTimeout(lire, ms));
+  document.addEventListener("visibilitychange", guetter);
+  window.addEventListener("pageshow", guetter);
+  guetter();
   return () => {
     fini = true;
     worker?.removeEventListener("message", message);
-    document.removeEventListener("visibilitychange", lire);
-    window.removeEventListener("pageshow", lire);
+    document.removeEventListener("visibilitychange", guetter);
+    window.removeEventListener("pageshow", guetter);
     timers.forEach(clearTimeout);
   };
 }
