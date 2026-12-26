@@ -9,7 +9,7 @@ import {
 } from "@/lib/admin-db";
 import { hasCaisse } from "@/lib/caisse-acces";
 import {
-  depenserCompte, donner, isDonEntry, isRemiseEntry, isVenteEntry, listCaisses, listRemises, listRemisesEnAttente, listVentesCaisse, PAGE, remettre, repondreRemise, supprimerEcriture, transferer,
+  depenserCompte, donner, isDonEntry, isRemiseEntry, isVenteEntry, listCaisses, listComptesVendeur, listRemises, listRemisesEnAttente, listVentesCaisse, PAGE, remettre, repondreRemise, supprimerEcriture, transferer,
 } from "@/lib/caisses";
 import type { CaisseId } from "@/lib/caisses";
 import { CLOTURE_MODES, cloturer, emptyMontants, getClotures } from "@/lib/clotures";
@@ -112,10 +112,11 @@ router.get("/api/admin/finance/caisse", guarded(canUseCaisse, async (req, res, s
     const { clotures } = await getClotures(id);
     return { items: clotures, total: clotures.length };
   };
-  const [caisses, page] = await Promise.all([listCaisses(), list()]);
+  // The shared accounts have one number for the whole shop: sellers see what they hold, never the cash of the main till
+  const [caisses, comptes, page] = await Promise.all([listCaisses(), id === null ? [] : listComptesVendeur(id), list()]);
   const caisse = caisses.find(c => c.id === id);
   if (!caisse) throw new CreanceError("Caisse introuvable.", 404);
-  res.json({ caisse, ...page });
+  res.json({ caisse, comptes, ...page });
 }));
 
 router.post("/api/admin/finance/remises", guarded(hasOwnCaisse, async (req, res, session) => {

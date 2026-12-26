@@ -98,13 +98,23 @@ function Compte({ label, value, onChange, vendeurs = [] }: { label: string; valu
 }
 
 interface Vendeur { id: number; nom: string }
+
+/** What each account holds, by mode. Left out: not shown. */
+type Disponibles = Record<string, number>;
+
+function Disponible({ compte, disponibles }: { compte: string; disponibles?: Disponibles }) {
+  const montant = disponibles?.[compte];
+  if (montant === undefined) return null;
+  return <p className="text-sm text-slate-600">Disponible{compte === "especes" ? " dans votre caisse" : ""} : <strong className="text-slate-900 tabular-nums whitespace-nowrap">{formatPrice(montant).replace("-", "− ")}</strong></p>;
+}
 interface WindowProps { onClose: () => void; onSaved: (message: string) => void }
 
-export function EcritureModal({ initialType, entry, caisseSeule = false, onClose, onSaved }: WindowProps & {
+export function EcritureModal({ initialType, entry, caisseSeule = false, disponibles, onClose, onSaved }: WindowProps & {
   initialType:  "depense" | "rentree";
   entry?:       FinanceEntry;
   /** Seller: expenses only, paid in cash from their own till or from an account of the shop */
   caisseSeule?: boolean;
+  disponibles?: Disponibles;
 }) {
   const [type,        setType]        = useState(initialType);
   const [montant,     setMontant]     = useState(entry ? String(entry.montant) : "");
@@ -148,6 +158,7 @@ export function EcritureModal({ initialType, entry, caisseSeule = false, onClose
       )}
       <div>
         <Compte label={caisseSeule ? "Payée avec" : "Compte"} value={compte} onChange={setCompte} />
+        <Disponible compte={compte} disponibles={disponibles} />
         {caisseSeule && <p className="text-xs text-slate-600">{compte === "especes" ? "L'argent sort de votre caisse." : "L'argent sort du compte de la boutique. Vos espèces ne bougent pas."}</p>}
       </div>
       <label className={LABEL}>
@@ -160,7 +171,7 @@ export function EcritureModal({ initialType, entry, caisseSeule = false, onClose
 }
 
 /** `vendeurs`: tills an administrator can give money to. Left out for a seller. */
-export function TransfertModal({ vendeurs = [], onClose, onSaved }: WindowProps & { vendeurs?: Vendeur[] }) {
+export function TransfertModal({ vendeurs = [], disponibles, onClose, onSaved }: WindowProps & { vendeurs?: Vendeur[]; disponibles?: Disponibles }) {
   const [source,      setSource]      = useState("especes");
   const [destination, setDestination] = useState("mix_by_yas");
   const [montant,     setMontant]     = useState("");
@@ -186,6 +197,7 @@ export function TransfertModal({ vendeurs = [], onClose, onSaved }: WindowProps 
         <Compte label="De" value={source} onChange={setSource} />
         <Compte label="Vers" value={destination} onChange={setDestination} vendeurs={vendeurs} />
       </div>
+      <Disponible compte={source} disponibles={disponibles} />
       {vendeur && (
         <p className="text-sm text-slate-600">
           {source === "especes" ? "L'argent sort de la caisse principale" : `L'argent sort du compte ${COMPTES[source]}`} et arrive en espèces dans la caisse de {vendeur.nom}.

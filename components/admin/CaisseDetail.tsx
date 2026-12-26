@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeftRight, ArrowUpRight, ChevronLeft, Loader2, Lock, ShoppingCart, Smartphone, Wallet } from "lucide-react";
 import type { FinanceEntry } from "@/lib/admin-db";
-import type { CaisseId, CaisseResume, Remise, VenteCaisse } from "@/lib/caisses";
+import type { CaisseId, CaisseResume, CompteVendeur, Remise, VenteCaisse } from "@/lib/caisses";
 import type { Cloture } from "@/lib/clotures";
 import { nomSemaine, type Rappel } from "@/lib/semaine-caisse";
 import { formatPrice } from "@/lib/utils";
@@ -79,6 +79,35 @@ function Solde({ caisse, mienne, onRemettre }: { caisse: CaisseResume; mienne: b
         </button>
       )}
     </div>
+  );
+}
+
+/** The accounts shared by the shop: what they hold, and what this seller did on them. */
+function Comptes({ comptes, mienne }: { comptes: CompteVendeur[]; mienne: boolean }) {
+  return (
+    <section aria-label="Mixx, Moov et virement" className="grid grid-cols-1 md:grid-cols-3 gap-2 sm:gap-3">
+      {comptes.map(c => (
+        <div key={c.mode} className={`${CARD} min-w-0 p-4`}>
+          <div className="flex md:block items-baseline justify-between gap-3">
+            <h2 className="font-bold text-slate-900">{compteLabel(c.mode)}</h2>
+            <p className="text-lg font-bold text-slate-900 tabular-nums whitespace-nowrap">{formatPrice(c.disponible).replace("-", "− ")}</p>
+          </div>
+          <p className="text-xs text-slate-500 max-md:text-right">Disponible, toute la boutique</p>
+          <dl className="mt-3 pt-3 border-t border-slate-100 space-y-1 text-sm text-slate-600">
+            {([
+              [mienne ? "J'ai encaissé" : "Encaissé", signed(c.encaisse)],
+              [mienne ? "J'ai dépensé" : "Dépensé", `− ${formatPrice(c.depense)}`],
+              ...(Math.abs(c.transfere) >= 0.01 ? [[mienne ? "J'ai transféré" : "Transféré", signed(c.transfere)]] : []),
+            ]).map(([label, value]) => (
+              <div key={label} className="flex justify-between gap-3"><dt>{label}</dt><dd className="tabular-nums whitespace-nowrap">{value}</dd></div>
+            ))}
+            <div className="flex justify-between gap-3 font-bold text-slate-900">
+              <dt>{mienne ? "Mon total de la semaine" : "Total de la semaine"}</dt><dd className="tabular-nums whitespace-nowrap">{signed(c.encaisse - c.depense + c.transfere)}</dd>
+            </div>
+          </dl>
+        </div>
+      ))}
+    </section>
   );
 }
 
@@ -206,6 +235,7 @@ interface Props {
 export default function CaisseDetail({ cible, canDepenser = false, onBack }: Props) {
   const mienne = cible === undefined;
   const [caisse,  setCaisse]  = useState<CaisseResume | null>(null);
+  const [comptes, setComptes] = useState<CompteVendeur[]>([]);
   const [page,    setPage]    = useState<Page | null>(null);
   const [total,   setTotal]   = useState(0);
   const [onglet,  setOnglet]  = useState<Onglet>("ventes");
@@ -229,6 +259,7 @@ export default function CaisseDetail({ cible, canDepenser = false, onBack }: Pro
       const body = await res.json();
       if (!res.ok) throw new Error(body.error);
       setCaisse(body.caisse);
+      setComptes(body.comptes ?? []);
       setTotal(body.total);
       setPage({ onglet: o, items: [...(previous?.items ?? []), ...body.items] } as Page);
     } catch (err) {
@@ -275,6 +306,7 @@ export default function CaisseDetail({ cible, canDepenser = false, onBack }: Pro
   const duree = semaine ? "de la semaine" : "du jour";
   const de = mienne ? "Mes " : "", current = ONGLETS.find(o => o.key === onglet)!;
   const titre = (text: string) => (mienne ? `${de}${text}` : text[0].toUpperCase() + text.slice(1));
+  const disponibles = Object.fromEntries([["especes", caisse.solde - caisse.en_attente], ...comptes.map(c => [c.mode, c.disponible])]);
   const ready = page?.onglet === onglet;
   const anciennes = periode.encaissements + periode.encaissements_autres;
 
@@ -296,16 +328,18 @@ export default function CaisseDetail({ cible, canDepenser = false, onBack }: Pro
             <p className="mt-1 text-xs text-slate-500">{periode.nb_depenses ? plural(periode.nb_depenses, "dépense") : "Aucune dépense"}</p>
             {periode.depenses_autres > 0 && <p className="text-xs text-slate-500">Dont {formatPrice(periode.depenses_autres)} hors espèces</p>}
           </Carte>
-          <Carte title={periode.virement ? "Mixx, Moov et virement" : `Mixx et Moov ${duree}`} icon={Smartphone} value={formatPrice(periode.autres_modes)}>
+          {caisse.id === null && <Carte title={periode.virement ? "Mixx, Moov et virement" : `Mixx et Moov ${duree}`} icon={Smartphone} value={formatPrice(periode.autres_modes)}>
             <p className="mt-1 text-xs text-slate-500">Déjà sur les comptes de la boutique</p>
-          </Carte>
-          <Carte title={mienne ? "Ma dernière clôture" : "Dernière clôture"} icon={Lock} value={cloture ? quand(cloture.created_at) : "Jamais faite"}>
+          </Carte>}
+          <div className={caisse.id === null ? "contents" : "col-span-2 grid"}><Carte title={mienne ? "Ma dernière clôture" : "Dernière clôture"} icon={Lock} value={cloture ? quand(cloture.created_at) : "Jamais faite"}>
             {mienne
               ? <button type="button" onClick={() => setFenetre("comptage")} className="mt-1 text-left text-xs text-slate-500 underline underline-offset-2 hover:text-slate-800">Compter ma caisse</button>
               : cloture && <p className={`mt-1 text-xs ${Math.abs(cloture.ecart) < 0.01 ? "text-slate-500" : "font-semibold text-red-700"}`}>{Math.abs(cloture.ecart) < 0.01 ? "Compte juste" : `Écart ${signed(cloture.ecart)}`}</p>}
-          </Carte>
+          </Carte></div>
         </div>
       </div>
+
+      {comptes.length > 0 && <Comptes comptes={comptes} mienne={mienne} />}
 
       <div role="group" aria-label="Affichage" className="grid grid-cols-3 gap-1.5 sm:flex sm:gap-2">
         {ONGLETS.map(o => (
@@ -337,8 +371,8 @@ export default function CaisseDetail({ cible, canDepenser = false, onBack }: Pro
         </>
       )}
 
-      {fenetre === "depense"  && <EcritureModal initialType="depense" caisseSeule onClose={close} onSaved={saved} />}
-      {fenetre === "transfert" && <TransfertModal onClose={close} onSaved={saved} />}
+      {fenetre === "depense"  && <EcritureModal initialType="depense" caisseSeule disponibles={disponibles} onClose={close} onSaved={saved} />}
+      {fenetre === "transfert" && <TransfertModal disponibles={disponibles} onClose={close} onSaved={saved} />}
       {fenetre === "remise"   && <RemiseModal   caisse={caisse} onClose={close} onSaved={saved} onStale={() => load(onglet)} />}
       {fenetre === "comptage" && <ComptageModal caisse={caisse} onClose={close} onSaved={saved} onStale={() => load(onglet)} />}
     </div>

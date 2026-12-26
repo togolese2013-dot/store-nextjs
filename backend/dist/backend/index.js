@@ -8756,6 +8756,29 @@ async function listCaisses() {
     ...equipe.map((u) => ({ caisse: resume(Number(u.id), String(u.nom)), active: !!u.actif && hasCaisse("staff", parsePermissions(u.permissions)) })).filter(({ caisse, active }) => active || Math.abs(caisse.solde) >= 0.01 || caisse.en_attente > 0).map(({ caisse }) => caisse)
   ];
 }
+async function listComptesVendeur(staffId) {
+  await ensureCaissesSchema();
+  const jour = today();
+  const [soldes, [rows]] = await Promise.all([
+    getAttendu(null),
+    db.query(
+      `SELECT mode, SUM(IF(type = 'vente', montant, 0)) AS encaisse, SUM(IF(type = 'depense', montant, 0)) AS depense,
+              SUM(CASE type WHEN 'sortie' THEN -montant WHEN 'entree' THEN montant ELSE 0 END) AS transfere
+       FROM (
+         SELECT IF(mode_paiement = 'tmoney', 'mix_by_yas', mode_paiement) AS mode, IF(type = 'transfert', 'sortie', type) AS type, montant
+         FROM finance_entries WHERE caisse_id = ? AND date_entree BETWEEN ? AND ?
+         UNION ALL
+         SELECT IF(compte_destination = 'tmoney', 'mix_by_yas', compte_destination), 'entree', montant
+         FROM finance_entries WHERE type = 'transfert' AND caisse_id = ? AND date_entree BETWEEN ? AND ?
+       ) m GROUP BY mode`,
+      [staffId, lundiDe(jour), jour, staffId, lundiDe(jour), jour]
+    )
+  ]);
+  return ["mix_by_yas", "moov_money", "virement_bancaire"].map((mode) => {
+    const r = rows.find((row) => row.mode === mode);
+    return { mode, disponible: soldes[mode], encaisse: Number(r?.encaisse ?? 0), depense: Number(r?.depense ?? 0), transfere: Number(r?.transfere ?? 0) };
+  });
+}
 async function listVentesCaisse(caisse, offset) {
   await ensureCaissesSchema();
   const from = `FROM finance_entries e LEFT JOIN factures f ON f.id = e.facture_id
@@ -11697,10 +11720,10 @@ router10.get("/api/admin/finance/caisse", guarded2(canUseCaisse, async (req, res
     const { clotures } = await getClotures(id);
     return { items: clotures, total: clotures.length };
   };
-  const [caisses, page] = await Promise.all([listCaisses(), list()]);
+  const [caisses, comptes, page] = await Promise.all([listCaisses(), id === null ? [] : listComptesVendeur(id), list()]);
   const caisse = caisses.find((c) => c.id === id);
   if (!caisse) throw new CreanceError("Caisse introuvable.", 404);
-  res.json({ caisse, ...page });
+  res.json({ caisse, comptes, ...page });
 }));
 router10.post("/api/admin/finance/remises", guarded2(hasOwnCaisse, async (req, res, session) => {
   const note = parseDescription(req.body?.note);

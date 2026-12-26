@@ -43,6 +43,16 @@ export interface CaisseResume {
   remises_recues:   { jour: string; montant: number } | null;
 }
 
+/** One of the accounts shared by the whole shop, as a seller sees it. */
+export interface CompteVendeur {
+  mode:       Exclude<ClotureMode, "especes">;
+  disponible: number; // what the account holds, everybody included
+  // Done by this seller since Monday
+  encaisse:   number; // cancelled sales deducted
+  depense:    number;
+  transfere:  number; // in minus out
+}
+
 export interface Remise {
   id:         number;
   created_at: string;
@@ -205,6 +215,30 @@ export async function listCaisses(): Promise<CaisseResume[]> {
       .filter(({ caisse, active }) => active || Math.abs(caisse.solde) >= 0.01 || caisse.en_attente > 0)
       .map(({ caisse }) => caisse),
   ];
+}
+
+/** The shared accounts: their balance, and what one seller did on each of them this week. */
+export async function listComptesVendeur(staffId: number): Promise<CompteVendeur[]> {
+  await ensureCaissesSchema();
+  const jour = today();
+  const [soldes, [rows]] = await Promise.all([
+    getAttendu(null),
+    db.query<mysql.RowDataPacket[]>(
+      `SELECT mode, SUM(IF(type = 'vente', montant, 0)) AS encaisse, SUM(IF(type = 'depense', montant, 0)) AS depense,
+              SUM(CASE type WHEN 'sortie' THEN -montant WHEN 'entree' THEN montant ELSE 0 END) AS transfere
+       FROM (
+         SELECT IF(mode_paiement = 'tmoney', 'mix_by_yas', mode_paiement) AS mode, IF(type = 'transfert', 'sortie', type) AS type, montant
+         FROM finance_entries WHERE caisse_id = ? AND date_entree BETWEEN ? AND ?
+         UNION ALL
+         SELECT IF(compte_destination = 'tmoney', 'mix_by_yas', compte_destination), 'entree', montant
+         FROM finance_entries WHERE type = 'transfert' AND caisse_id = ? AND date_entree BETWEEN ? AND ?
+       ) m GROUP BY mode`, [staffId, lundiDe(jour), jour, staffId, lundiDe(jour), jour]
+    ),
+  ]);
+  return (["mix_by_yas", "moov_money", "virement_bancaire"] as const).map(mode => {
+    const r = rows.find(row => row.mode === mode);
+    return { mode, disponible: soldes[mode], encaisse: Number(r?.encaisse ?? 0), depense: Number(r?.depense ?? 0), transfere: Number(r?.transfere ?? 0) };
+  });
 }
 
 /** Payments of older sales are left out: they are in the list of income. */
