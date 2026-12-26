@@ -1,3 +1,4 @@
+import { estIOS } from "./installation";
 import { sendJson } from "./send-json";
 
 // Notifications of this device. The browser keeps the subscription, the server its address.
@@ -43,9 +44,7 @@ async function abonnement(): Promise<PushSubscription | null> {
 
 export async function lireEtat(compte: CompteAppareil): Promise<EtatAppareil> {
   if (!possible()) {
-    // An iPad says it is a Mac, but has a touch screen
-    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-    return ios ? "installer" : "impossible";
+    return estIOS() ? "installer" : "impossible";
   }
   if (Notification.permission === "denied") return "bloque";
   const mien = lireComptes()?.includes(compte) ?? true;

@@ -10,6 +10,7 @@ import {
   Sparkles, Star, Store, Tag, Target, Ticket, TrendingUp, Truck, UserCheck, Users,
   Warehouse, X,
 } from "lucide-react";
+import { InstallerMenu } from "@/components/admin/InstallerApp";
 import { mettreEnPause } from "@/lib/notifications-appareil";
 import { effacerPage } from "@/lib/page-hors-ligne";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -340,6 +341,7 @@ function SidebarContent({ nom, role, poste, permissions, waUnread, onClose }: Co
       </nav>
 
       <div className="relative m-3 mt-0 pt-2 border-t border-white/20" ref={accountRef}>
+        <InstallerMenu className={`${ROW} w-full h-11 px-3 text-left ${ROW_IDLE}`} />
         {popover === "account" && (
           <div className={`${POPOVER} bottom-full mb-1.5`}>
             <Link href="/admin/compte" onClick={leave} className={`${ROW} h-11 ${OPTION_IDLE}`}>

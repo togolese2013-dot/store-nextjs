@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react";
+import { depuisIcone } from "@/lib/installation";
 import { effacerPage } from "@/lib/page-hors-ligne";
 import { LABEL, PRIMARY, SECONDARY } from "@/components/admin/ui";
 
@@ -28,10 +29,6 @@ function safeRedirect(raw: string | null): string {
 }
 
 const PASSAGE = "connexion_passee", PASSAGE_MS = 10_000;
-
-/** Opened from its icon on the home screen, not in a browser tab */
-const depuisIcone = () => window.matchMedia("(display-mode: standalone)").matches
-  || (navigator as Navigator & { standalone?: boolean }).standalone === true;
 
 /** Sent on a moment ago and back here: stay, rather than go round in circles */
 function dejaPasse(): boolean {
