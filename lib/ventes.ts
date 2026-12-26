@@ -5,6 +5,8 @@ import {
 } from "./admin-db";
 import type { FinanceEntry, LivraisonAdmin } from "./admin-db";
 import { caisseOf } from "./caisse-acces";
+import { ensureCaissesSchema } from "./caisses";
+import { getAttendu } from "./clotures";
 import { rendreArticles } from "./commandes";
 import { rendreCoupon } from "./coupons";
 import { CreanceError, PAYE_SQL, ensureCreancesSchema, inTransaction, keepOlderDeposit } from "./creances";
@@ -23,11 +25,16 @@ interface VenteItem {
   qty?:        number;
 }
 
-interface CashEntry { id: number; mode: string; montant: number }
+interface CashEntry { id: number; mode: string; montant: number; caisse: number | null }
+
+/** Money that leaves one till, for one way of paying. `caisse` null: main till */
+interface Retrait { caisse: number | null; mode: string; montant: number }
 
 export interface AnnulationPreview {
   stock:  { nom: string; qty: number }[];
   caisse: number; // amount taken out of the cash register
+  /** Where it comes from. `caisse` is the name of the till for cash, null for the shared accounts */
+  retraits: { caisse: string | null; mode: string; montant: number }[];
 }
 
 // ─── Schema ───────────────────────────────────────────────────────────────────
@@ -147,7 +154,7 @@ export function refuseSiteOrder(vente: mysql.RowDataPacket): void {
 export async function listCashEntries(conn: mysql.PoolConnection, vente: mysql.RowDataPacket): Promise<CashEntry[]> {
   const reference = String(vente.reference);
   const [rows] = await conn.execute<mysql.RowDataPacket[]>(
-    `SELECT id, facture_id, montant, mode_paiement, description
+    `SELECT id, facture_id, montant, mode_paiement, description, caisse_id
      FROM finance_entries
      WHERE facture_id = ?
         OR (facture_id IS NULL AND type = 'vente'
@@ -158,7 +165,10 @@ export async function listCashEntries(conn: mysql.PoolConnection, vente: mysql.R
   const exact   = new RegExp(`(^|[^A-Za-z0-9-])${escaped}($|[^A-Za-z0-9-])|facture #${Number(vente.id)}(?!\\d)`);
   return rows
     .filter(r => r.facture_id !== null || exact.test(String(r.description)))
-    .map(r => ({ id: Number(r.id), mode: (r.mode_paiement as string | null) ?? "especes", montant: Number(r.montant) }));
+    .map(r => ({
+      id: Number(r.id), mode: (r.mode_paiement as string | null) ?? "especes", montant: Number(r.montant),
+      caisse: r.caisse_id === null ? null : Number(r.caisse_id),
+    }));
 }
 
 /** The stock and the money of the returned part are already settled. */
@@ -220,18 +230,53 @@ export async function restoreStock(
 
 // ─── Cancel / delete ──────────────────────────────────────────────────────────
 
+/**
+ * What a cancellation takes out of each till: the money leaves the till that received it.
+ * A seller may have handed the cash over since: their till gives what it still holds, and the
+ * main till, which received the handover, gives the rest.
+ */
+async function listRetraits(conn: mysql.PoolConnection, vente: mysql.RowDataPacket): Promise<Retrait[]> {
+  const add = (list: Retrait[], caisse: number | null, mode: string, montant: number) => {
+    const same = list.find(r => r.caisse === caisse && r.mode === mode);
+    if (same) same.montant += montant; else list.push({ caisse, mode, montant });
+  };
+  const recus: Retrait[] = [];
+  for (const e of await listCashEntries(conn, vente)) add(recus, e.caisse, e.mode, e.montant);
+
+  const retraits: Retrait[] = [];
+  for (const { caisse, mode, montant } of recus) {
+    if (montant <= 0) continue;
+    if (caisse === null || mode !== "especes") { add(retraits, caisse, mode, montant); continue; }
+    const { especes } = await getAttendu(caisse, conn);
+    const [[attente]] = await conn.query<mysql.RowDataPacket[]>(
+      "SELECT COALESCE(SUM(montant), 0) AS total FROM caisse_remises WHERE staff_id = ? AND statut = 'attente'", [caisse]
+    );
+    const part = Math.min(montant, Math.max(0, especes - Number(attente.total)));
+    if (part > 0)           add(retraits, caisse, mode, part);
+    if (montant - part > 0) add(retraits, null, mode, montant - part);
+  }
+  return retraits;
+}
+
 /** What cancelling a sale will do, shown to the seller before confirming. */
 export async function previewAnnulation(id: number): Promise<AnnulationPreview> {
   await ensureVentesSchema();
+  await ensureCaissesSchema();
   const conn = await db.getConnection();
   try {
     const vente = await readVente(conn, id, false);
     refuseSiteOrder(vente);
     await refuseIfReturned(conn, id);
-    const stock = await listStockItems(conn, vente);
+    const stock    = await listStockItems(conn, vente);
+    const retraits = await listRetraits(conn, vente);
+    const [equipe] = await conn.query<mysql.RowDataPacket[]>("SELECT id, nom FROM utilisateurs");
+    const nomDe = (caisse: number | null) => caisse === null
+      ? "Caisse principale"
+      : `Caisse de ${equipe.find(u => Number(u.id) === caisse)?.nom ?? "l'ancien vendeur"}`;
     return {
       stock:  stock.map(({ nom, qty }) => ({ nom, qty })),
-      caisse: sumCash(await listCashEntries(conn, vente)),
+      caisse: retraits.reduce((sum, r) => sum + r.montant, 0),
+      retraits: retraits.map(r => ({ ...r, caisse: r.mode === "especes" ? nomDe(r.caisse) : null })),
     };
   } finally {
     conn.release();
@@ -240,11 +285,16 @@ export async function previewAnnulation(id: number): Promise<AnnulationPreview> 
 
 /**
  * Cancels a sale for good: stock goes back, and what the sale brought in is refunded with
- * entries dated today, so that the totals of past days never change.
+ * entries dated today, so that the totals of past days never change. The money leaves the
+ * till that received it, whoever cancels (see listRetraits).
  */
 export async function annulerVente(id: number, actor: Actor): Promise<void> {
   await ensureVentesSchema();
+  await ensureCaissesSchema();
   await inTransaction(async conn => {
+    // First of all, before any read: no handover, transfer or other cancellation may change
+    // the tills meanwhile (same lock as `transferer`)
+    await conn.query("SELECT id FROM utilisateurs ORDER BY id FOR UPDATE");
     const vente = await readVente(conn, id, true);
     refuseSiteOrder(vente);
     if (vente.statut === "annule") throw new CreanceError("Cette vente est déjà annulée.", 409);
@@ -253,10 +303,7 @@ export async function annulerVente(id: number, actor: Actor): Promise<void> {
     await restoreStock(conn, vente, actor);
     await rendreCoupon(conn, vente.coupon_code);
 
-    const byMode = new Map<string, number>();
-    for (const e of await listCashEntries(conn, vente)) byMode.set(e.mode, (byMode.get(e.mode) ?? 0) + e.montant);
-    for (const [mode, montant] of byMode) {
-      if (montant <= 0) continue;
+    for (const { caisse, mode, montant } of await listRetraits(conn, vente)) {
       await createFinanceEntry({
         type:          "vente",
         mode_paiement: mode,
@@ -267,7 +314,7 @@ export async function annulerVente(id: number, actor: Actor): Promise<void> {
         admin_id:      actor.id ?? undefined,
         admin_nom:     actor.nom,
         facture_id:    id,
-        caisse_id:     caisseOf(actor),
+        caisse_id:     caisse,
       }, conn);
     }
 

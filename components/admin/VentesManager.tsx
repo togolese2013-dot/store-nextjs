@@ -42,6 +42,10 @@ const MODES_PAIEMENT = [
   { value: "virement_bancaire", label: "Virement bancaire",icon: Building2 },
 ];
 
+/** "tmoney" is the older name of Mix by Yas */
+const modeLabel = (mode: string) =>
+  MODES_PAIEMENT.find(m => m.value === (mode === "tmoney" ? "mix_by_yas" : mode))?.label ?? mode;
+
 const FACTURE_STATUTS: { value: Facture["statut"]; label: string }[] = [
   { value: "brouillon", label: "Brouillon" },
   { value: "valide",    label: "Validé" },
@@ -462,10 +466,20 @@ export default function VentesManager({
                       </ul>
                     )}
                   </div>
-                  <p className="flex justify-between gap-3 pt-3 border-t border-slate-200">
-                    <span className="font-semibold text-slate-700">Retiré de la caisse aujourd&apos;hui</span>
-                    <span className="font-bold text-red-700 tabular-nums">{formatPrice(Math.max(0, cancelState.preview.caisse))}</span>
-                  </p>
+                  <div className="pt-3 border-t border-slate-200">
+                    <p className="flex justify-between gap-3">
+                      <span className="font-semibold text-slate-700">Argent rendu aujourd&apos;hui</span>
+                      <span className="font-bold text-red-700 tabular-nums">{formatPrice(cancelState.preview.caisse)}</span>
+                    </p>
+                    <ul className="mt-1 space-y-1 text-slate-600">
+                      {cancelState.preview.retraits.map((r, i) => (
+                        <li key={i} className="flex justify-between gap-3">
+                          <span>{r.caisse ?? modeLabel(r.mode)}</span>
+                          <span className="tabular-nums">{formatPrice(r.montant)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                   <p className="text-slate-600">L&apos;annulation est définitive. La vente reste visible dans l&apos;historique.</p>
                 </>
               )}
