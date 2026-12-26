@@ -1,0 +1,43 @@
+# Serveur MCP Togolese (lecture seule)
+
+Ce petit serveur laisse Claude lire les ventes et le stock de Togolese Shop. Il appelle l'API
+existante (`backend/`, servie sur api.togolese.tg) et ne peut rien modifier.
+
+## Outils
+
+| Outil | Ce qu'il donne |
+|---|---|
+| `ventes_periode` | Ventes entre deux dates : total encaissé, chiffres par vendeur, produits les plus vendus, liste des ventes |
+| `stock_actuel` | Stock de la boutique (ou du magasin), avec la valeur du stock boutique |
+| `stock_faible` | Produits en rupture ou sous leur seuil d'alerte |
+| `chercher_produit` | Prix du jour et stock boutique d'un produit, par nom ou référence |
+
+## Comment il s'authentifie
+
+- **Claude → serveur MCP** : un connecteur personnalisé de Claude n'envoie pas d'en-tête, donc l'adresse
+  contient un secret long : `https://<hôte>/mcp/<MCP_PATH_SECRET>`. Toute autre adresse répond 404.
+  Gardez cette adresse privée.
+- **Serveur MCP → API** : en-tête `Authorization: Bearer <MCP_API_KEY>`. Côté backend
+  (`backend/lib/auth.ts`), cette clé n'ouvre que quatre routes en GET :
+  `/api/admin/ventes/factures`, `/api/admin/stock/produits`, `/api/admin/stock-boutique`,
+  `/api/admin/products/search`. Toute autre route ou méthode avec cette clé répond 401.
+  Sans `MCP_API_KEY` sur le backend, aucune clé n'est acceptée et rien ne change.
+
+## Mise en ligne sur Railway
+
+1. Créer deux secrets, par exemple avec `openssl rand -hex 32` (une fois pour chacun).
+2. Service backend existant : ajouter la variable `MCP_API_KEY` (premier secret), puis redéployer.
+3. Nouveau service dans le même projet Railway, à partir de ce dépôt, avec **Root Directory = `/mcp`** :
+   variables `API_URL=https://api.togolese.tg`, `MCP_API_KEY` (le même premier secret),
+   `MCP_PATH_SECRET` (le second). Lui donner un domaine, par exemple `mcp.togolese.tg`.
+4. Vérifier que `https://<hôte>/` répond `{"status":"ok","service":"togolese-mcp"}`.
+5. Dans Claude : Réglages > Plugins > Ajouter un connecteur personnalisé, adresse
+   `https://<hôte>/mcp/<MCP_PATH_SECRET>`.
+
+## En local
+
+```sh
+cd mcp
+npm install
+API_URL=http://localhost:4000 MCP_API_KEY=... MCP_PATH_SECRET=... npm run dev
+```
