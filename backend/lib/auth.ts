@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { jwtVerify, SignJWT } from "jose";
 import type { Request, Response } from "express";
 import { hasPageAccess, type AdminPermissions, type ModuleKey } from "@/lib/admin-permissions";
@@ -75,7 +76,42 @@ export function getSession(req: Request): Promise<AdminPayload | null> {
   return session;
 }
 
+// ── Read-only key for Claude's MCP server (mcp/) ────────────────────────────
+// "Authorization: Bearer <MCP_API_KEY>" opens these GET routes and nothing else.
+// Without MCP_API_KEY (32 characters or more) on the server, no key is accepted.
+const MCP_API_KEY = process.env.MCP_API_KEY ?? "";
+const MCP_READ_ROUTES = [
+  /^\/api\/admin\/ventes\/factures$/,
+  /^\/api\/admin\/stock\/produits$/,
+  /^\/api\/admin\/stock-boutique$/,
+  /^\/api\/admin\/products\/search$/,
+];
+const MCP_SESSION: AdminPayload = {
+  id: 0, username: "claude-mcp", email: null, nom: "Claude (lecture seule)",
+  role: "admin", permissions: null, token_version: 0,
+};
+
+function mcpKeyMatches(given: string): boolean {
+  if (MCP_API_KEY.length < 32) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(MCP_API_KEY);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** Bearer key: the read-only session on its routes, no session anywhere else. */
+function readMcpSession(req: Request): AdminPayload | null | undefined {
+  const header = req.headers.authorization;
+  if (!header?.startsWith("Bearer ")) return undefined; // not a key: the cookie decides
+  if (!mcpKeyMatches(header.slice(7).trim())) return null;
+  if (req.method !== "GET") return null;
+  const path = (req.originalUrl || req.url).split("?")[0];
+  return MCP_READ_ROUTES.some(route => route.test(path)) ? MCP_SESSION : null;
+}
+
 async function readSession(req: Request): Promise<AdminPayload | null> {
+  const mcp = readMcpSession(req);
+  if (mcp !== undefined) return mcp;
+
   const token = req.cookies?.[COOKIE_NAME];
   if (!token) return null;
   const payload = await verifyToken(token);
