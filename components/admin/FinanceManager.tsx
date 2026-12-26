@@ -244,7 +244,7 @@ export default function FinanceManager({ initialData, canCorrect, canClose }: Pr
       )}
 
       {fenetre?.kind === "ecriture"    && <EcritureModal initialType={fenetre.type} entry={fenetre.entry} onClose={close} onSaved={saved} />}
-      {fenetre?.kind === "transfert"   && <TransfertModal onClose={close} onSaved={saved} />}
+      {fenetre?.kind === "transfert"   && <TransfertModal vendeurs={data.caisses.flatMap(c => (c.id === null ? [] : [{ id: c.id, nom: c.nom.trim() }]))} onClose={close} onSaved={saved} />}
       {fenetre?.kind === "suppression" && <SuppressionModal entry={fenetre.entry} onClose={close} onSaved={saved} />}
     </div>
   );

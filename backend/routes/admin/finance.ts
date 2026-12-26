@@ -2,13 +2,14 @@ import express from "express";
 import { getSession } from "../../lib/auth";
 import type { AdminPayload } from "../../lib/auth";
 import { emitAdminEvent } from "../../lib/admin-events";
+import { notifier } from "../../lib/notifications";
 import { hasPageAccess } from "@/lib/admin-permissions";
 import {
   getFinanceStats, createFinanceEntry, updateFinanceEntry,
 } from "@/lib/admin-db";
 import { hasCaisse } from "@/lib/caisse-acces";
 import {
-  isRemiseEntry, isVenteEntry, listCaisses, listRemises, listRemisesEnAttente, listVentesCaisse, PAGE, remettre, repondreRemise, supprimerEcriture, transferer,
+  depenserCompte, donner, isDonEntry, isRemiseEntry, isVenteEntry, listCaisses, listRemises, listRemisesEnAttente, listVentesCaisse, PAGE, remettre, repondreRemise, supprimerEcriture, transferer,
 } from "@/lib/caisses";
 import type { CaisseId } from "@/lib/caisses";
 import { CLOTURE_MODES, cloturer, emptyMontants, getClotures } from "@/lib/clotures";
@@ -17,7 +18,7 @@ import { getFinanceMois, getFinanceUtilisateurs, listFinance } from "@/lib/finan
 import type { FinanceListType } from "@/lib/finance";
 import { isCategorieDepense, SANS_CATEGORIE } from "@/lib/finance-categories";
 import { CreanceError } from "@/lib/creances";
-import { db } from "@/lib/db";
+import { db, formatPrice } from "@/lib/db";
 
 const router = express.Router();
 
@@ -162,9 +163,25 @@ router.post("/api/admin/finance", guarded(s => can(s, "finance"), async (req, re
   if (!type) throw new CreanceError("Type d'écriture invalide.");
   if (!isDay(body.date_entree)) throw new CreanceError("Date invalide.");
   const mode        = parseMode(body.mode_paiement ?? "especes");
-  // A seller only spends the cash of their own till; the shared accounts are reached by transfers alone
-  if (!isAdmin(session) && type !== "transfert" && (type !== "depense" || mode !== "especes")) {
-    throw new CreanceError("Vous pouvez seulement enregistrer une dépense en espèces ou un transfert.", 403);
+  if (!isAdmin(session) && type !== "transfert" && type !== "depense") {
+    throw new CreanceError("Vous pouvez seulement enregistrer une dépense ou un transfert.", 403);
+  }
+  // From the main till, or a shared account, to the till of a seller
+  if (body.caisse_destination !== undefined && body.caisse_destination !== null) {
+    if (!isAdmin(session)) throw new CreanceError("Seul un administrateur peut donner de l'argent à une caisse.", 403);
+    const vendeur = Number(body.caisse_destination);
+    if (type !== "transfert" || !Number.isInteger(vendeur) || vendeur <= 0) throw new CreanceError("Caisse invalide.");
+    const montant = parseMontant(body.montant);
+    const don = await donner({ id: session.id, nom: session.nom }, vendeur, {
+      source: mode, montant, description: parseDescription(body.description), date_entree: body.date_entree,
+    });
+    res.locals.journal = { cible: `Caisse de ${don.nom}` };
+    emitAdminEvent("finance");
+    void notifier("caisse", {
+      titre: "Argent reçu dans votre caisse", texte: `${formatPrice(montant)} en espèces, de la part de ${session.nom}.`,
+      url: "/admin/finance", tag: `don-${don.id}`,
+    }, undefined, p => p.compte === "staff" && p.id === vendeur);
+    return res.status(201).json({ ok: true, id: don.id });
   }
   const destination = type === "transfert" ? parseMode(body.compte_destination) : null;
   if (destination === mode) throw new CreanceError("Les deux comptes du transfert doivent être différents.");
@@ -174,6 +191,14 @@ router.post("/api/admin/finance", guarded(s => can(s, "finance"), async (req, re
     });
     emitAdminEvent("finance");
     return res.status(201).json({ ok: true, id: transfert });
+  }
+  // The shared accounts hold the money of everyone: a seller never spends more than there is
+  if (!isAdmin(session) && mode !== "especes") {
+    const depense = await depenserCompte({ id: session.id, nom: session.nom }, {
+      source: mode, montant: parseMontant(body.montant), categorie: parseCategorie(body.categorie), description: parseDescription(body.description), date_entree: body.date_entree,
+    });
+    emitAdminEvent("finance");
+    return res.status(201).json({ ok: true, id: depense });
   }
   const id = await createFinanceEntry({
     type, mode_paiement: mode, compte_destination: destination,
@@ -231,6 +256,7 @@ router.patch("/api/admin/finance/:id", guarded(isAdmin, async (req, res) => {
   const body = req.body ?? {};
   await refuseVente(Number(req.params.id));
   if (await isRemiseEntry(Number(req.params.id))) throw new CreanceError("Une remise reçue ne se modifie pas. Supprimez-la pour l'annuler.", 409);
+  if (await isDonEntry(Number(req.params.id))) throw new CreanceError("L'argent donné à un vendeur ne se modifie pas. Supprimez l'écriture puis refaites-la.", 409);
   await updateFinanceEntry(Number(req.params.id), {
     ...(body.mode_paiement !== undefined && { mode_paiement: parseMode(body.mode_paiement) }),
     ...(body.categorie     !== undefined && { categorie:     parseCategorie(body.categorie) }),

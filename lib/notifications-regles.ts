@@ -11,7 +11,7 @@ export const NOTIFICATIONS: Record<TypeNotification, { label: string; rule: Acce
   message:  { label: "Message WhatsApp",      rule: ["boutique:whatsapp"] },
   remise:   { label: "Remise à valider",      rule: "admins" },
   stock:    { label: "Stock bas en boutique", rule: ["boutique:stock-boutique"] },
-  caisse:   { label: "Argent de la semaine à remettre", rule: CAISSE_RULE },
+  caisse:   { label: "Argent de la caisse, à remettre ou reçu", rule: CAISSE_RULE },
   securite: { label: "Alerte de sécurité",    rule: "admins" },
   // What the others do in the admin
   act_ventes:   { label: "Activité : ventes et proformas",        rule: "admins" },

@@ -39,7 +39,8 @@ export default function FinanceTable({ items, canCorrect, onEdit, onDelete }: Pr
     heure:   e.created_at.slice(0, 10) === e.date_entree.slice(0, 10)
       ? new Date(e.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Lome" }) : "",
     texte:   e.description?.trim() || "Sans description",
-    compte:  e.type === "transfert" && e.mode_paiement === "especes" && e.compte_destination === "especes" ? "Vendeur → Caisse principale"
+    compte:  e.caisse_destination ? `${e.mode_paiement === "especes" ? "Caisse principale" : compteLabel(e.mode_paiement)} → ${e.caisse_nom?.trim() || "Vendeur"}`
+      : e.type === "transfert" && e.mode_paiement === "especes" && e.compte_destination === "especes" ? "Vendeur → Caisse principale"
       : e.type === "transfert" ? `${compteLabel(e.mode_paiement)} → ${compteLabel(e.compte_destination)}` : compteLabel(e.mode_paiement),
     montant: `${e.type === "depense" ? "− " : e.type === "transfert" ? "" : "+ "}${formatPrice(e.montant)}`,
     color:   e.type === "depense" ? "text-red-700" : e.type === "transfert" ? "text-slate-900" : "text-emerald-700",

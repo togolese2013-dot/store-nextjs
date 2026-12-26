@@ -28,7 +28,8 @@ export interface CaisseResume {
     autres_modes:  number;
     virement:      number; // part of autres_modes
     paiements:     number;
-    depenses:      number;
+    depenses:      number; // cash
+    depenses_autres: number; // paid from the shared accounts
     nb_depenses:   number;
     transferts:    number; // cash in minus cash out, between accounts
     autres:        number; // handovers, and for the main till manual entries
@@ -122,7 +123,7 @@ export async function listCaisses(): Promise<CaisseResume[]> {
   // First day shown: today for the main till, Monday for a seller
   const depuis = (caisse: string) => `BETWEEN IF(${caisse} IS NULL, ?, ?) AND ?`, bornes = [jour, lundi, jour];
   const cash = "COALESCE(e.mode_paiement, 'especes') = 'especes'";
-  const [[equipe], [soldes], [jours], [clotures], [attentes], [recues], plannings] = await Promise.all([
+  const [[equipe], [soldes], [jours], [recus], [clotures], [attentes], [recues], plannings] = await Promise.all([
     db.query<mysql.RowDataPacket[]>("SELECT id, nom, actif, permissions FROM utilisateurs ORDER BY nom"),
     db.query<mysql.RowDataPacket[]>(
       `SELECT caisse, SUM(montant) AS solde, SUM(IF(date_entree ${depuis("caisse")}, montant, 0)) AS net,
@@ -138,10 +139,16 @@ export async function listCaisses(): Promise<CaisseResume[]> {
               SUM(IF(e.type = 'vente' AND e.mode_paiement = 'virement_bancaire', e.montant, 0)) AS virement,
               SUM(e.type = 'vente' AND e.montant > 0 AND NOT ${ENCAISSEMENT_SQL}) AS paiements,
               SUM(IF(e.type = 'depense' AND ${cash}, e.montant, 0)) AS depenses,
-              SUM(e.type = 'depense' AND ${cash}) AS nb_depenses,
-              SUM(IF(e.type = 'transfert', IF(e.compte_destination = 'especes', e.montant, 0) - IF(${cash}, e.montant, 0), 0)) AS transferts,
-              SUM(IF(e.type = 'transfert' AND ${cash} AND e.compte_destination = 'especes', e.montant, 0)) AS remises
+              SUM(IF(e.type = 'depense' AND NOT (${cash}), e.montant, 0)) AS depenses_autres,
+              SUM(e.type = 'depense') AS nb_depenses,
+              SUM(IF(e.type = 'transfert', IF(e.compte_destination = 'especes' AND e.caisse_destination IS NULL, e.montant, 0) - IF(${cash}, e.montant, 0), 0)) AS transferts,
+              SUM(IF(e.type = 'transfert' AND ${cash} AND e.compte_destination = 'especes' AND e.caisse_destination IS NULL, e.montant, 0)) AS remises
        FROM finance_entries e LEFT JOIN factures f ON f.id = e.facture_id WHERE e.date_entree ${depuis("e.caisse_id")} GROUP BY e.caisse_id`, bornes
+    ),
+    // Cash given by the main till: the entry belongs to the one that gives
+    db.query<mysql.RowDataPacket[]>(
+      `SELECT caisse_destination AS caisse, SUM(montant) AS montant FROM finance_entries
+       WHERE type = 'transfert' AND caisse_destination IS NOT NULL AND date_entree BETWEEN ? AND ? GROUP BY caisse_destination`, [lundi, jour]
     ),
     db.query<mysql.RowDataPacket[]>(
       `SELECT c.caisse_id AS caisse, c.created_at, SUM(m.compte - m.attendu) AS ecart
@@ -162,7 +169,7 @@ export async function listCaisses(): Promise<CaisseResume[]> {
     const s = find(soldes, id), j = find(jours, id), c = find(clotures, id);
     const solde = Number(s?.solde ?? 0), net = Number(s?.net ?? 0);
     const ventes = Number(j?.ventes ?? 0), encaissements = Number(j?.encaissements ?? 0), depenses = Number(j?.depenses ?? 0);
-    const transferts = Number(j?.transferts ?? 0); // a handover, from cash to cash, counts for nothing here
+    const transferts = Number(j?.transferts ?? 0) + Number(find(recus, id)?.montant ?? 0); // a handover, from cash to cash, counts for nothing here
     const en_attente = Number(attentes.find(a => Number(a.staff_id) === id)?.montant ?? 0);
     return {
       id, nom, solde, en_attente,
@@ -182,6 +189,7 @@ export async function listCaisses(): Promise<CaisseResume[]> {
         autres_modes: Number(j?.autres_modes ?? 0),
         virement:     Number(j?.virement ?? 0),
         paiements:    Number(j?.paiements ?? 0),
+        depenses_autres: Number(j?.depenses_autres ?? 0),
         nb_depenses:  Number(j?.nb_depenses ?? 0),
         autres:       net - ventes - encaissements + depenses - transferts,
       },
@@ -280,8 +288,7 @@ export async function transferer(
 ): Promise<number> {
   await ensureCaissesSchema();
   return inTransaction(async conn => {
-    // The accounts are shared: one transfer at a time for the whole team, and none during a handover
-    await conn.query("SELECT id FROM utilisateurs ORDER BY id FOR UPDATE");
+    await lockCaisses(conn);
     const cash = data.source === "especes";
     let disponible = (await getAttendu(cash ? staff.id : null, conn))[data.source];
     if (cash) {
@@ -291,7 +298,7 @@ export async function transferer(
       disponible -= Number(attente.total);
     }
     if (data.montant > disponible + 0.01) {
-      throw new CreanceError(cash ? "Montant supérieur à l'argent disponible dans votre caisse." : "Montant supérieur à l'argent disponible sur ce compte.", 409);
+      throw new CreanceError(cash ? "Montant supérieur à l'argent disponible dans votre caisse." : TROP_COMPTE, 409);
     }
     return createFinanceEntry({
       type:               "transfert",
@@ -303,6 +310,66 @@ export async function transferer(
       admin_id:           staff.id,
       admin_nom:          staff.nom,
       caisse_id:          staff.id,
+    }, conn);
+  });
+}
+
+/** One at a time for the whole team, and none during a handover: the accounts are shared. */
+const lockCaisses = (conn: mysql.PoolConnection) => conn.query("SELECT id FROM utilisateurs ORDER BY id FOR UPDATE");
+
+const TROP_COMPTE = "Montant supérieur à l'argent disponible sur ce compte.";
+
+/**
+ * Money given by an administrator to a seller, from the cash of the main till or from a shared
+ * account. It always arrives in cash: the till of a seller holds nothing else.
+ */
+export async function donner(
+  actor: { id: number; nom: string }, vendeurId: number,
+  data: { source: ClotureMode; montant: number; description: string | null; date_entree: string }
+): Promise<{ id: number; nom: string }> {
+  await ensureCaissesSchema();
+  return inTransaction(async conn => {
+    await lockCaisses(conn);
+    const [[vendeur]] = await conn.query<mysql.RowDataPacket[]>("SELECT nom, permissions FROM utilisateurs WHERE id = ? AND actif = 1", [vendeurId]);
+    if (!vendeur || !hasCaisse("staff", parsePermissions(vendeur.permissions))) throw new CreanceError("Cette personne n'a pas de caisse.", 404);
+    if (data.montant > (await getAttendu(null, conn))[data.source] + 0.01) {
+      throw new CreanceError(data.source === "especes" ? "Montant supérieur à l'argent disponible dans la caisse principale." : TROP_COMPTE, 409);
+    }
+    const nom = String(vendeur.nom).trim();
+    const id  = await createFinanceEntry({
+      type:               "transfert",
+      mode_paiement:      data.source,
+      compte_destination: "especes",
+      caisse_destination: vendeurId,
+      description:        data.description ?? `Argent donné à ${nom}`,
+      montant:            data.montant,
+      date_entree:        data.date_entree,
+      admin_id:           actor.id,
+      admin_nom:          actor.nom,
+    }, conn);
+    return { id, nom };
+  });
+}
+
+/** Expense a seller pays straight from a shared account. The cash of their till does not move. */
+export async function depenserCompte(
+  staff: { id: number; nom: string },
+  data: { source: Exclude<ClotureMode, "especes">; montant: number; categorie: string | null; description: string | null; date_entree: string }
+): Promise<number> {
+  await ensureCaissesSchema();
+  return inTransaction(async conn => {
+    await lockCaisses(conn);
+    if (data.montant > (await getAttendu(null, conn))[data.source] + 0.01) throw new CreanceError(TROP_COMPTE, 409);
+    return createFinanceEntry({
+      type:          "depense",
+      mode_paiement: data.source,
+      categorie:     data.categorie,
+      description:   data.description,
+      montant:       data.montant,
+      date_entree:   data.date_entree,
+      admin_id:      staff.id,
+      admin_nom:     staff.nom,
+      caisse_id:     staff.id,
     }, conn);
   });
 }
@@ -341,6 +408,13 @@ export async function noterRappel(staffId: number, semaine: string, etape: "fin"
 export async function isRemiseEntry(entryId: number): Promise<boolean> {
   await ensureCaissesSchema();
   const [rows] = await db.query<mysql.RowDataPacket[]>("SELECT id FROM caisse_remises WHERE finance_entry_id = ?", [entryId]);
+  return rows.length > 0;
+}
+
+/** Money given to a seller: deleted and done again rather than changed, so that the balance is checked. */
+export async function isDonEntry(entryId: number): Promise<boolean> {
+  await ensureCaissesSchema();
+  const [rows] = await db.query<mysql.RowDataPacket[]>("SELECT id FROM finance_entries WHERE id = ? AND caisse_destination IS NOT NULL", [entryId]);
   return rows.length > 0;
 }
 

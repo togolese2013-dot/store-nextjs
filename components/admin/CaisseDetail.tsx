@@ -55,7 +55,7 @@ function Solde({ caisse, mienne, onRemettre }: { caisse: CaisseResume; mienne: b
     [semaine ? "Au début de la semaine" : "Au début de la journée", formatPrice(periode.debut).replace("-", "− ")],
     ["Ventes en espèces", signed(periode.ventes)],
     ["Rentrées (anciennes ventes)", signed(periode.encaissements)],
-    ["Dépenses", `− ${formatPrice(periode.depenses)}`],
+    ["Dépenses en espèces", `− ${formatPrice(periode.depenses)}`],
     ...(Math.abs(periode.transferts) >= 0.01 ? [["Transferts", signed(periode.transferts)] as [string, string]] : []),
     ...(Math.abs(periode.autres) >= 0.01 ? [[caisse.id === null ? "Remises et autres" : "Remises", signed(periode.autres)] as [string, string]] : []),
   ];
@@ -63,7 +63,7 @@ function Solde({ caisse, mienne, onRemettre }: { caisse: CaisseResume; mienne: b
     <div className="flex flex-col bg-emerald-800 text-white rounded-[12px] p-4 sm:p-5">
       <p className="text-sm text-emerald-100">{mienne ? "Dans ma caisse, en espèces" : "En espèces"}</p>
       <p className="mt-0.5 text-3xl font-bold tabular-nums whitespace-nowrap">{formatPrice(caisse.solde).replace("-", "− ")}</p>
-      <p className="mt-1 text-xs text-emerald-100">{signed(periode.ventes + periode.encaissements - periode.depenses)} {semaine ? "cette semaine" : "aujourd'hui"}</p>
+      <p className="mt-1 text-xs text-emerald-100">{signed(periode.ventes + periode.encaissements - periode.depenses + periode.transferts)} {semaine ? "cette semaine" : "aujourd'hui"}</p>
       {semaine && <p className="mt-1 text-xs text-emerald-100">{nomSemaine(semaine)}</p>}
       <dl className="mt-auto pt-4 space-y-1 text-sm">
         {lignes.map(([label, value]) => (
@@ -292,8 +292,9 @@ export default function CaisseDetail({ cible, canDepenser = false, onBack }: Pro
             <p className="mt-1 text-xs text-slate-500">{periode.paiements ? plural(periode.paiements, "paiement reçu") : "Aucun paiement reçu"}</p>
             {anciennes > 0 && <p className="text-xs text-slate-500">Rentrées : {formatPrice(anciennes)} d&apos;anciennes ventes</p>}
           </Carte>
-          <Carte title={titre(`dépenses ${duree}`)} icon={ArrowUpRight} value={formatPrice(periode.depenses)}>
+          <Carte title={titre(`dépenses ${duree}`)} icon={ArrowUpRight} value={formatPrice(periode.depenses + periode.depenses_autres)}>
             <p className="mt-1 text-xs text-slate-500">{periode.nb_depenses ? plural(periode.nb_depenses, "dépense") : "Aucune dépense"}</p>
+            {periode.depenses_autres > 0 && <p className="text-xs text-slate-500">Dont {formatPrice(periode.depenses_autres)} hors espèces</p>}
           </Carte>
           <Carte title={periode.virement ? "Mixx, Moov et virement" : `Mixx et Moov ${duree}`} icon={Smartphone} value={formatPrice(periode.autres_modes)}>
             <p className="mt-1 text-xs text-slate-500">Déjà sur les comptes de la boutique</p>

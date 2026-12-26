@@ -84,23 +84,26 @@ function Montant({ value, onChange }: { value: string; onChange: (v: string) => 
   );
 }
 
-function Compte({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+/** `vendeurs`: tills offered after the accounts, as `caisse-<id>` */
+function Compte({ label, value, onChange, vendeurs = [] }: { label: string; value: string; onChange: (v: string) => void; vendeurs?: Vendeur[] }) {
   return (
     <label className={LABEL}>
       {label}
       <Select value={value} onChange={e => onChange(e.target.value)} className="mt-1.5 w-full">
         {Object.entries(COMPTES).map(([mode, name]) => <option key={mode} value={mode}>{name}</option>)}
+        {vendeurs.map(v => <option key={v.id} value={`caisse-${v.id}`}>Caisse de {v.nom}</option>)}
       </Select>
     </label>
   );
 }
 
+interface Vendeur { id: number; nom: string }
 interface WindowProps { onClose: () => void; onSaved: (message: string) => void }
 
 export function EcritureModal({ initialType, entry, caisseSeule = false, onClose, onSaved }: WindowProps & {
   initialType:  "depense" | "rentree";
   entry?:       FinanceEntry;
-  /** Seller: an expense paid in cash from their own till, nothing else to choose */
+  /** Seller: expenses only, paid in cash from their own till or from an account of the shop */
   caisseSeule?: boolean;
 }) {
   const [type,        setType]        = useState(initialType);
@@ -143,7 +146,10 @@ export function EcritureModal({ initialType, entry, caisseSeule = false, onClose
           </Select>
         </label>
       )}
-      {!caisseSeule && <Compte label="Compte" value={compte} onChange={setCompte} />}
+      <div>
+        <Compte label={caisseSeule ? "Payée avec" : "Compte"} value={compte} onChange={setCompte} />
+        {caisseSeule && <p className="text-xs text-slate-600">{compte === "especes" ? "L'argent sort de votre caisse." : "L'argent sort du compte de la boutique. Vos espèces ne bougent pas."}</p>}
+      </div>
       <label className={LABEL}>
         Description
         <textarea rows={2} maxLength={1000} value={description} onChange={e => setDescription(e.target.value)}
@@ -153,17 +159,20 @@ export function EcritureModal({ initialType, entry, caisseSeule = false, onClose
   );
 }
 
-export function TransfertModal({ onClose, onSaved }: WindowProps) {
+/** `vendeurs`: tills an administrator can give money to. Left out for a seller. */
+export function TransfertModal({ vendeurs = [], onClose, onSaved }: WindowProps & { vendeurs?: Vendeur[] }) {
   const [source,      setSource]      = useState("especes");
   const [destination, setDestination] = useState("mix_by_yas");
   const [montant,     setMontant]     = useState("");
   const [description, setDescription] = useState("");
-  const defaut = `Transfert ${COMPTES[source]} → ${COMPTES[destination]}`;
+  const vendeur = vendeurs.find(v => `caisse-${v.id}` === destination);
+  const defaut  = vendeur ? `Argent donné à ${vendeur.nom}` : `Transfert ${COMPTES[source]} → ${COMPTES[destination]}`;
 
   async function save() {
     if (source === destination) return "Choisissez deux comptes différents.";
     const error = await send("/api/admin/finance", "POST", {
-      type: "transfert", mode_paiement: source, compte_destination: destination,
+      type: "transfert", mode_paiement: source,
+      ...(vendeur ? { caisse_destination: vendeur.id } : { compte_destination: destination }),
       description: description.trim() || defaut, montant: Number(montant), date_entree: today(),
     });
     if (!error) onSaved("Transfert enregistré ✓");
@@ -175,8 +184,13 @@ export function TransfertModal({ onClose, onSaved }: WindowProps) {
       <Montant value={montant} onChange={setMontant} />
       <div className="grid grid-cols-2 gap-3">
         <Compte label="De" value={source} onChange={setSource} />
-        <Compte label="Vers" value={destination} onChange={setDestination} />
+        <Compte label="Vers" value={destination} onChange={setDestination} vendeurs={vendeurs} />
       </div>
+      {vendeur && (
+        <p className="text-sm text-slate-600">
+          {source === "especes" ? "L'argent sort de la caisse principale" : `L'argent sort du compte ${COMPTES[source]}`} et arrive en espèces dans la caisse de {vendeur.nom}.
+        </p>
+      )}
       <label className={LABEL}>
         Note <span className="font-normal text-slate-500">(optionnel)</span>
         <input type="text" maxLength={1000} value={description} placeholder={defaut} onChange={e => setDescription(e.target.value)} className={`${INPUT} mt-1.5 font-normal`} />

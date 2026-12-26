@@ -40,6 +40,7 @@ const NOM_SQL    = "COALESCE(e.admin_nom, au.nom, u.nom)";
 const FROM_SQL   = `FROM finance_entries e
   LEFT JOIN admin_users au ON au.id = e.admin_id
   LEFT JOIN utilisateurs u ON u.id = e.admin_id
+  LEFT JOIN utilisateurs vendeur ON vendeur.id = e.caisse_destination
   LEFT JOIN factures f ON f.id = e.facture_id`;
 
 /**
@@ -61,9 +62,11 @@ export async function listFinance(query: FinanceQuery): Promise<{ items: Finance
   if (query.categorie === SANS_CATEGORIE) add("COALESCE(e.categorie, '') = ''");
   else if (query.categorie)               add("e.categorie = ?", query.categorie);
   if (query.caisse === null) add("e.caisse_id IS NULL");
-  else if (query.caisse)     { conditions.push("e.caisse_id = ?"); params.push(query.caisse); }
+  else if (query.caisse)     { conditions.push("(e.caisse_id = ? OR e.caisse_destination = ?)"); params.push(query.caisse, query.caisse); }
   // Seen from one till, a handover is not a transfer between accounts: it has its own list
-  if (query.caisse !== undefined && query.type === "transfert") conditions.push(`NOT (${COMPTE_SQL} = 'especes' AND ${DEST_SQL} = 'especes')`);
+  if (query.caisse !== undefined && query.type === "transfert") {
+    conditions.push(`(e.caisse_destination IS NOT NULL OR NOT (${COMPTE_SQL} = 'especes' AND ${DEST_SQL} = 'especes'))`);
+  }
   if (query.search) {
     const like = `%${query.search.replace(/[\\%_]/g, "\\$&")}%`;
     add("(e.description LIKE ? OR e.categorie LIKE ? OR e.reference LIKE ?)", like, like, like);
@@ -72,7 +75,7 @@ export async function listFinance(query: FinanceQuery): Promise<{ items: Finance
   const where = `WHERE ${conditions.join(" AND ")}`;
   const [[rows], [[sums]]] = await Promise.all([
     db.query<mysql.RowDataPacket[]>(
-      `SELECT e.*, ${NOM_SQL} AS admin_nom, ${ENCAISSEMENT_SQL} AS encaissement ${FROM_SQL} ${where}
+      `SELECT e.*, ${NOM_SQL} AS admin_nom, vendeur.nom AS caisse_nom, ${ENCAISSEMENT_SQL} AS encaissement ${FROM_SQL} ${where}
        ORDER BY e.date_entree DESC, e.id DESC LIMIT ${Number(query.limit)} OFFSET ${Number(query.offset)}`, params
     ),
     db.query<mysql.RowDataPacket[]>(`SELECT COUNT(*) AS total, COALESCE(SUM(e.montant), 0) AS montant ${FROM_SQL} ${where}`, params),

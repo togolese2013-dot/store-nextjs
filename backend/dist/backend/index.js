@@ -3644,6 +3644,13 @@ async function financeEntrieCols() {
       if (err.code !== "ER_DUP_FIELDNAME") throw err;
     }
   }
+  if (!names.has("caisse_destination")) {
+    try {
+      await db.execute("ALTER TABLE finance_entries ADD COLUMN caisse_destination INT NULL, ADD INDEX idx_fe_caisse_dest (caisse_destination)");
+    } catch (err) {
+      if (err.code !== "ER_DUP_FIELDNAME") throw err;
+    }
+  }
   try {
     await db.execute(
       `ALTER TABLE finance_entries MODIFY COLUMN type ENUM('caisse','depense','rentree','vente','transfert') NOT NULL`
@@ -3765,6 +3772,10 @@ async function createFinanceEntry(data, executor = db) {
   if (data.caisse_id) {
     colNames.push("caisse_id");
     colVals.push(data.caisse_id);
+  }
+  if (data.caisse_destination) {
+    colNames.push("caisse_destination");
+    colVals.push(data.caisse_destination);
   }
   const [result] = await executor.execute(
     `INSERT INTO finance_entries (${colNames.join(", ")}) VALUES (${colNames.map(() => "?").join(", ")})`,
@@ -5652,7 +5663,7 @@ var NOTIFICATIONS = {
   message: { label: "Message WhatsApp", rule: ["boutique:whatsapp"] },
   remise: { label: "Remise \xE0 valider", rule: "admins" },
   stock: { label: "Stock bas en boutique", rule: ["boutique:stock-boutique"] },
-  caisse: { label: "Argent de la semaine \xE0 remettre", rule: CAISSE_RULE },
+  caisse: { label: "Argent de la caisse, \xE0 remettre ou re\xE7u", rule: CAISSE_RULE },
   securite: { label: "Alerte de s\xE9curit\xE9", rule: "admins" },
   // What the others do in the admin
   act_ventes: { label: "Activit\xE9 : ventes et proformas", rule: "admins" },
@@ -8345,7 +8356,8 @@ var MOUVEMENTS_SQL = `
          IF(type IN ('caisse', 'rentree', 'vente'), montant, -montant) AS montant
   FROM finance_entries
   UNION ALL
-  SELECT id, date_entree, IF(compte_destination = 'especes' AND COALESCE(mode_paiement, 'especes') != 'especes', caisse_id, NULL),
+  SELECT id, date_entree,
+         IF(compte_destination = 'especes', COALESCE(caisse_destination, IF(COALESCE(mode_paiement, 'especes') != 'especes', caisse_id, NULL)), NULL),
          IF(compte_destination = 'tmoney', 'mix_by_yas', compte_destination), montant
   FROM finance_entries WHERE type = 'transfert' AND compte_destination IS NOT NULL`;
 var emptyMontants = () => ({ especes: 0, mix_by_yas: 0, moov_money: 0, virement_bancaire: 0 });
@@ -8656,7 +8668,7 @@ async function listCaisses() {
   const jour = maintenant2.slice(0, 10), lundi = lundiDe(jour), precedent = plusJours(lundi, -7);
   const depuis = (caisse) => `BETWEEN IF(${caisse} IS NULL, ?, ?) AND ?`, bornes = [jour, lundi, jour];
   const cash = "COALESCE(e.mode_paiement, 'especes') = 'especes'";
-  const [[equipe], [soldes], [jours], [clotures], [attentes], [recues], plannings] = await Promise.all([
+  const [[equipe], [soldes], [jours], [recus], [clotures], [attentes], [recues], plannings] = await Promise.all([
     db.query("SELECT id, nom, actif, permissions FROM utilisateurs ORDER BY nom"),
     db.query(
       `SELECT caisse, SUM(montant) AS solde, SUM(IF(date_entree ${depuis("caisse")}, montant, 0)) AS net,
@@ -8673,11 +8685,18 @@ async function listCaisses() {
               SUM(IF(e.type = 'vente' AND e.mode_paiement = 'virement_bancaire', e.montant, 0)) AS virement,
               SUM(e.type = 'vente' AND e.montant > 0 AND NOT ${ENCAISSEMENT_SQL}) AS paiements,
               SUM(IF(e.type = 'depense' AND ${cash}, e.montant, 0)) AS depenses,
-              SUM(e.type = 'depense' AND ${cash}) AS nb_depenses,
-              SUM(IF(e.type = 'transfert', IF(e.compte_destination = 'especes', e.montant, 0) - IF(${cash}, e.montant, 0), 0)) AS transferts,
-              SUM(IF(e.type = 'transfert' AND ${cash} AND e.compte_destination = 'especes', e.montant, 0)) AS remises
+              SUM(IF(e.type = 'depense' AND NOT (${cash}), e.montant, 0)) AS depenses_autres,
+              SUM(e.type = 'depense') AS nb_depenses,
+              SUM(IF(e.type = 'transfert', IF(e.compte_destination = 'especes' AND e.caisse_destination IS NULL, e.montant, 0) - IF(${cash}, e.montant, 0), 0)) AS transferts,
+              SUM(IF(e.type = 'transfert' AND ${cash} AND e.compte_destination = 'especes' AND e.caisse_destination IS NULL, e.montant, 0)) AS remises
        FROM finance_entries e LEFT JOIN factures f ON f.id = e.facture_id WHERE e.date_entree ${depuis("e.caisse_id")} GROUP BY e.caisse_id`,
       bornes
+    ),
+    // Cash given by the main till: the entry belongs to the one that gives
+    db.query(
+      `SELECT caisse_destination AS caisse, SUM(montant) AS montant FROM finance_entries
+       WHERE type = 'transfert' AND caisse_destination IS NOT NULL AND date_entree BETWEEN ? AND ? GROUP BY caisse_destination`,
+      [lundi, jour]
     ),
     db.query(
       `SELECT c.caisse_id AS caisse, c.created_at, SUM(m.compte - m.attendu) AS ecart
@@ -8697,7 +8716,7 @@ async function listCaisses() {
     const s = find(soldes, id), j = find(jours, id), c = find(clotures, id);
     const solde = Number(s?.solde ?? 0), net = Number(s?.net ?? 0);
     const ventes = Number(j?.ventes ?? 0), encaissements = Number(j?.encaissements ?? 0), depenses = Number(j?.depenses ?? 0);
-    const transferts = Number(j?.transferts ?? 0);
+    const transferts = Number(j?.transferts ?? 0) + Number(find(recus, id)?.montant ?? 0);
     const en_attente = Number(attentes.find((a) => Number(a.staff_id) === id)?.montant ?? 0);
     return {
       id,
@@ -8724,6 +8743,7 @@ async function listCaisses() {
         autres_modes: Number(j?.autres_modes ?? 0),
         virement: Number(j?.virement ?? 0),
         paiements: Number(j?.paiements ?? 0),
+        depenses_autres: Number(j?.depenses_autres ?? 0),
         nb_depenses: Number(j?.nb_depenses ?? 0),
         autres: net - ventes - encaissements + depenses - transferts
       },
@@ -8810,7 +8830,7 @@ async function remettre(staff, montant, note) {
 async function transferer(staff, data) {
   await ensureCaissesSchema();
   return inTransaction(async (conn) => {
-    await conn.query("SELECT id FROM utilisateurs ORDER BY id FOR UPDATE");
+    await lockCaisses(conn);
     const cash = data.source === "especes";
     let disponible = (await getAttendu(cash ? staff.id : null, conn))[data.source];
     if (cash) {
@@ -8821,12 +8841,56 @@ async function transferer(staff, data) {
       disponible -= Number(attente.total);
     }
     if (data.montant > disponible + 0.01) {
-      throw new CreanceError(cash ? "Montant sup\xE9rieur \xE0 l'argent disponible dans votre caisse." : "Montant sup\xE9rieur \xE0 l'argent disponible sur ce compte.", 409);
+      throw new CreanceError(cash ? "Montant sup\xE9rieur \xE0 l'argent disponible dans votre caisse." : TROP_COMPTE, 409);
     }
     return createFinanceEntry({
       type: "transfert",
       mode_paiement: data.source,
       compte_destination: data.destination,
+      description: data.description,
+      montant: data.montant,
+      date_entree: data.date_entree,
+      admin_id: staff.id,
+      admin_nom: staff.nom,
+      caisse_id: staff.id
+    }, conn);
+  });
+}
+var lockCaisses = (conn) => conn.query("SELECT id FROM utilisateurs ORDER BY id FOR UPDATE");
+var TROP_COMPTE = "Montant sup\xE9rieur \xE0 l'argent disponible sur ce compte.";
+async function donner(actor, vendeurId, data) {
+  await ensureCaissesSchema();
+  return inTransaction(async (conn) => {
+    await lockCaisses(conn);
+    const [[vendeur]] = await conn.query("SELECT nom, permissions FROM utilisateurs WHERE id = ? AND actif = 1", [vendeurId]);
+    if (!vendeur || !hasCaisse("staff", parsePermissions(vendeur.permissions))) throw new CreanceError("Cette personne n'a pas de caisse.", 404);
+    if (data.montant > (await getAttendu(null, conn))[data.source] + 0.01) {
+      throw new CreanceError(data.source === "especes" ? "Montant sup\xE9rieur \xE0 l'argent disponible dans la caisse principale." : TROP_COMPTE, 409);
+    }
+    const nom = String(vendeur.nom).trim();
+    const id = await createFinanceEntry({
+      type: "transfert",
+      mode_paiement: data.source,
+      compte_destination: "especes",
+      caisse_destination: vendeurId,
+      description: data.description ?? `Argent donn\xE9 \xE0 ${nom}`,
+      montant: data.montant,
+      date_entree: data.date_entree,
+      admin_id: actor.id,
+      admin_nom: actor.nom
+    }, conn);
+    return { id, nom };
+  });
+}
+async function depenserCompte(staff, data) {
+  await ensureCaissesSchema();
+  return inTransaction(async (conn) => {
+    await lockCaisses(conn);
+    if (data.montant > (await getAttendu(null, conn))[data.source] + 0.01) throw new CreanceError(TROP_COMPTE, 409);
+    return createFinanceEntry({
+      type: "depense",
+      mode_paiement: data.source,
+      categorie: data.categorie,
       description: data.description,
       montant: data.montant,
       date_entree: data.date_entree,
@@ -8866,6 +8930,11 @@ async function noterRappel(staffId, semaine, etape) {
 async function isRemiseEntry(entryId) {
   await ensureCaissesSchema();
   const [rows] = await db.query("SELECT id FROM caisse_remises WHERE finance_entry_id = ?", [entryId]);
+  return rows.length > 0;
+}
+async function isDonEntry(entryId) {
+  await ensureCaissesSchema();
+  const [rows] = await db.query("SELECT id FROM finance_entries WHERE id = ? AND caisse_destination IS NOT NULL", [entryId]);
   return rows.length > 0;
 }
 async function isVenteEntry(entryId) {
@@ -11466,6 +11535,7 @@ var NOM_SQL = "COALESCE(e.admin_nom, au.nom, u.nom)";
 var FROM_SQL = `FROM finance_entries e
   LEFT JOIN admin_users au ON au.id = e.admin_id
   LEFT JOIN utilisateurs u ON u.id = e.admin_id
+  LEFT JOIN utilisateurs vendeur ON vendeur.id = e.caisse_destination
   LEFT JOIN factures f ON f.id = e.facture_id`;
 async function listFinance(query) {
   await financeEntrieCols();
@@ -11485,10 +11555,12 @@ async function listFinance(query) {
   else if (query.categorie) add("e.categorie = ?", query.categorie);
   if (query.caisse === null) add("e.caisse_id IS NULL");
   else if (query.caisse) {
-    conditions.push("e.caisse_id = ?");
-    params.push(query.caisse);
+    conditions.push("(e.caisse_id = ? OR e.caisse_destination = ?)");
+    params.push(query.caisse, query.caisse);
   }
-  if (query.caisse !== void 0 && query.type === "transfert") conditions.push(`NOT (${COMPTE_SQL2} = 'especes' AND ${DEST_SQL} = 'especes')`);
+  if (query.caisse !== void 0 && query.type === "transfert") {
+    conditions.push(`(e.caisse_destination IS NOT NULL OR NOT (${COMPTE_SQL2} = 'especes' AND ${DEST_SQL} = 'especes'))`);
+  }
   if (query.search) {
     const like2 = `%${query.search.replace(/[\\%_]/g, "\\$&")}%`;
     add("(e.description LIKE ? OR e.categorie LIKE ? OR e.reference LIKE ?)", like2, like2, like2);
@@ -11496,7 +11568,7 @@ async function listFinance(query) {
   const where = `WHERE ${conditions.join(" AND ")}`;
   const [[rows], [[sums]]] = await Promise.all([
     db.query(
-      `SELECT e.*, ${NOM_SQL} AS admin_nom, ${ENCAISSEMENT_SQL} AS encaissement ${FROM_SQL} ${where}
+      `SELECT e.*, ${NOM_SQL} AS admin_nom, vendeur.nom AS caisse_nom, ${ENCAISSEMENT_SQL} AS encaissement ${FROM_SQL} ${where}
        ORDER BY e.date_entree DESC, e.id DESC LIMIT ${Number(query.limit)} OFFSET ${Number(query.offset)}`,
       params
     ),
@@ -11668,8 +11740,29 @@ router10.post("/api/admin/finance", guarded2((s) => can2(s, "finance"), async (r
   if (!type) throw new CreanceError("Type d'\xE9criture invalide.");
   if (!isDay(body.date_entree)) throw new CreanceError("Date invalide.");
   const mode = parseMode(body.mode_paiement ?? "especes");
-  if (!isAdmin(session) && type !== "transfert" && (type !== "depense" || mode !== "especes")) {
-    throw new CreanceError("Vous pouvez seulement enregistrer une d\xE9pense en esp\xE8ces ou un transfert.", 403);
+  if (!isAdmin(session) && type !== "transfert" && type !== "depense") {
+    throw new CreanceError("Vous pouvez seulement enregistrer une d\xE9pense ou un transfert.", 403);
+  }
+  if (body.caisse_destination !== void 0 && body.caisse_destination !== null) {
+    if (!isAdmin(session)) throw new CreanceError("Seul un administrateur peut donner de l'argent \xE0 une caisse.", 403);
+    const vendeur = Number(body.caisse_destination);
+    if (type !== "transfert" || !Number.isInteger(vendeur) || vendeur <= 0) throw new CreanceError("Caisse invalide.");
+    const montant = parseMontant2(body.montant);
+    const don = await donner({ id: session.id, nom: session.nom }, vendeur, {
+      source: mode,
+      montant,
+      description: parseDescription(body.description),
+      date_entree: body.date_entree
+    });
+    res.locals.journal = { cible: `Caisse de ${don.nom}` };
+    emitAdminEvent("finance");
+    void notifier("caisse", {
+      titre: "Argent re\xE7u dans votre caisse",
+      texte: `${formatPrice(montant)} en esp\xE8ces, de la part de ${session.nom}.`,
+      url: "/admin/finance",
+      tag: `don-${don.id}`
+    }, void 0, (p) => p.compte === "staff" && p.id === vendeur);
+    return res.status(201).json({ ok: true, id: don.id });
   }
   const destination = type === "transfert" ? parseMode(body.compte_destination) : null;
   if (destination === mode) throw new CreanceError("Les deux comptes du transfert doivent \xEAtre diff\xE9rents.");
@@ -11683,6 +11776,17 @@ router10.post("/api/admin/finance", guarded2((s) => can2(s, "finance"), async (r
     });
     emitAdminEvent("finance");
     return res.status(201).json({ ok: true, id: transfert });
+  }
+  if (!isAdmin(session) && mode !== "especes") {
+    const depense = await depenserCompte({ id: session.id, nom: session.nom }, {
+      source: mode,
+      montant: parseMontant2(body.montant),
+      categorie: parseCategorie(body.categorie),
+      description: parseDescription(body.description),
+      date_entree: body.date_entree
+    });
+    emitAdminEvent("finance");
+    return res.status(201).json({ ok: true, id: depense });
   }
   const id = await createFinanceEntry({
     type,
@@ -11732,6 +11836,7 @@ router10.patch("/api/admin/finance/:id", guarded2(isAdmin, async (req, res) => {
   const body = req.body ?? {};
   await refuseVente(Number(req.params.id));
   if (await isRemiseEntry(Number(req.params.id))) throw new CreanceError("Une remise re\xE7ue ne se modifie pas. Supprimez-la pour l'annuler.", 409);
+  if (await isDonEntry(Number(req.params.id))) throw new CreanceError("L'argent donn\xE9 \xE0 un vendeur ne se modifie pas. Supprimez l'\xE9criture puis refaites-la.", 409);
   await updateFinanceEntry(Number(req.params.id), {
     ...body.mode_paiement !== void 0 && { mode_paiement: parseMode(body.mode_paiement) },
     ...body.categorie !== void 0 && { categorie: parseCategorie(body.categorie) },

@@ -2813,6 +2813,9 @@ export interface FinanceEntry {
   created_at:          string;
   updated_at:          string;
   facture_id?:         number | null;
+  /** Transfer from the main till to the one of a seller: that seller, and their name */
+  caisse_destination?: number | null;
+  caisse_nom?:         string | null;
   /** Payment of an older sale, listed with the income */
   encaissement?:       boolean;
 }
@@ -2861,6 +2864,14 @@ export async function financeEntrieCols() {
   if (!names.has("caisse_id")) {
     try {
       await db.execute("ALTER TABLE finance_entries ADD COLUMN caisse_id INT NULL, ADD INDEX idx_fe_caisse (caisse_id)");
+    } catch (err) {
+      if ((err as { code?: string }).code !== "ER_DUP_FIELDNAME") throw err;
+    }
+  }
+  // Seller whose till receives a transfer from the main one (see donner in lib/caisses.ts)
+  if (!names.has("caisse_destination")) {
+    try {
+      await db.execute("ALTER TABLE finance_entries ADD COLUMN caisse_destination INT NULL, ADD INDEX idx_fe_caisse_dest (caisse_destination)");
     } catch (err) {
       if ((err as { code?: string }).code !== "ER_DUP_FIELDNAME") throw err;
     }
@@ -2981,6 +2992,8 @@ export async function createFinanceEntry(data: {
   facture_id?:         number;
   /** Team member who recorded it (see caisseOf); null or left out: main till */
   caisse_id?:          number | null;
+  /** Transfer to the till of a team member */
+  caisse_destination?: number | null;
 }, executor: Pick<mysql.Connection, "execute"> = db): Promise<number> {
   const cols      = await financeEntrieCols();
   const reference = genFinanceRef(data.type);
@@ -2997,6 +3010,7 @@ export async function createFinanceEntry(data: {
   if (cols.admin_nom)          { colNames.push("admin_nom");          colVals.push(data.admin_nom ?? null); }
   if (data.facture_id)         { colNames.push("facture_id");         colVals.push(data.facture_id); }
   if (data.caisse_id)          { colNames.push("caisse_id");          colVals.push(data.caisse_id); }
+  if (data.caisse_destination) { colNames.push("caisse_destination"); colVals.push(data.caisse_destination); }
 
   const [result] = await executor.execute<mysql.ResultSetHeader>(
     `INSERT INTO finance_entries (${colNames.join(", ")}) VALUES (${colNames.map(() => "?").join(", ")})`,
