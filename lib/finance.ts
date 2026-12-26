@@ -62,6 +62,8 @@ export async function listFinance(query: FinanceQuery): Promise<{ items: Finance
   else if (query.categorie)               add("e.categorie = ?", query.categorie);
   if (query.caisse === null) add("e.caisse_id IS NULL");
   else if (query.caisse)     { conditions.push("e.caisse_id = ?"); params.push(query.caisse); }
+  // Seen from one till, a handover is not a transfer between accounts: it has its own list
+  if (query.caisse !== undefined && query.type === "transfert") conditions.push(`NOT (${COMPTE_SQL} = 'especes' AND ${DEST_SQL} = 'especes')`);
   if (query.search) {
     const like = `%${query.search.replace(/[\\%_]/g, "\\$&")}%`;
     add("(e.description LIKE ? OR e.categorie LIKE ? OR e.reference LIKE ?)", like, like, like);

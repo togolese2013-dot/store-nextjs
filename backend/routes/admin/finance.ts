@@ -8,7 +8,7 @@ import {
 } from "@/lib/admin-db";
 import { hasCaisse } from "@/lib/caisse-acces";
 import {
-  isRemiseEntry, isVenteEntry, listCaisses, listRemises, listRemisesEnAttente, listVentesCaisse, PAGE, remettre, repondreRemise, supprimerEcriture,
+  isRemiseEntry, isVenteEntry, listCaisses, listRemises, listRemisesEnAttente, listVentesCaisse, PAGE, remettre, repondreRemise, supprimerEcriture, transferer,
 } from "@/lib/caisses";
 import type { CaisseId } from "@/lib/caisses";
 import { CLOTURE_MODES, cloturer, emptyMontants, getClotures } from "@/lib/clotures";
@@ -88,7 +88,7 @@ router.get("/api/admin/finance", guarded(isAdmin, async (req, res) => {
 
 // ── One till: figures and one of its lists ────────────────────────────────
 
-const ONGLETS = ["ventes", "rentrees", "depenses", "remises", "clotures"] as const;
+const ONGLETS = ["ventes", "rentrees", "depenses", "transferts", "remises", "clotures"] as const;
 
 function parseCaisse(session: AdminPayload, value: unknown): CaisseId {
   if (!isAdmin(session)) return session.id;
@@ -106,6 +106,7 @@ router.get("/api/admin/finance/caisse", guarded(canUseCaisse, async (req, res, s
     if (onglet === "ventes")   return listVentesCaisse(id, offset);
     if (onglet === "rentrees") return listFinance({ type: "rentree", caisse: id, limit: PAGE, offset });
     if (onglet === "depenses") return listFinance({ type: "depense", caisse: id, limit: PAGE, offset });
+    if (onglet === "transferts") return listFinance({ type: "transfert", caisse: id, limit: PAGE, offset });
     if (onglet === "remises")  return listRemises(id, offset);
     const { clotures } = await getClotures(id);
     return { items: clotures, total: clotures.length };
@@ -161,12 +162,19 @@ router.post("/api/admin/finance", guarded(s => can(s, "finance"), async (req, re
   if (!type) throw new CreanceError("Type d'écriture invalide.");
   if (!isDay(body.date_entree)) throw new CreanceError("Date invalide.");
   const mode        = parseMode(body.mode_paiement ?? "especes");
-  // A seller only spends the cash of their own till; the shared accounts belong to administrators
-  if (!isAdmin(session) && (type !== "depense" || mode !== "especes")) {
-    throw new CreanceError("Vous pouvez seulement enregistrer une dépense en espèces.", 403);
+  // A seller only spends the cash of their own till; the shared accounts are reached by transfers alone
+  if (!isAdmin(session) && type !== "transfert" && (type !== "depense" || mode !== "especes")) {
+    throw new CreanceError("Vous pouvez seulement enregistrer une dépense en espèces ou un transfert.", 403);
   }
   const destination = type === "transfert" ? parseMode(body.compte_destination) : null;
   if (destination === mode) throw new CreanceError("Les deux comptes du transfert doivent être différents.");
+  if (!isAdmin(session) && destination) {
+    const transfert = await transferer({ id: session.id, nom: session.nom }, {
+      source: mode, destination, montant: parseMontant(body.montant), description: parseDescription(body.description), date_entree: body.date_entree,
+    });
+    emitAdminEvent("finance");
+    return res.status(201).json({ ok: true, id: transfert });
+  }
   const id = await createFinanceEntry({
     type, mode_paiement: mode, compte_destination: destination,
     categorie:   type === "depense" ? parseCategorie(body.categorie) : null,

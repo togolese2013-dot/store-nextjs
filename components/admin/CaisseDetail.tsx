@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUpRight, ChevronLeft, Loader2, Lock, ShoppingCart, Smartphone, Wallet } from "lucide-react";
+import { ArrowLeftRight, ArrowUpRight, ChevronLeft, Loader2, Lock, ShoppingCart, Smartphone, Wallet } from "lucide-react";
 import type { FinanceEntry } from "@/lib/admin-db";
 import type { CaisseId, CaisseResume, Remise, VenteCaisse } from "@/lib/caisses";
 import type { Cloture } from "@/lib/clotures";
@@ -9,7 +9,7 @@ import { formatPrice } from "@/lib/utils";
 import { ComptageModal, RemiseModal } from "@/components/admin/CaisseFenetres";
 import { Chargement, Erreur, Flash } from "@/components/admin/Fenetre";
 import { CONTROL } from "@/components/admin/FilterBar";
-import { EcritureModal } from "@/components/admin/FinanceModals";
+import { EcritureModal, TransfertModal } from "@/components/admin/FinanceModals";
 import FinanceTable, { compteLabel, jourLabel } from "@/components/admin/FinanceTable";
 import { MOBILE_CARDS } from "@/components/admin/mobileCards";
 import PageHeader from "@/components/admin/PageHeader";
@@ -22,6 +22,7 @@ type Page =
   | { onglet: "ventes";   items: VenteCaisse[] }
   | { onglet: "rentrees"; items: FinanceEntry[] }
   | { onglet: "depenses"; items: FinanceEntry[] }
+  | { onglet: "transferts"; items: FinanceEntry[] }
   | { onglet: "remises";  items: Remise[] }
   | { onglet: "clotures"; items: Cloture[] };
 type Onglet = Page["onglet"];
@@ -30,6 +31,7 @@ const ONGLETS: { key: Onglet; label: string; vide: string }[] = [
   { key: "ventes",   label: "Ventes",   vide: "Aucune vente encaissée ici" },
   { key: "rentrees", label: "Rentrées", vide: "Aucune rentrée" },
   { key: "depenses", label: "Dépenses", vide: "Aucune dépense" },
+  { key: "transferts", label: "Transferts", vide: "Aucun transfert" },
   { key: "remises",  label: "Remises",  vide: "Aucune remise d'argent" },
   { key: "clotures", label: "Clôtures", vide: "Aucune clôture" },
 ];
@@ -53,6 +55,7 @@ function Solde({ caisse, mienne, onRemettre }: { caisse: CaisseResume; mienne: b
     ["Ventes en espèces", signed(jour.ventes)],
     ["Rentrées (anciennes ventes)", signed(jour.encaissements)],
     ["Dépenses", `− ${formatPrice(jour.depenses)}`],
+    ...(Math.abs(jour.transferts) >= 0.01 ? [["Transferts", signed(jour.transferts)] as [string, string]] : []),
     ...(Math.abs(jour.autres) >= 0.01 ? [[caisse.id === null ? "Remises et autres" : "Remises", signed(jour.autres)] as [string, string]] : []),
   ];
   return (
@@ -164,6 +167,7 @@ function Liste({ page, avecNom }: { page: Page; avecNom: boolean }) {
   switch (page.onglet) {
     case "ventes":   return <Ventes items={page.items} />;
     case "rentrees":
+    case "transferts":
     case "depenses": return <FinanceTable items={page.items} canCorrect={false} onEdit={() => {}} onDelete={() => {}} />;
     case "remises":  return <Remises items={page.items} avecNom={avecNom} />;
     case "clotures": return <Clotures items={page.items} />;
@@ -187,7 +191,7 @@ export default function CaisseDetail({ cible, canDepenser = false, onBack }: Pro
   const [error,   setError]   = useState("");
   const [flash,   setFlash]   = useState("");
   const [more,    setMore]    = useState(false);
-  const [fenetre, setFenetre] = useState<"depense" | "remise" | "comptage" | null>(null);
+  const [fenetre, setFenetre] = useState<"depense" | "transfert" | "remise" | "comptage" | null>(null);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
 
@@ -229,7 +233,7 @@ export default function CaisseDetail({ cible, canDepenser = false, onBack }: Pro
 
   const close = useCallback(() => setFenetre(null), []);
   function saved(message: string) {
-    const next: Onglet = fenetre === "depense" ? "depenses" : fenetre === "remise" ? "remises" : "clotures";
+    const next: Onglet = fenetre === "depense" ? "depenses" : fenetre === "transfert" ? "transferts" : fenetre === "remise" ? "remises" : "clotures";
     setFenetre(null);
     setFlash(message);
     setTimeout(() => setFlash(""), 3500);
@@ -237,7 +241,10 @@ export default function CaisseDetail({ cible, canDepenser = false, onBack }: Pro
   }
 
   const header = mienne
-    ? <PageHeader title="Ma caisse" {...(canDepenser && { ctaLabel: "Nouvelle dépense", onCtaClick: () => setFenetre("depense") })} />
+    ? <PageHeader title="Ma caisse" {...(canDepenser && {
+        ctaLabel: "Nouvelle dépense", ctaShortLabel: "Dépense", onCtaClick: () => setFenetre("depense"),
+        extra: <button type="button" onClick={() => setFenetre("transfert")} className={SECONDARY}><ArrowLeftRight className="w-4 h-4" /> Transfert</button>,
+      })} />
     : <PageHeader title={caisse ? (caisse.id === null ? caisse.nom : `Caisse de ${caisse.nom}`) : "Caisse"}
         extra={<button type="button" onClick={onBack} className={SECONDARY}><ChevronLeft className="w-4 h-4" /> Toutes les caisses</button>} />;
 
@@ -306,6 +313,7 @@ export default function CaisseDetail({ cible, canDepenser = false, onBack }: Pro
       )}
 
       {fenetre === "depense"  && <EcritureModal initialType="depense" caisseSeule onClose={close} onSaved={saved} />}
+      {fenetre === "transfert" && <TransfertModal onClose={close} onSaved={saved} />}
       {fenetre === "remise"   && <RemiseModal   caisse={caisse} onClose={close} onSaved={saved} onStale={() => load(onglet)} />}
       {fenetre === "comptage" && <ComptageModal caisse={caisse} onClose={close} onSaved={saved} onStale={() => load(onglet)} />}
     </div>

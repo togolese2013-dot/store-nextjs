@@ -7926,6 +7926,7 @@ function cleanPhone(num) {
   if (/^\d{8}$/.test(digits)) return `228${digits}`;
   return digits;
 }
+var surUneLigne = (text) => text.trim().replace(/\s*[\r\n]+\s*/g, ", ").replace(/\s+/g, " ");
 async function sendWaTemplate({
   to,
   templateName,
@@ -7947,7 +7948,7 @@ async function sendWaTemplate({
         language: { code: languageCode },
         components: bodyParams.length > 0 ? [{
           type: "body",
-          parameters: bodyParams.map((text) => ({ type: "text", text }))
+          parameters: bodyParams.map((text) => ({ type: "text", text: surUneLigne(text) }))
         }] : []
       }
     };
@@ -8103,7 +8104,7 @@ async function sendBoutiqueVenteNotif({
     const languageCode = lang || "fr";
     const baseUrl = (siteUrl || process.env.FRONTEND_URL || process.env.NEXT_PUBLIC_SITE_URL || "https://togolese.tg").replace(/\/$/, "");
     const fmt = (n) => new Intl.NumberFormat("fr-FR").format(n) + " FCFA";
-    const articlesList = items.map((i) => `${i.qty}x ${i.nom} - ${fmt(i.total)}`).join("\n");
+    const articlesList = items.map((i) => `${i.qty}x ${i.nom.trim()} - ${fmt(i.total)}`).join(", ");
     let result;
     if (statut_paiement === "acompte" && templateAcompte) {
       const acompte = montant_acompte ?? 0;
@@ -8220,8 +8221,8 @@ async function sendWaDeliveryConfirmation(order) {
       const name = item.nom || "Produit";
       const qty = item.qty ?? item.quantite ?? 1;
       const prix = item.total ?? (item.prix_unitaire ?? item.prix ?? 0) * qty;
-      return `\u2022 ${qty}x ${name} \u2014 ${fmt(prix)}`;
-    }).join("\n");
+      return `${qty}x ${name.trim()} - ${fmt(prix)}`;
+    }).join(", ");
     const livraisonStr = order.delivery_fee > 0 ? `${order.zone_livraison || "Livraison"} \u2014 ${fmt(order.delivery_fee)}` : `${order.zone_livraison || "Livraison"} \u2014 Gratuit`;
     const result = await sendWaTemplate({
       to: order.telephone,
@@ -10695,7 +10696,8 @@ var MOUVEMENTS_SQL2 = `
          IF(type IN ('caisse', 'rentree', 'vente'), montant, -montant) AS montant
   FROM finance_entries
   UNION ALL
-  SELECT id, date_entree, NULL, IF(compte_destination = 'tmoney', 'mix_by_yas', compte_destination), montant
+  SELECT id, date_entree, IF(compte_destination = 'especes' AND COALESCE(mode_paiement, 'especes') != 'especes', caisse_id, NULL),
+         IF(compte_destination = 'tmoney', 'mix_by_yas', compte_destination), montant
   FROM finance_entries WHERE type = 'transfert' AND compte_destination IS NOT NULL`;
 var emptyMontants = () => ({ especes: 0, mix_by_yas: 0, moov_money: 0, virement_bancaire: 0 });
 var isMode = (mode) => CLOTURE_MODES.includes(mode);
@@ -10830,7 +10832,8 @@ async function listCaisses() {
               SUM(IF(e.type = 'vente' AND e.mode_paiement = 'virement_bancaire', e.montant, 0)) AS virement,
               SUM(e.type = 'vente' AND e.montant > 0 AND NOT ${ENCAISSEMENT_SQL}) AS paiements,
               SUM(IF(e.type = 'depense' AND ${cash}, e.montant, 0)) AS depenses,
-              SUM(e.type = 'depense' AND ${cash}) AS nb_depenses
+              SUM(e.type = 'depense' AND ${cash}) AS nb_depenses,
+              SUM(IF(e.type = 'transfert', IF(e.compte_destination = 'especes', e.montant, 0) - IF(${cash}, e.montant, 0), 0)) AS transferts
        FROM finance_entries e LEFT JOIN factures f ON f.id = e.facture_id WHERE e.date_entree = ? GROUP BY e.caisse_id`,
       [jour]
     ),
@@ -10851,6 +10854,7 @@ async function listCaisses() {
     const s = find(soldes, id), j = find(jours, id), c = find(clotures, id);
     const solde = Number(s?.solde ?? 0), net = Number(s?.net ?? 0);
     const ventes = Number(j?.ventes ?? 0), encaissements = Number(j?.encaissements ?? 0), depenses = Number(j?.depenses ?? 0);
+    const transferts = Number(j?.transferts ?? 0);
     return {
       id,
       nom,
@@ -10861,12 +10865,13 @@ async function listCaisses() {
         ventes,
         encaissements,
         depenses,
+        transferts,
         encaissements_autres: Number(j?.encaissements_autres ?? 0),
         autres_modes: Number(j?.autres_modes ?? 0),
         virement: Number(j?.virement ?? 0),
         paiements: Number(j?.paiements ?? 0),
         nb_depenses: Number(j?.nb_depenses ?? 0),
-        autres: net - ventes - encaissements + depenses
+        autres: net - ventes - encaissements + depenses - transferts
       },
       derniere_cloture: c ? { created_at: c.created_at, ecart: Number(c.ecart) } : null,
       remises_recues: id === null && recues[0] ? { jour: String(recues[0].jour), montant: Number(recues[0].montant) } : null
@@ -10946,6 +10951,35 @@ async function remettre(staff, montant, note) {
       [staff.id, staff.nom, montant, note]
     );
     return result.insertId;
+  });
+}
+async function transferer(staff, data) {
+  await ensureCaissesSchema();
+  return inTransaction(async (conn) => {
+    await conn.query("SELECT id FROM utilisateurs ORDER BY id FOR UPDATE");
+    const cash = data.source === "especes";
+    let disponible = (await getAttendu(cash ? staff.id : null, conn))[data.source];
+    if (cash) {
+      const [[attente]] = await conn.query(
+        "SELECT COALESCE(SUM(montant), 0) AS total FROM caisse_remises WHERE staff_id = ? AND statut = 'attente'",
+        [staff.id]
+      );
+      disponible -= Number(attente.total);
+    }
+    if (data.montant > disponible + 0.01) {
+      throw new CreanceError(cash ? "Montant sup\xE9rieur \xE0 l'argent disponible dans votre caisse." : "Montant sup\xE9rieur \xE0 l'argent disponible sur ce compte.", 409);
+    }
+    return createFinanceEntry({
+      type: "transfert",
+      mode_paiement: data.source,
+      compte_destination: data.destination,
+      description: data.description,
+      montant: data.montant,
+      date_entree: data.date_entree,
+      admin_id: staff.id,
+      admin_nom: staff.nom,
+      caisse_id: staff.id
+    }, conn);
   });
 }
 async function repondreRemise(id, recu, actor) {
@@ -11202,6 +11236,7 @@ async function listFinance(query) {
     conditions.push("e.caisse_id = ?");
     params.push(query.caisse);
   }
+  if (query.caisse !== void 0 && query.type === "transfert") conditions.push(`NOT (${COMPTE_SQL2} = 'especes' AND ${DEST_SQL} = 'especes')`);
   if (query.search) {
     const like2 = `%${query.search.replace(/[\\%_]/g, "\\$&")}%`;
     add("(e.description LIKE ? OR e.categorie LIKE ? OR e.reference LIKE ?)", like2, like2, like2);
@@ -11317,7 +11352,7 @@ router10.get("/api/admin/finance", guarded2(isAdmin, async (req, res) => {
   ]);
   res.json({ ...list, stats, mois, utilisateurs, caisses, remises });
 }));
-var ONGLETS = ["ventes", "rentrees", "depenses", "remises", "clotures"];
+var ONGLETS = ["ventes", "rentrees", "depenses", "transferts", "remises", "clotures"];
 function parseCaisse(session, value) {
   if (!isAdmin(session)) return session.id;
   if (value === "principale") return null;
@@ -11333,6 +11368,7 @@ router10.get("/api/admin/finance/caisse", guarded2(canUseCaisse, async (req, res
     if (onglet === "ventes") return listVentesCaisse(id, offset);
     if (onglet === "rentrees") return listFinance({ type: "rentree", caisse: id, limit: PAGE, offset });
     if (onglet === "depenses") return listFinance({ type: "depense", caisse: id, limit: PAGE, offset });
+    if (onglet === "transferts") return listFinance({ type: "transfert", caisse: id, limit: PAGE, offset });
     if (onglet === "remises") return listRemises(id, offset);
     const { clotures } = await getClotures(id);
     return { items: clotures, total: clotures.length };
@@ -11380,11 +11416,22 @@ router10.post("/api/admin/finance", guarded2((s) => can2(s, "finance"), async (r
   if (!type) throw new CreanceError("Type d'\xE9criture invalide.");
   if (!isDay(body.date_entree)) throw new CreanceError("Date invalide.");
   const mode = parseMode(body.mode_paiement ?? "especes");
-  if (!isAdmin(session) && (type !== "depense" || mode !== "especes")) {
-    throw new CreanceError("Vous pouvez seulement enregistrer une d\xE9pense en esp\xE8ces.", 403);
+  if (!isAdmin(session) && type !== "transfert" && (type !== "depense" || mode !== "especes")) {
+    throw new CreanceError("Vous pouvez seulement enregistrer une d\xE9pense en esp\xE8ces ou un transfert.", 403);
   }
   const destination = type === "transfert" ? parseMode(body.compte_destination) : null;
   if (destination === mode) throw new CreanceError("Les deux comptes du transfert doivent \xEAtre diff\xE9rents.");
+  if (!isAdmin(session) && destination) {
+    const transfert = await transferer({ id: session.id, nom: session.nom }, {
+      source: mode,
+      destination,
+      montant: parseMontant2(body.montant),
+      description: parseDescription(body.description),
+      date_entree: body.date_entree
+    });
+    emitAdminEvent("finance");
+    return res.status(201).json({ ok: true, id: transfert });
+  }
   const id = await createFinanceEntry({
     type,
     mode_paiement: mode,
@@ -14608,7 +14655,7 @@ async function getPrevisions() {
     [HISTORY_DAYS, HISTORY_DAYS]
   );
   const acheter = [];
-  const transferer = [];
+  const transferer2 = [];
   let sans_prevision = 0;
   for (const r of rows) {
     if (Number(r.ventes) < MIN_VENTES) {
@@ -14626,7 +14673,7 @@ async function getPrevisions() {
         quantite: Math.max(1, Math.ceil(parJour * TARGET_DAYS - boutique - magasin))
       });
     } else if (boutique / parJour < ALERT_DAYS) {
-      transferer.push({
+      transferer2.push({
         ...base,
         jours: Math.floor(boutique / parJour),
         quantite: Math.min(magasin, Math.max(1, Math.ceil(parJour * ALERT_DAYS - boutique)))
@@ -14634,7 +14681,7 @@ async function getPrevisions() {
     }
   }
   const urgent = (a, b) => a.jours - b.jours || b.vendus - a.vendus;
-  return { acheter: acheter.sort(urgent), transferer: transferer.sort(urgent), sans_prevision };
+  return { acheter: acheter.sort(urgent), transferer: transferer2.sort(urgent), sans_prevision };
 }
 async function getAnomalies() {
   const [[doublons], [remises], [negatifs]] = await Promise.all([
@@ -15097,9 +15144,9 @@ var OUTILS = [
     description: "Produits bient\xF4t \xE9puis\xE9s au rythme des 90 derniers jours, avec les jours de stock restants et la quantit\xE9 conseill\xE9e.",
     input_schema: { type: "object", properties: {}, required: [], additionalProperties: false },
     run: async () => {
-      const { acheter, transferer } = await getPrevisions();
+      const { acheter, transferer: transferer2 } = await getPrevisions();
       const ligne = (p) => ({ nom: p.nom, jours_de_stock_restants: p.jours, quantite_conseillee: p.quantite });
-      return { rythme_observe_sur_jours: HISTORY_DAYS, a_acheter: acheter.slice(0, LIMITE_MAX).map(ligne), a_transferer_du_magasin: transferer.slice(0, LIMITE_MAX).map(ligne) };
+      return { rythme_observe_sur_jours: HISTORY_DAYS, a_acheter: acheter.slice(0, LIMITE_MAX).map(ligne), a_transferer_du_magasin: transferer2.slice(0, LIMITE_MAX).map(ligne) };
     }
   },
   {

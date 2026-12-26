@@ -67,6 +67,7 @@ async function createSchema(): Promise<void> {
  * Every movement as (id, day, till, mode, signed amount); a transfer counts once per account.
  * Only cash belongs to a seller's till: the other accounts are shared, so their till is NULL.
  * A handover is a transfer from cash to cash: out of the seller's till, into the main one.
+ * Any other transfer to cash fills the till of the person who made it.
  */
 export const MOUVEMENTS_SQL = `
   SELECT id, date_entree, IF(COALESCE(mode_paiement, 'especes') = 'especes', caisse_id, NULL) AS caisse,
@@ -74,7 +75,8 @@ export const MOUVEMENTS_SQL = `
          IF(type IN ('caisse', 'rentree', 'vente'), montant, -montant) AS montant
   FROM finance_entries
   UNION ALL
-  SELECT id, date_entree, NULL, IF(compte_destination = 'tmoney', 'mix_by_yas', compte_destination), montant
+  SELECT id, date_entree, IF(compte_destination = 'especes' AND COALESCE(mode_paiement, 'especes') != 'especes', caisse_id, NULL),
+         IF(compte_destination = 'tmoney', 'mix_by_yas', compte_destination), montant
   FROM finance_entries WHERE type = 'transfert' AND compte_destination IS NOT NULL`;
 
 export const emptyMontants = (): Montants => ({ especes: 0, mix_by_yas: 0, moov_money: 0, virement_bancaire: 0 });

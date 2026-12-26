@@ -3,6 +3,7 @@ import { createFinanceEntry, ENCAISSEMENT_SQL } from "./admin-db";
 import type { AdminPermissions } from "./admin-permissions";
 import { hasCaisse } from "./caisse-acces";
 import { MOUVEMENTS_SQL, ensureCloturesSchema, getAttendu } from "./clotures";
+import type { ClotureMode } from "./clotures";
 import { CreanceError, inTransaction } from "./creances";
 import { db } from "./db";
 
@@ -26,7 +27,8 @@ export interface CaisseResume {
     paiements:     number;
     depenses:      number;
     nb_depenses:   number;
-    autres:        number; // handovers, and for the main till manual entries and transfers
+    transferts:    number; // cash in minus cash out, between accounts
+    autres:        number; // handovers, and for the main till manual entries
   };
   derniere_cloture: { created_at: string; ecart: number } | null;
   /** Main till: last day on which handovers were received */
@@ -115,7 +117,8 @@ export async function listCaisses(): Promise<CaisseResume[]> {
               SUM(IF(e.type = 'vente' AND e.mode_paiement = 'virement_bancaire', e.montant, 0)) AS virement,
               SUM(e.type = 'vente' AND e.montant > 0 AND NOT ${ENCAISSEMENT_SQL}) AS paiements,
               SUM(IF(e.type = 'depense' AND ${cash}, e.montant, 0)) AS depenses,
-              SUM(e.type = 'depense' AND ${cash}) AS nb_depenses
+              SUM(e.type = 'depense' AND ${cash}) AS nb_depenses,
+              SUM(IF(e.type = 'transfert', IF(e.compte_destination = 'especes', e.montant, 0) - IF(${cash}, e.montant, 0), 0)) AS transferts
        FROM finance_entries e LEFT JOIN factures f ON f.id = e.facture_id WHERE e.date_entree = ? GROUP BY e.caisse_id`, [jour]
     ),
     db.query<mysql.RowDataPacket[]>(
@@ -136,18 +139,19 @@ export async function listCaisses(): Promise<CaisseResume[]> {
     const s = find(soldes, id), j = find(jours, id), c = find(clotures, id);
     const solde = Number(s?.solde ?? 0), net = Number(s?.net ?? 0);
     const ventes = Number(j?.ventes ?? 0), encaissements = Number(j?.encaissements ?? 0), depenses = Number(j?.depenses ?? 0);
+    const transferts = Number(j?.transferts ?? 0); // a handover, from cash to cash, counts for nothing here
     return {
       id, nom, solde,
       en_attente: Number(attentes.find(a => Number(a.staff_id) === id)?.montant ?? 0),
       jour: {
         debut:        solde - net,
-        ventes, encaissements, depenses,
+        ventes, encaissements, depenses, transferts,
         encaissements_autres: Number(j?.encaissements_autres ?? 0),
         autres_modes: Number(j?.autres_modes ?? 0),
         virement:     Number(j?.virement ?? 0),
         paiements:    Number(j?.paiements ?? 0),
         nb_depenses:  Number(j?.nb_depenses ?? 0),
-        autres:       net - ventes - encaissements + depenses,
+        autres:       net - ventes - encaissements + depenses - transferts,
       },
       derniere_cloture: c ? { created_at: c.created_at, ecart: Number(c.ecart) } : null,
       remises_recues:   id === null && recues[0] ? { jour: String(recues[0].jour), montant: Number(recues[0].montant) } : null,
@@ -231,6 +235,43 @@ export async function remettre(staff: { id: number; nom: string }, montant: numb
       "INSERT INTO caisse_remises (staff_id, staff_nom, montant, note) VALUES (?,?,?,?)", [staff.id, staff.nom, montant, note]
     );
     return result.insertId;
+  });
+}
+
+/**
+ * Transfer between accounts made by a seller: cash moves in or out of their own till, the
+ * other accounts are shared. Refused beyond what the source account holds.
+ */
+export async function transferer(
+  staff: { id: number; nom: string },
+  data: { source: ClotureMode; destination: ClotureMode; montant: number; description: string | null; date_entree: string }
+): Promise<number> {
+  await ensureCaissesSchema();
+  return inTransaction(async conn => {
+    // The accounts are shared: one transfer at a time for the whole team, and none during a handover
+    await conn.query("SELECT id FROM utilisateurs ORDER BY id FOR UPDATE");
+    const cash = data.source === "especes";
+    let disponible = (await getAttendu(cash ? staff.id : null, conn))[data.source];
+    if (cash) {
+      const [[attente]] = await conn.query<mysql.RowDataPacket[]>(
+        "SELECT COALESCE(SUM(montant), 0) AS total FROM caisse_remises WHERE staff_id = ? AND statut = 'attente'", [staff.id]
+      );
+      disponible -= Number(attente.total);
+    }
+    if (data.montant > disponible + 0.01) {
+      throw new CreanceError(cash ? "Montant supérieur à l'argent disponible dans votre caisse." : "Montant supérieur à l'argent disponible sur ce compte.", 409);
+    }
+    return createFinanceEntry({
+      type:               "transfert",
+      mode_paiement:      data.source,
+      compte_destination: data.destination,
+      description:        data.description,
+      montant:            data.montant,
+      date_entree:        data.date_entree,
+      admin_id:           staff.id,
+      admin_nom:          staff.nom,
+      caisse_id:          staff.id,
+    }, conn);
   });
 }
 
